@@ -469,7 +469,7 @@ function finish() {
     }
   }
   const first = !medalCount(prefs),
-    got = earn(prefs, id, r.time)
+    got = earn(prefs, id, r.time, r.rookie)
   save()
   new Finale(view, r)
   screen('finish', view.shot.card)
@@ -565,7 +565,7 @@ function finish() {
             '</h2><span class="head">' +
             caption +
             '</span></div>' +
-            (overall ? '' : medalLine(prefs, id, r.time, got)) +
+            (overall ? '' : medalLine(prefs, id, r.time, got, r.rookie)) +
             unlocked +
             total +
             '<div class="table">' +

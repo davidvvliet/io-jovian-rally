@@ -38,7 +38,7 @@ const LAND = {
   Ersa: ['Silver dust', 158, 152, 138],
   Dia: ['Blue slate', 106, 122, 152],
   Valetudo: ['Golden rubble', 172, 130, 84],
-  'S/2018 J 4': ['Grey-green stone', 158, 168, 154],
+  'S/2018 J 4': ['Banded stone', 196, 180, 148],
   Carpo: ['Grey gravel', 150, 148, 144],
   Harpalyke: ['Ochre sand', 198, 154, 88],
   Thyone: ['Coal dust', 96, 94, 98],

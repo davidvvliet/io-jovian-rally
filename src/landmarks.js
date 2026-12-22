@@ -20,6 +20,7 @@ import * as T from 'three'
 import { HALF } from './course.js'
 import { finishBuild, clamp, lerp, random, PI, TAU } from './mesh.js'
 import { surfaceMaterial, METRES } from './surface.js'
+import { pad, crusher, deckAt, OFF, LOW } from './launchpad.js'
 
 const { sin, cos, abs, min, max, hypot, floor, round, ceil } = Math
 export const CLEAR = HALF + 3,
@@ -419,6 +420,7 @@ const ink = (c) => {
   if (!inks.has(c)) inks.set(c, new T.Color(c).toArray())
   return inks.get(c)
 }
+const LAYERS = { PLATE, RIB, WINDOW, STONE, GRATE, HAZARD, TILE, MACHINE, STEEL, GLOW, ink }
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
   add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
@@ -455,6 +457,7 @@ class Kit {
     this.halos = []
     this.lights = []
     this.pools = []
+    this.puffs = []
     this.rand = random(88)
     this.ground = () => 0
   }
@@ -767,6 +770,12 @@ class Kit {
       ph: blink ? blink[1] : 0,
       joint: this.joint,
     })
+  }
+  // One puff of vapour that leaves p at speed v, over and over
+  steam(p, v, size) {
+    V.set(...p).applyMatrix4(this.M)
+    W.set(...v).applyMatrix3(new T.Matrix3().setFromMatrix4(this.M))
+    this.puffs.push([V.x, V.y, V.z, W.x, W.y, W.z, size])
   }
   strip(a, b, w, col) {
     this.beam(a, b, w, col, { layer: GLOW })
@@ -1497,22 +1506,7 @@ const build = {
       k.lamp([x, y - 0.4, 2.8], P.lamp, 1.5)
     }
     const X = B[0] + 6
-    k.block([X, 0, 0], [14, 32, 14], P.main, RIB, { trim: P.alt, roof: 1 })
-    k.box([X, 18, 7.2], [9, 5, 0.5], P.dark, WINDOW)
-    k.box([X - 7.3, 28, 0], [1.4, 5, 6], 0xffffff, HAZARD)
-    k.sign([X, 27, 7.4], 11, 3)
-    k.lamp([X, 34.5, 0], P.beacon, 3, [0.6, 0.4])
-    k.stub(X, 0, 10)
-    k.lathe(
-      [X, -1, -12],
-      [
-        [1 - DEEP, 5, P.main, TILE],
-        [9, 5],
-        [12, 2, P.steel],
-        [12, 0],
-      ],
-      16
-    )
+    crusher(k, X, P, LAYERS)
     k.at([A[0] - 3, 0, 0], [0, 0, 0], () => {
       // loading hopper
       for (const x of [-4, 3])
@@ -1525,6 +1519,9 @@ const build = {
       k.light([2, 8, 0], P.hot, 16, 1.4, 0.3, 12)
     })
     k.stub(A[0] - 3, 0, 6)
+  },
+  pad(k, o, P) {
+    pad(k, o, P, LAYERS)
   },
   // Walking beam pump. Beam, cranks and polished rod move together.
   pumpjack(k, o, P) {
@@ -3040,6 +3037,7 @@ const PLAN = [
     ['tap', 0.74, 26, 20, { seed: 2 }],
     ['antenna', 0.905, 20, 17, { h: 52 }],
     ['tap', 0.92, -26, 20, { seed: 3 }],
+    ['pad', 0, OFF, 27, { level: LOW }],
   ],
   [
     ['launch', 0.05, 24, 20],
@@ -3127,7 +3125,7 @@ export function landmarkSites(course) {
     if (kind === 'driver')
       for (const x of [-127, -96, -64, -34, 34, 64, 96, 128, 150])
         more.push({ x: p.x + cos(p.a) * x, z: p.z + sin(p.a) * x, r: 14 })
-    return { x: p.x, z: p.z, r }
+    return { x: p.x, z: p.z, r, late: kind === 'pad' } // late: road.js keeps its own list of what lies there
   })
   // Piers of the monorail
   for (const pts of RAILS[course.id] ?? [])
@@ -3238,6 +3236,7 @@ export class Landmarks {
     for (let x = reach[0]; x <= reach[1]; x += 3)
       for (let z = -reach[2]; z <= reach[2]; z += 3) y = max(y, course.ground(X(x, z), Z(x, z)))
     if (off) y = min(y, p.y + 4)
+    if (opt.level !== undefined) y = course.at(u * course.len, 0).y + opt.level
     k.M = new T.Matrix4().makeRotationY(yaw)
     k.M.setPosition(p.x, y, p.z)
     k.base = y
@@ -3378,6 +3377,7 @@ export class Landmarks {
       'landmarks'
     )
     this.drawHalos(uniforms)
+    if (k.puffs.length) this.drawSteam(uniforms)
     yield* this.drawGround(uniforms)
     this.drawMelt()
     this.update(0)
@@ -3450,9 +3450,52 @@ export class Landmarks {
       6
     )
   }
+  // Thin vapour: soft discs that rise, swell and fade
+  drawSteam(uniforms) {
+    const a = { position: [], go: [], corner: [] },
+      ix = [],
+      g = new T.BufferGeometry()
+    this.kit.puffs.forEach(([x, y, z, u, v, w, size], i) => {
+      for (const [p, q] of [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ]) {
+        a.position.push(x, y, z)
+        a.go.push(u, v, w, (i * 0.381) % 1)
+        a.corner.push(p, q, size)
+      }
+      ix.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3)
+    })
+    for (const [n, s] of [
+      ['position', 3],
+      ['go', 4],
+      ['corner', 3],
+    ])
+      g.setAttribute(n, new T.Float32BufferAttribute(a[n], s))
+    g.setIndex(ix)
+    this.show(
+      g,
+      new T.ShaderMaterial({
+        uniforms,
+        transparent: true,
+        depthWrite: false,
+        vertexShader: `attribute vec4 go;attribute vec3 corner;uniform float clock,fogNear,fogFar;varying vec3 q;varying float a;
+      void main(){float u=fract(clock*.21+go.w),r=corner.z*(.35+1.5*u),s=go.w*40.+clock*.25;
+        vec4 p=viewMatrix*vec4(position+go.xyz*u*4.7,1.);p.xy+=mat2(cos(s),sin(s),-sin(s),cos(s))*corner.xy*r;
+        a=smoothstep(0.,.15,u)*(1.-u)*(1.-smoothstep(fogNear,fogFar,-p.z))*smoothstep(1.,6.,-p.z);q=vec3(corner.xy,go.w*9.);gl_Position=projectionMatrix*p;}`,
+        fragmentShader: `varying vec3 q;varying float a;
+      void main(){float d=length(q.xy),n=.75+.25*sin(q.x*4.+q.z)*sin(q.y*5.-q.z);gl_FragColor=vec4(vec3(.80,.66,.52),pow(max(0.,1.-d*d),2.)*n*a*.62);}`,
+      }),
+      'landmark steam',
+      5
+    )
+  }
   // Mesh draped over road, verge and terrain. rects: {x0,z0,x1,z1,uv,col}
   drape(rects, step) {
     const { course } = this,
+      deck = course.id === 0 ? deckAt(course) : () => undefined,
       pos = [],
       uv = [],
       hue = [],
@@ -3485,7 +3528,7 @@ export class Landmarks {
         for (let j = 0; j <= nz; j++) {
           const x = lerp(x0, x1, i / nx),
             z = lerp(z0, z1, j / nz)
-          pos.push(x, course.ground(x, z) + (this.road(x, z) < 15 ? 0.37 : 0), z)
+          pos.push(x, max(course.ground(x, z) + (this.road(x, z) < 15 ? 0.37 : 0), deck(x, z) ?? -1e9), z)
           uv.push(lerp(u0, u1, i / nx), lerp(v0, v1, j / nz))
           hue.push(...col)
           if (i < nx && j < nz && (!hit || hit[i * nz + j])) {

@@ -39,6 +39,48 @@ export const shore = (x, z) => {
   )
 }
 
+// The road over the great crater of S/2018 J 4: a leap over the rim, once round the wall and up it, out by a second leap, home through the corners
+const CRATER = { x: 105, z: -330, rim: 186, floor: 58, deep: 38 }
+const bowlRoad = () => {
+  const P = [],
+    put = (x, z) => P.push([x, z]),
+    { x: X, z: Z } = CRATER
+  for (let z = 0; z > -310; z -= 20) put(0, z)
+  put(0, -317)
+  for (let f = 7; f <= 186; f += 7) {
+    const r = 105 + 40 * ease((f - 20) / 165),
+      a = f / 57.296
+    put(X - r * Math.cos(a), Z - r * Math.sin(a))
+  }
+  for (const [x, z] of [
+    [250, -300],
+    [252, -280],
+    [253, -260],
+    [253, -240],
+    [253, -220],
+    [253, -200],
+    [253, -180],
+    [253, -160],
+    [253, -140],
+    [253, -120],
+  ])
+    put(x, z)
+  // Straights and arcs, as in placekit: the loop closes far outside, and only the part from the last straight to the start is kept
+  const home = route([
+    [0, 142, 50],
+    [0, -120, 20],
+    [253, -120, 20],
+    [253, -28, 38],
+    [158, -34, 36],
+    [150, 58, 36],
+    [254, 72, 38],
+    [240, 158, 40],
+    [118, 132, 60],
+  ])
+  const from = home.findIndex(([x, z]) => x > 250 && z > -90)
+  for (const [x, z] of [...home.slice(from), ...home.slice(0, 3)]) if (!(x < 1 && z < 14)) put(x, z)
+  return P
+}
 export const places = {
   // Metis goes round once in seven hours and crosses Jupiter's shadow every time. The ring it rides in shines on beyond the shadow.
   Metis: {
@@ -549,6 +591,65 @@ export const places = {
       ],
       eye: [0.14, 0.16, 0.17],
       veil: [0.06, 0.08, 0.09],
+    },
+  },
+
+  // S/2018 J 4 circles Jupiter on a steep orbit all of its own. The banded crater, the ice in it and the comet over it are ours.
+  'S/2018 J 4': {
+    track: 'The Great Bowl',
+    place: 'comet',
+    great: CRATER,
+    pull: 1.05,
+    accent: 0xdfe6e2,
+    floor: false,
+    look: { family: 'charcoal', style: 3, base: 0x86837c },
+    line: bowlRoad(),
+    jumps: [158, 830],
+    jumpSide: [0, 0],
+    pads: [40, 330, 470, 610, 1010, 1180, 1330],
+    padSide: [0, 2, -3, 3, 0, 0, 0],
+    road: {
+      width: [
+        [60, 8.7],
+        [260, 9.6],
+        [700, 9.6],
+        [760, 8.7],
+      ],
+      edges: [],
+      turns: [980, 1090, 1290],
+    },
+    shape: (x, z, b) => {
+      const C = CRATER,
+        r = Math.hypot(x - C.x, z - C.z),
+        t = (r - C.floor) / (C.rim - C.floor),
+        k = t < 0 ? 0 : t > 1 ? 1 : t
+      return (
+        b +
+        swell(x, z) * (0.25 + 0.75 * ease((r - C.rim) / 70)) -
+        C.deep * (1 - (ease(k) * 7 + k) / 8) +
+        5 * ease((r - 144) / 46) * (1 - ease((r - C.rim) / 75)) +
+        bowl(x, z, [78, 48, 38, 8]) +
+        bowl(x, z, [-96, 60, 60, 10])
+      )
+    },
+    mood: { dim: 0.05, size: 7 },
+    aim: [0.02, 0.21, 1],
+    view: 60,
+    light: {
+      sun: [0.24, 0.5, 0.83],
+      key: [2.6, 2.35, 1.95],
+      high: [0.06, 0.09, 0.14],
+      bounce: [0.24, 0.22, 0.2],
+      side: [0.42, 0.68, 1.05],
+      from: [0.03, 0.27, -0.96],
+      line: [0.34, 0.36, 0.4],
+      zenith: [0.004, 0.006, 0.01],
+      edge: [
+        [0.7, 1.0, 1.5],
+        [1.7, 1.5, 1.2],
+      ],
+      eye: [0.15, 0.17, 0.2],
+      veil: [0.03, 0.035, 0.045],
     },
   },
 

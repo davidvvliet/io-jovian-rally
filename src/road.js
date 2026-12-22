@@ -7,6 +7,7 @@ import { finishBuild, Batch, PI, TAU, random, clamp, lerp, part, makeCanvas, sha
 import { angle, HALF } from './course.js'
 import { surfaceMaterial } from './surface.js'
 import { trackside } from './edges.js'
+import { dip, drifts, taken } from './launchpad.js'
 import {
   arch,
   dish,
@@ -357,7 +358,7 @@ export function* layTrack(scene, c) {
         : [0x31cdff, 0xff6524, 0xffbd12, 0x24e39b, 0xc176fc][Math.abs(c.data.seed) % 5],
     center = c.center,
     rocks = new Batch(),
-    sites = [...landmarkSites(c), ...(c.id < 4 ? [{ ...c.at(-12, 22), r: 17 }] : [])]
+    sites = [...landmarkSites(c).filter((q) => !q.late), ...(c.id < 4 ? [{ ...c.at(-12, 22), r: 17 }] : [])]
   const station = c.id > 6 && !c.data.place ? survey(c) : null
   const mid = station ? sight(c) : null
   if (station) sites.push(station, mid)
@@ -374,6 +375,7 @@ export function* layTrack(scene, c) {
     })
   yield
   if (road.fork && !c.id) forkSign(b, c)
+  const hole = c.id === 0 ? dip(c) : null // room for the launch site
   if (c.data.floor !== false)
     groundSheet(
       scene,
@@ -412,10 +414,11 @@ export function* layTrack(scene, c) {
             0.72 * clamp(1 - ((x - mid.x - 3) ** 2 + (z - mid.z + 3) ** 2) / 576) -
             0.61 * clamp(1 - ((x - station.x) ** 2 + (z - station.z) ** 2) / 205)
           : 1
-        return [x, y - 0.21, z, x / 14, z / 14, l * shade]
+        return [x, y - 0.21 - (hole?.(x, z, y - 0.21) ?? 0), z, x / 14, z / 14, l * shade]
       },
       'ground'
     )
+  if (hole) drifts(scene, c, groundSheet, edge)
   yield
   const open = (s) => c.data.open?.some(([a, b]) => s > a && s < b) // stretches where the tarmac is missing
   function strip(l, r, n, type, offset = 0) {
@@ -549,11 +552,13 @@ export function* layTrack(scene, c) {
           s = rand() * L
         const q = c.at(s, side * (14 + size * 2 + rand() * 15))
         if (sites.some((p) => Math.hypot(q.x - p.x, q.z - p.z) < p.r + size) || edge.busy(q, size)) continue
+        const turn = [rand() * 0.605, rand() * 3, rand() * 0.727]
+        if (hole && taken(c, q.x, q.z, size)) continue
         rocks.rock(
           id === 1 ? 0xc7edff : id === 2 ? 0x9eb6ce : 0xeae5e3,
           [q.x, q.y - 0.49, q.z],
           [size * 1.44, size * 0.78, size],
-          [rand() * 0.605, rand() * 3, rand() * 0.727]
+          turn
         )
       }
   }
@@ -561,7 +566,7 @@ export function* layTrack(scene, c) {
   stones(scene, rocks, c.id, id)
   yield
   if (station) outpost(scene, c, accent)
-  if (c.id < 4) yard(scene, c)
+  if (c.id > 0 && c.id < 4) yard(scene, c)
   yield
   const tick = roadObjects(scene, c, b)
   scene.userData.rail = b.finish(scene)

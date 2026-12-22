@@ -102,7 +102,7 @@ vec4 mist(vec3 w){
 }
 vec3 veiled(vec3 c,vec3 w,float add){vec4 m=mist(w);return pow(pow(max(c,0.),vec3(2.2))*(add>.99?sqrt(m.a):m.a)+m.rgb*(1.-add),vec3(.4545));}
 `
-const MATTE = /^(stone|body|lobe|vault)$/
+const MATTE = /^(stone|beds|body|lobe|vault)$/
 // Safe to call again when karts have been added: what has been treated stays as it is.
 function lens(scene, u, night, mist) {
   const twins = new Map()
@@ -608,6 +608,98 @@ function afterglow(sun, mist) {
   m.renderOrder = -2
   m.name = 'afterglow'
   m.userData.far = true
+  return m
+}
+
+// A comet that has come apart: eleven heads in a row, every tail blown straight away from the sun, the dust in a slow curve, the gas in a line.
+function comet(sun, at) {
+  const h = unit(at),
+    k = dot(sun, h),
+    x = unit(h.map((v, i) => v * k - sun[i])),
+    y = [h[1] * x[2] - h[2] * x[1], h[2] * x[0] - h[0] * x[2], h[0] * x[1] - h[1] * x[0]],
+    up = y[1] < 0 ? -1 : 1
+  const g = new T.BufferGeometry(),
+    q = [
+      [-0.7, -0.62],
+      [2.1, -0.62],
+      [2.1, 0.95],
+      [-0.7, 0.95],
+    ]
+  g.setAttribute(
+    'position',
+    new T.Float32BufferAttribute(
+      q.flatMap(([a, b]) => h.map((v, i) => v + x[i] * a + y[i] * b * up)),
+      3
+    )
+  )
+  g.setAttribute('uv', new T.Float32BufferAttribute(q.flat(), 2))
+  g.setIndex([0, 1, 2, 0, 2, 3])
+  const m = new T.Mesh(
+    g,
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+      blending: T.AdditiveBlending,
+      vertexShader:
+        'varying vec2 q;void main(){q=uv;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p.xyww;gl_Position.z*=.99999;}',
+      fragmentShader: `varying vec2 q;void main(){vec3 c=vec3(0.);
+      for(int i=0;i<11;i++){float f=float(i),e=f-4.;vec2 d=q-vec2(e*.052+.008*sin(f*5.1),e*.024+.004*sin(f*3.7));
+        float b=i==4?1.:.16+.30*fract(sin(f*12.99)*43.7),r=length(d);
+        c+=b*vec3(1.,.95,.84)*(.00012/(r*r+.00005)+.0042/(r+.012)*exp(-r*5.));
+        if(d.x<=0.)continue;
+        float v=d.y-.13*d.x*d.x,w=.010+.115*d.x,s=v/w,a=exp(-s*s*1.5)*exp(-d.x*(i==4?1.25:2.6))*smoothstep(0.,.02,d.x)*.030/(.055+d.x);
+        a*=.80+.20*sin(s*9.+f*2.)*smoothstep(.05,.4,d.x);
+        c+=b*a*vec3(1.,.91,.74)*3.4;
+        if(i==4){float n=(d.y+.045*d.x+.006*sin(d.x*17.))/(.006+.022*d.x);c+=vec3(.36,.60,.82)*exp(-n*n)*exp(-d.x*1.1)*smoothstep(0.,.03,d.x)*(.42+.10*sin(d.x*41.+sin(d.x*13.)*2.));}
+      }
+      vec2 o=smoothstep(vec2(-.7,-.62),vec2(-.45,-.4),q)*smoothstep(vec2(2.1,.95),vec2(1.6,.6),q);gl_FragColor=vec4(c*o.x*o.y,1.);}`,
+    })
+  )
+  m.frustumCulled = false
+  m.renderOrder = -1
+  m.name = 'comet'
+  m.userData.far = true
+  return m
+}
+
+// Vapour from open ice: soft puffs that rise, widen and thin out. Rows of [foot, direction, reach].
+function vapour(list, time, cold, warm) {
+  const N = 30,
+    g = new T.BufferGeometry(),
+    rnd = random(9),
+    p = [],
+    d = [],
+    s = []
+  for (const [a, e, l] of list)
+    for (let i = 0; i < N; i++) {
+      p.push(...a)
+      d.push(...e.map((v) => v * l))
+      s.push(i / N, rnd() * 2 - 1, rnd() * 2 - 1)
+    }
+  for (const [k, v] of [
+    ['position', p],
+    ['go', d],
+    ['seed', s],
+  ])
+    g.setAttribute(k, new T.Float32BufferAttribute(v, 3))
+  const m = new T.Points(
+    g,
+    new T.ShaderMaterial({
+      ...premixed,
+      uniforms: { uTime: time, cold: vec(cold), warm: vec(warm) },
+      vertexShader: `attribute vec3 go,seed;uniform float uTime;varying float k;varying vec2 q;
+      void main(){float a=fract(seed.x+uTime*.045),u=pow(a,.72),l=length(go);vec3 w=position+go*u+vec3(seed.y,seed.y*seed.z*.5,seed.z)*l*.16*a+vec3(.10,0.,.03)*l*a*a;
+        vec4 mvPosition=viewMatrix*vec4(w,1.);gl_Position=projectionMatrix*mvPosition;q=seed.yz;k=smoothstep(0.,.05,a)*pow(1.-a,1.6)*.30;
+        gl_PointSize=min(300.,l*(.05+.34*u)*620.*projectionMatrix[1][1]/gl_Position.w);}`,
+      fragmentShader:
+        'uniform vec3 cold,warm;varying float k;varying vec2 q;void main(){vec2 c=gl_PointCoord*2.-1.;float r=dot(c,c);if(r>1.)discard;float a=k*(1.-r)*(1.-r)*(1.+.3*sin(c.x*4.+q.x*9.)*sin(c.y*5.+q.y*7.));gl_FragColor=vec4(mix(cold,warm,smoothstep(-.6,.9,c.x))*a,a);}',
+    })
+  )
+  m.name = 'vapour'
+  m.renderOrder = 5
+  m.frustumCulled = false
+  m.userData.raw = true
   return m
 }
 
@@ -2005,6 +2097,410 @@ const worlds = {
       bend: 1 / 5200,
       mist,
       tick: parted.tick,
+    }
+  },
+
+  // S/2018 J 4: a broken comet over a great crater. A warm sun from behind the start, the comet's own cold light from ahead. The road leaps in
+  // over the rim and rides round under a steep wall of banded rock; the bowl falls away on the inside to a mouth of broken slabs that smokes.
+  comet(scene, c, time) {
+    const sun = unit(c.data.light.sun),
+      from = unit([0.03, 0.27, -0.96]),
+      rnd = random(23),
+      dark = [0.034, 0.076, 0.15],
+      warm = daylight(sun, [1.16, 1.02, 0.82], 6.4, dark),
+      tilt = [(sun[0] / sun[1]) * 0.4, (sun[2] / sun[1]) * 0.4],
+      C = c.data.great
+    const lit = (n, open = 1, k = 1) => {
+      const l = max(0, (dot(n, from) + 0.45) / 1.45) ** 1.6 * k,
+        o = warm(n, open, k)
+      return [o[0] + 0.72 * l, o[1] + 0.98 * l, o[2] + 1.34 * l]
+    }
+    const out = (x, z) => hypot(x - C.x, z - C.z),
+      turn = (x, z) => {
+        const a = Math.atan2(C.z - z, C.x - x) * 57.296
+        return a < -90 ? a + 360 : a
+      },
+      ring = (f) => 105 + 40 * smooth(20, 185, f) // degrees round from the west, and how far out the road runs there
+    // The wall: how high it stands above the road, metres out from the road's middle
+    const tall = (f) => smooth(-6, 16, f) * smooth(186, 166, f),
+      crest = (f) => 7 + 4.5 * noise(f * 0.11, 2) + 2.2 * noise(f * 0.37, 6),
+      foot = 16.5,
+      deepest = (f) => 21 + 5 * noise(f * 0.09, 9)
+    const table = Array.from({ length: 194 }, (_, i) => {
+      const f = i - 6,
+        a = f / 57.296
+      return [
+        ring(f) + foot,
+        deepest(f),
+        c.ground(C.x - ring(f) * cos(a), C.z - ring(f) * sin(a)),
+        crest(f),
+        tall(f),
+      ]
+    })
+    const field = (x, z) => {
+      const f = turn(x, z)
+      if (f < -6 || f > 186) return -99
+      const [R, W, y, top, k] = table[floor(f + 6)],
+        o = out(x, z) - R
+      return o < 0 || o > W + 14 ? -99 : lerp(y, top, min(1, o / W) * k)
+    }
+    const flat = hypot(sun[0], sun[2]),
+      shade = (x, y, z) => {
+        let k = 1
+        if (out(x, z) < C.rim + 10)
+          for (let d = 4; d < 76 && k > 0; d += 6)
+            k = min(
+              k,
+              smooth(
+                2.2,
+                -1.2,
+                field(x + (sun[0] / flat) * d, z + (sun[2] / flat) * d) - y - (d * sun[1]) / flat
+              )
+            )
+        return k
+      }
+    // Frost stays where the sun comes least: on the far side of the bowl
+    const rime = (x, y, z, o) => {
+      const f = turn(x, z),
+        k =
+          (1 - 0.75 * o) *
+          smooth(96, 150, f) *
+          smooth(-0.3, 0.25, fbm(x * 0.045 + y * 0.09, z * 0.045) + 0.35 * noise(f * 1.1, y * 0.45))
+      return (v) => v.map((q, i) => q + (1 - o) * [0.16, 0.26, 0.42][i] + k * [1.15, 1.75, 2.5][i])
+    }
+    const beds = [
+      [1.2, 1.14, 1.04],
+      [0.64, 0.6, 0.56],
+      [0.44, 0.32, 0.27],
+      [1.14, 0.94, 0.72],
+      [0.27, 0.28, 0.33],
+      [1.0, 1.0, 0.98],
+      [0.66, 0.45, 0.35],
+    ].map((b) => new T.Vector3(...b))
+    // The beds are drawn per pixel: each layer its own rock, thin seams in it, pale scree running down over them
+    const own = {
+      name: 'beds',
+      uniforms: {
+        uBowl: { value: new T.Vector4(C.x, C.z, C.floor, C.rim + 16) },
+        uBed: { value: beds },
+        uIce: { value: new T.Vector3(c.at(926).x, c.at(926).z, 14.6) },
+      },
+      head: 'uniform vec4 uBowl;uniform vec3 uBed[7],uIce;\n',
+      paint: `
+  {vec2 e=vOn.xz-uBowl.xy;float r=length(e),a=atan(e.y,e.x),in_=smoothstep(uBowl.z-4.,uBowl.z+12.,r)*smoothstep(uBowl.w+12.,uBowl.w+1.,r);
+  if(in_>0.){float q=(vOn.y+60.+1.1*sin(e.x*.031)*sin(e.y*.027)+.35*(wide.g/max(mean.g,.01)-1.))/3.9,f=fract(q);int i=int(mod(floor(q),7.)),j=int(mod(floor(q)+1.,7.));
+    vec3 b=mix(uBed[i],uBed[j],smoothstep(.90,1.,f))*(1.-.30*smoothstep(.10,.0,abs(f-.37))-.22*smoothstep(.06,.0,abs(f-.68)))*(1.-.45*smoothstep(.86,.95,f)*smoothstep(1.,.95,f));
+    float fan=smoothstep(.45,1.,.62*sin(a*19.+3.*sin(a*5.))+.45*sin(a*47.+r*.03));
+    diffuseColor.rgb*=mix(vec3(1.),mix(mix(b,vec3(1.06,1.03,.98),fan*.5),vec3(1.15),.82*smoothstep(.35,1.1,vColor.b-vColor.r)),in_);}
+  // The broken face of the fallen piece: the layers it froze in, dusty ones between clear ones, and cracks
+  vec2 m=abs(vOn.xz-uIce.xy);float ice=smoothstep(.25,.9,vColor.b-vColor.r)*step(m.x,uIce.z+7.)*step(m.y,46.);
+  if(ice>0.){float h=vOn.y*.55+vOn.z*.16*sign(vOn.x-uIce.x)+1.2*sin(vOn.z*.11)+.35*(wide.g/max(mean.g,.01)-1.),k=fract(h*.27),d=fract(h*.81+.2);
+    float lay=mix(.26,1.35,smoothstep(.0,.10,k)*smoothstep(1.,.62,k))*(1.-.35*smoothstep(.22,.0,abs(d-.5)));
+    diffuseColor.rgb*=mix(vec3(1.),mix(vec3(1.06,.95,.84),vec3(1.),smoothstep(.4,1.,lay))*lay,ice);}}`,
+    }
+    const X = C.x - 4,
+      Z = C.z + 2
+    const ground = land(c, {
+      sun,
+      sharp: 14,
+      n: 190,
+      material: stone(c, { tilt, own }),
+      cover: shade,
+      rise: (x, z, d) => {
+        const r = out(x, z),
+          f = turn(x, z)
+        return (
+          (6 * fbm(x * 0.012 + 5, z * 0.012) + 2 * fbm(x * 0.05, z * 0.05)) * smooth(190, 235, r) +
+          1.1 * fbm(x * 0.07, z * 0.07) -
+          17 * smooth(ring(f) - 14, ring(f) - 62, r) * smooth(-40, 0, f)
+        )
+      },
+      // A light blanket lies around the rim, in rays; frost has settled round the mouth in the middle
+      paint: (x, y, z, n) => {
+        const r = out(x, z),
+          f = Math.atan2(z - C.z, x - C.x),
+          ray =
+            smooth(0.1, 0.6, noise(f * 7, 1)) *
+            smooth(C.rim + 130, C.rim, r) *
+            smooth(C.rim - 10, C.rim + 6, r),
+          k = (0.9 + 0.3 * fbm(x * 0.03, z * 0.03)) * (1 + 0.25 * ray),
+          far = smooth(0.0, 0.55, fbm(x * 0.008 + 4, z * 0.008))
+        const g = hypot(x - X, z - Z),
+          ice = smooth(74 + 26 * noise(Math.atan2(z - Z, x - X) * 5, 3), 26, g) * 0.85
+        return rime(
+          x,
+          y,
+          z,
+          r < C.rim && turn(x, z) > 88 ? shade(x, y, z) : 1
+        )(lit(n, 1, k)).map(
+          (v, i) =>
+            v *
+            lerp(
+              lerp(
+                [1.04, 1.0, 0.94][i],
+                [0.74, 0.7, 0.7][i],
+                far * (1 - ray) * smooth(C.rim - 8, C.rim + 20, r)
+              ),
+              [1.05, 1.32, 1.72][i],
+              ice
+            )
+        )
+      },
+    })
+    // The wall itself, in ledges, with buttresses and gullies, and a sharp crest
+    const wall = new Skin(),
+      rows = 30,
+      cols = 196,
+      ledge = (y, f) => {
+        const q = (y + 60) / 3.9 + 0.4 * noise(f * 0.2, 3),
+          k = q - floor(q)
+        return (k < 0.8 ? k / 0.8 : (1 - k) / 0.2) - 0.5
+      }
+    wall.sheet(
+      cols,
+      rows,
+      (i, j) => {
+        const f = lerp(-7, 187, i / (cols - 1)),
+          R = ring(f),
+          a = f / 57.296,
+          at = (o) => [C.x - (R + o) * cos(a), C.z - (R + o) * sin(a)],
+          T_ = tall(f),
+          W = deepest(f),
+          [bx, bz] = at(foot),
+          y0 = min(c.ground(bx, bz), ground.height(bx, bz)) - 1.5,
+          top = crest(f) + 0.8 * noise(f * 1.7, 4)
+        const t = min(1, j / (rows - 4)),
+          back = max(0, j - (rows - 4)),
+          y = lerp(y0, top, t ** 0.92 * T_),
+          g = smooth(0, 0.12, t) * T_
+        let o =
+            foot +
+            W * (t * 0.86 + 0.14 * t * t) +
+            g *
+              (2.1 * ledge(y, f) +
+                (3.4 * noise(f * 0.42, 1) + 1.7 * noise(f * 1.3, t * 2)) * (1 - t * 0.5) +
+                0.6 * noise(f * 4, y * 0.5)),
+          h = y
+        if (back) {
+          o += [0, 2.5, 11, 30][back]
+          const [p, q] = at(o)
+          h =
+            back > 2
+              ? ground.height(p, q) - 2.5
+              : lerp(ground.height(p, q) - 2.5, y - (back > 1 ? 1.2 : -0.35), T_)
+        }
+        const [x, z] = at(o)
+        return [x, h, z, i * 0.17, h / 14, t, back, -cos(a), -sin(a)]
+      },
+      (p, n) => {
+        const o = shade(p[0] - p[7] * 1.5, p[1] + 1, p[2] - p[8] * 1.5),
+          e = smooth(0.93, 1, p[5]) * (p[6] < 2 ? 1 : 0)
+        return rime(
+          ...p.slice(0, 3),
+          o
+        )(lit(n, o, (0.8 + 0.22 * fbm(p[0] * 0.06, p[1] * 0.09 + p[2] * 0.06)) * (1 + 0.9 * e))).map(
+          (v, i) => v + e * (1 - o) * [4.2, 3.2, 2.0][i]
+        )
+      },
+      { out: (p) => [p[0] + p[7] * 60, p[1] - 70, p[2] + p[8] * 60] }
+    )
+    // A mouth: slabs of dark rock broken up and outward round a throat, frost on whatever faces the vapour
+    const slabs = new Skin(),
+      slab = (x, z, a, w, th, h, lean, k) => {
+        const y0 = ground.height(x, z) - h * 0.12,
+          C_ = cos(a),
+          S = sin(a)
+        slabs.sheet(
+          13,
+          17,
+          (i, j) => {
+            const t = i / 12,
+              f = ((j % 16) / 16) * TAU,
+              cu = cos(f),
+              su = sin(f),
+              e = max(abs(cu), abs(su)),
+              s = noise(k, 7) > 0 ? 1 : -1,
+              cut = 1 - 0.3 * (1 + (s * cu) / e) * 0.55 - 0.12 * noise(cu * 4 + k, su * 2),
+              step = 0.1 * (floor(t * 4 + noise(k, 1)) % 2 ? 1 : -1) * (abs(cu / e) > 0.8 ? 1 : 0)
+            const W = w * (1 - 0.3 * t + step + 0.1 * noise(t * 6 + k, cu * 2)),
+              D = th * (1 - 0.4 * t) * (1 + 0.22 * noise(t * 7, cu * 3 + k)),
+              off = lean * h * t + 0.05 * h * noise(k, t * 4),
+              y = h * 1.15 * t * lerp(1, cut, smooth(0.15, 0.9, t))
+            return [
+              x + C_ * ((su / e) * D + off) - ((S * cu) / e) * W,
+              y0 + y,
+              z + S * ((su / e) * D + off) + ((C_ * cu) / e) * W,
+              (j / 16) * 4,
+              (t * h) / 7,
+              t,
+              su / e,
+              x + C_ * off,
+              z + S * off,
+            ]
+          },
+          (p, n) => {
+            const ice = clamp(
+              smooth(0.4, 0.8, p[5] + 0.3 * noise(p[0] * 0.3 + p[1] * 0.2, p[2] * 0.3)) +
+                0.55 * smooth(0.2, -0.7, p[6]) * smooth(0.15, 0.6, p[5])
+            )
+            return lit(n, 1, 1).map((v, i) => v * lerp([0.4, 0.36, 0.32][i], [0.92, 1.22, 1.62][i], ice))
+          },
+          { wrap: true, out: (p) => [p[7], p[1], p[8]] }
+        )
+      }
+    const mouth = (x, z, R, H, n, k) => {
+      for (let i = 0; i < n; i++) {
+        const a = ((i + 0.7 * rnd() - 0.35) / n) * TAU + k,
+          big = i % 4 === 1,
+          h = H * (big ? 0.85 + 0.25 * rnd() : 0.28 + 0.34 * rnd())
+        slab(
+          x + R * cos(a),
+          z + R * sin(a),
+          a + rnd() * 0.5 - 0.25,
+          R * (big ? 0.5 : 0.28 + 0.22 * rnd()),
+          R * (0.15 + 0.1 * rnd()),
+          h,
+          0.14 + 0.42 * rnd(),
+          i * 2.3 + k
+        )
+      }
+      ground.stamp(x, z, R * 1.15, H * 0.75)
+    }
+    mouth(X, Z, 22, 47, 12, 0.55)
+    mouth(X + 3, Z - 2, 11, 27, 6, 1.7)
+    const vents = [
+      [[X, ground.height(X, Z) + 7, Z], unit([-0.05, 1, 0.04]), 132],
+      [[X - 7, ground.height(X, Z) + 5, Z + 5], unit([-0.26, 1, 0.12]), 92],
+      [[X + 8, ground.height(X, Z) + 5, Z - 4], unit([0.2, 1, -0.1]), 78],
+    ]
+    // The second sight, where the second leap comes down: a piece of the comet has fallen here and split. The road runs through the cleft.
+    // Dark crust outside; blue ice inside, in the layers it froze in. Jupiter stands in the gap.
+    const M = c.at(926),
+      halves = []
+    for (const q of [-1, 1]) {
+      const [RX, RY, RZ, dz] = q < 0 ? [40, 47, 35, -3] : [33, 36, 31, 5],
+        Z0 = M.z + dz,
+        y0 = min(ground.height(M.x + q * 16, Z0), ground.height(M.x + q * (16 + RX * 0.7), Z0)) - 6,
+        k = q * 9 + 4
+      const face = (z, y) =>
+        13.5 +
+        1.1 * abs(noise(z * 0.11 + k, y * 0.13)) * 2 +
+        0.9 * abs(noise(z * 0.4, y * 0.3 + k)) +
+        0.2 * max(0, y - 17) +
+        (y > 15 ? 2.2 * noise(z * 0.09, y * 0.1 + k) : 0)
+      wall.sheet(
+        30,
+        65,
+        (i, j) => {
+          const f = (PI * (q < 0 ? j : 64 - j)) / 64,
+            out = i > 12,
+            t = min(1, i / 12),
+            o = out ? (((i - 13) / 16) * PI) / 2 : 0,
+            cf = cos(f),
+            sf = max(0, sin(f)) ** 0.8
+          const rag =
+              1 +
+              0.17 * noise(f * 2.2 + k, o * 2) +
+              0.13 * (1 - 2.4 * abs(noise(f * 4.5 + k, o * 3 + 3))) +
+              0.05 * noise(f * 14 + k, o * 9),
+            R = t * rag
+          const z = RZ * R * cf,
+            y = RY * R * sf,
+            g = face(z, y)
+          return out
+            ? [
+                M.x + q * (g + RX * sin(o) * (1 + 0.22 * noise(f * 2 + k, o * 3))),
+                y0 + RY * rag * cos(o) * sf,
+                Z0 + RZ * rag * cos(o) * cf,
+                (o * RX) / 10,
+                (f * (RY + RZ)) / 20,
+                1 + (i - 13) / 16,
+                y,
+                M.x + q * (14 + RX * 0.4),
+                Z0,
+              ]
+            : [
+                M.x + q * (g + 1.2 * smooth(0.9, 1, t)),
+                y0 + y,
+                Z0 + z,
+                z / 10,
+                y / 10,
+                t,
+                y,
+                M.x + q * (14 + RX * 0.4),
+                Z0,
+              ]
+        },
+        (p, n, i) => {
+          const h = p[6] - 4
+          if (i > 12) {
+            const ice = smooth(1.16, 1.0, p[5] + 0.16 * noise(p[1] * 0.2, p[2] * 0.2))
+            return lit(n, 0.5 + 0.5 * smooth(0, 9, p[1] - y0), 1).map(
+              (v, i) => v * lerp([0.6, 0.52, 0.45][i], [1.0, 1.2, 1.5][i], ice)
+            )
+          }
+          const e = smooth(0.55, 1, p[5]),
+            glow = 0.75 + 1.5 * e * e + 1.1 * smooth(3, 30, h)
+          return lit(n, 0.35 + 0.65 * smooth(4, 30, h), 0.9).map(
+            (v, i) => v * [0.8, 1.0, 1.2][i] + glow * [0.62, 1.22, 1.95][i]
+          )
+        },
+        { out: (p) => [p[7], y0 + RY * 0.3, p[8]] }
+      )
+      halves.push([M.x + q * (16 + RX * 0.45), y0 + RY * 0.93, Z0])
+    }
+    for (const [i, p] of halves.entries()) vents.push([p, unit([0.1 - 0.25 * i, 1, 0.1]), 58 - 10 * i])
+    // Smaller ones along the way home
+    for (const [s, q, R, H] of [
+      [1068, 1, 6, 10],
+      [1150, -1, 7, 14],
+      [1262, 1, 5.5, 10],
+      [1345, -1, 8, 15],
+      [1440, 1, 5.5, 9],
+      [1530, -1, 7, 13],
+    ]) {
+      const p = c.at(s, q * (c.road.limit(s, q) + 9 + R * 1.7))
+      if (c.project(p.x, p.z).d < 13 + R * 2) continue
+      mouth(p.x, p.z, R, H, 7, s * 0.37)
+      vents.push([[p.x, ground.height(p.x, p.z) + 1, p.z], unit([0.06, 1, 0.05]), 30 + H])
+    }
+    // What was thrown out: around the mouth, down the wall, over the rim
+    const rubble = new Skin(),
+      spots = []
+    for (let k = 0; k < 130; k++) {
+      const a = rnd() * TAU,
+        r = 30 + rnd() ** 1.5 * 52
+      spots.push([X + r * cos(a), Z + r * sin(a), 0.5 + rnd() ** 4 * 5])
+    }
+    for (let k = 0; k < 420; k++) {
+      const p = c.at(rnd() * c.len, (rnd() < 0.5 ? -1 : 1) * (15 + rnd() ** 1.9 * 75)),
+        f = turn(p.x, p.z),
+        o = out(p.x, p.z) - ring(f)
+      if ((f > -8 && f < 188 && o > 11 && o < 52) || hypot(p.x - M.x, p.z - M.z) < 56) continue
+      spots.push([p.x, p.z, 0.35 + rnd() ** 5 * 6])
+    }
+    boulders(rubble, ground, rnd, spots, (p, n, b) => lit(n, 1, 0.6 + b * 0.3))
+    const cliff = wall.mesh(stone(c, { tilt: [0, 0], own, options: { side: T.DoubleSide } }), 'wall'),
+      rock = slabs.mesh(stone(c, { tilt: [0, 0] }), 'mouths')
+    cliff.userData.own = rock.userData.own = true
+    scene.add(
+      ground.mesh,
+      cliff,
+      rock,
+      rubble.mesh(stone(c, { tilt }), 'rock'),
+      vapour(vents, time, [0.56, 0.67, 0.82], [0.98, 0.9, 0.8]),
+      comet(unit([0.87, 0.45, 0.22]), from),
+      star(sun)
+    )
+    return {
+      ground,
+      day: [1.22, 1.1, 0.92],
+      dark: [0.044, 0.07, 0.112],
+      sun,
+      rim: [0.5, 0.76, 1.12, 1.3],
+      from,
+      beam: 1.6,
+      bend: 1 / 4200,
     }
   },
 

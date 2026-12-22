@@ -558,20 +558,21 @@ export function rock(c, name, uniforms, { options, head = '', body, cut }) {
   return m
 }
 export const vec = (v) => ({ value: new T.Vector3(...v) })
-export const stone = (c, { tilt = [0, 0], rough = 1, options } = {}) =>
+// `own` adds to it for one place: {name, uniforms, head, paint}. paint is GLSL that runs last; vOn is the point, wide the coarse grain
+export const stone = (c, { tilt = [0, 0], rough = 1, options, own = {} } = {}) =>
   rock(
     c,
-    'stone',
-    { uTilt: { value: new T.Vector3(...tilt, rough) } },
+    own.name ?? 'stone',
+    { uTilt: { value: new T.Vector3(...tilt, rough) }, ...own.uniforms },
     {
       options,
-      head: 'uniform vec3 uTilt;\n',
+      head: 'uniform vec3 uTilt;\n' + (own.head ?? ''),
       body: [
         'diffuseColor.rgb=mean*mix(vec3(1.),.42+.22*wide/mean+.36*fine/mean,uTilt.z);',
         `
   vec3 dA=texture2D(uPock,vMapUv*.19).rgb*2.-1.,dB=texture2D(uPock,vMapUv.yx*.71+.3).rgb*2.-1.;
   float lean=1.-dot(dA.xy*.8+dB.yx*.55,uTilt.xy);
-  diffuseColor.rgb*=vColor*clamp(lean,.06,2.6)*(1.+.35*(dA.z+dB.z));`,
+  diffuseColor.rgb*=vColor*clamp(lean,.06,2.6)*(1.+.35*(dA.z+dB.z));` + (own.paint ?? ''),
       ],
     }
   )

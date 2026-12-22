@@ -1,6 +1,6 @@
 // Bronze, silver and gold on every course, in single races, cups and time trials alike. Above gold, for experts, iridium.
 //   won(prefs,id)                 0 none, 1 bronze, 2 silver, 3 gold, 4 iridium. Kept in prefs.medals[id]
-//   earn(prefs,id,time)           stores a better medal and returns it, or 0
+//   earn(prefs,id,time,rookie)    stores a better medal and returns it, or 0. A race on Rookie gives silver at best
 //   medalRow(prefs,id)            the three target times, for course select
 //   medalLine(prefs,id,time,got)  the medal and the next target, for the results
 //   present(view,course,rank,first,time,sound)   the award: a shot like those in finale.js, with .card and .done
@@ -16,8 +16,8 @@ export const rankOf = (id, time) => {
   return time <= t[3] ? 4 : time <= t[2] ? 3 : time <= t[1] ? 2 : time <= t[0] ? 1 : 0
 }
 export const won = (prefs, id) => prefs.medals?.[id] || 0
-export function earn(prefs, id, time) {
-  const r = rankOf(id, time)
+export function earn(prefs, id, time, rookie) {
+  const r = Math.min(rankOf(id, time), rookie ? 2 : 4) // Rookie eases off by itself in the bends, so gold starts at Sport
   if (r <= won(prefs, id)) return 0
   ;(prefs.medals ??= {})[id] = r
   return r
@@ -68,7 +68,7 @@ export function medalRow(prefs, id) {
     '</div>'
   )
 }
-export function medalLine(prefs, id, time, got) {
+export function medalLine(prefs, id, time, got, rookie) {
   medalStyle()
   const r = won(prefs, id),
     next = TIMES[id][r]
@@ -82,7 +82,7 @@ export function medalLine(prefs, id, time, got) {
         : r
           ? 'Medal held · ' + RANKS[r]
           : 'No medal yet') +
-    (next ? '<em>' + RANKS[r + 1] + ' ' + format(next) + '</em>' : '') +
+    (next ? '<em>' + RANKS[r + 1] + ' ' + (rookie && r > 1 ? 'from Sport up' : format(next)) + '</em>' : '') +
     '</div>'
   )
 }
