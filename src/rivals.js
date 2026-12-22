@@ -181,6 +181,7 @@ export const LEVELS = [
   // lead: metres the pack plans to be ahead of the player early on, and at the flag.
   // hunt: the most effort of the two who go after a leading player. push: what they add on the last lap.
   // ease: how fast they let up, per second, up to twice that when they are far ahead, so that one big mistake is not the end of a beginner's race.
+  // grace: seconds of standing still they wait for. After that they drive their own race, wake: and this much harder, 12 s later.
   // skill: share of launches, tricks and banked boosts used well. slip: mistake rate.
   {
     name: 'easy',
@@ -194,13 +195,15 @@ export const LEVELS = [
     hunt: 0.7,
     push: -0.1,
     ease: 0.04,
+    grace: 8,
+    wake: 0.6,
     skill: 0.35,
     slip: 2,
   },
   {
     name: 'medium',
     base: 0.43,
-    lo: -0.25,
+    lo: 0.15,
     hi: 0.94,
     pull: 0.0035,
     wait: 0.005,
@@ -209,6 +212,8 @@ export const LEVELS = [
     hunt: 1.05,
     push: 0.04,
     ease: 0,
+    grace: 4,
+    wake: 0,
     skill: 0.65,
     slip: 1.3,
   },
@@ -224,6 +229,8 @@ export const LEVELS = [
     hunt: 1.07,
     push: 0.1,
     ease: 0,
+    grace: 1e9,
+    wake: 0,
     skill: 0.85,
     slip: 0.8,
   },
@@ -239,6 +246,8 @@ export const LEVELS = [
     hunt: 1.13,
     push: 0.25,
     ease: 0,
+    grace: 1e9,
+    wake: 0,
     skill: 1,
     slip: 0.5,
   },
@@ -273,6 +282,9 @@ function crests(course) {
 const LANE = 3.05 // side by side spacing
 // rate: change per second. The rest is extra effort: off the line, in one-lap races, and fading over the first half.
 const BAND = { launch: 0.35, rate: 0.035, sprint: 0.07, early: 0.08 }
+const PACE = 33 // m/s: what a second of standing still costs
+const ROOM = 3.2 // m between the middles of two karts in the air
+const SHOT = 0.13 // heading of the camera in Io's leap, as in view.js
 // Hunting. end: metres before the flag in which a saved bank is spent. tow: how close behind to use the slipstream.
 // place: only a player this far up is hunted. gap: metres kept behind until the last lap.
 // keen: extra effort. pull: effort per metre. rate: change per second.
@@ -688,6 +700,9 @@ class Car {
       this.fired =
       this.whip =
       this.settle =
+      this.lost =
+      this.sway =
+      this.wide =
         0
     this.load = 1
     this.launch = this.trick = this.flip = this.crest = false
@@ -706,6 +721,7 @@ export class Rivals {
     this.seed = seed
     this.er = null
     this.marks = [] // er: Io's last lap, given by Race
+    course.deck = null // left standing by an earlier race, it would be taken for road below
     this.options = {
       count: 5,
       level: 1,
@@ -907,7 +923,10 @@ export class Rivals {
       if ((this.tick + i) % 6 === 0) this.think(c, 0.1) // ten decisions a second, staggered
       if (racing) this.drive(c, dt)
     }
-    if (racing) this.contact(dt)
+    if (racing) {
+      this.contact(dt)
+      this.spread(dt)
+    }
     for (let i = 0; i < cars.length; i++) this.score(cars[i], dt)
     this.sort()
   }
@@ -935,12 +954,16 @@ export class Rivals {
       sane = vx * vx + vz * vz < 6400
     m.vx = sane ? vx : 0
     m.vz = sane ? vz : 0
+    if (this.clock > 0 && !p.leap) m.lost += dt * clamp(1 - p.speed / 15) // seconds thrown away, as good as standing still
     m.x = p.x
     m.y = p.y
     m.z = p.z
     m.side = p.side
     m.speed = p.speed
     m.leap = p.leap
+    if (this.tick % 6 === 1) m.wasQ = p.leap?.q
+    m.fly = p.air > 0.3 && !p.crest ? 1 : 0
+    m.wide = clamp(m.wide + (p.leap?.fly && this.er.touch - p.leap.t > 1.4 * p.speed ? 1.44 : -2.16) * dt)
     // Facing does not count, only travel: a spin is not a wrong way.
     const rate = d / dt
     this.reverse = this.clock < 0 ? 0 : clamp(this.reverse + (rate < -3 ? dt : rate > 2 ? -3 * dt : 0), 0, 1)
@@ -1201,7 +1224,9 @@ export class Rivals {
     if (!lead.ghost && !lead.finished) {
       const done = clamp(lead.s / (this.laps * len)),
         ahead = s - lead.s
-      const over = ahead - c.plan - lerp(L.lead[0], L.lead[1], done)
+      const far = ahead - c.plan - lerp(L.lead[0], L.lead[1], done)
+      const over = far > 0 ? Math.max(0, far - PACE * Math.max(0, lead.lost - L.grace)) : far // nobody waits for a kart that stood still
+      x += L.wake * clamp((lead.lost - L.grace) / 12)
       x -= over * L.pull + Math.max(0, over - 40) * L.wait + Math.min(0, over + 20) * L.chase
       ease *= clamp(over / 40, 1, 2) // faster the further they are out of reach
       // The hunters sit a few lengths behind a leading player, and on the last lap they go for the pass.
@@ -1269,6 +1294,7 @@ export class Rivals {
       f = c.leap,
       rand = this.rand
     this.absorb(c)
+    if (f.fly && f.own !== undefined) f.q = f.own // up here only its own jets move a kart
     if (f.lane === undefined) f.lane = clamp(f.q * 0.5 + (c.id - 2) * 1.5, -4.4, 4.4)
     let v = Math.hypot(c.vx, c.vz)
     const own = this.tops[c.id % this.tops.length],
@@ -1311,10 +1337,22 @@ export class Rivals {
       const d = Math.abs(l.t - f.t),
         x = f.q - l.q,
         room = k === this.me ? 4.6 : 3.7
-      if (d < 10 && Math.abs(x) < room)
-        push += (x || (c.id & 1 ? 1 : -1)) * (room / Math.max(0.4, Math.abs(x)) - 1) * (1.3 - d / 10)
+      const reach =
+        (k === this.me ? (l.t < f.t ? 11 : 7) : 6.5) +
+        clamp((l.t < f.t ? k.speed - v : v - k.speed) * 0.7, 0, 5) // sooner when the gap is closing
+      if (d < reach && Math.abs(x) < room)
+        push += (Math.sign(x) || (c.id & 1 ? 1 : -1)) * (room - Math.abs(x)) * clamp((reach - d) / 2)
     }
-    f.q = clamp(toward(f.q, f.lane, (push ? 0.4 : 1.8) * dt) + clamp(push * 3.4, -4.5, 4.5) * dt, -5.9, 5.9)
+    const lane = f.t < 6 ? f.lane : this.choose(c, f, v)
+    f.v = toward(
+      f.v || 0,
+      clamp((lane - f.q) * 2, push ? -1 : -3.4, push ? 1 : 3.4) + clamp(push * 3, -4.5, 4.5),
+      16 * dt
+    )
+    const q = f.q + f.v * dt
+    const edge = f.fly ? 6.8 : 5.9 // more room in the air than on the deck
+    f.own = f.q = clamp(q, -edge, edge)
+    if (f.q !== q) f.v = 0
     const p = er.at(f.t, f.q)
     c.boost = Math.max(0, c.boost - dt)
     c.drift = toward(c.drift, !f.fly && f.t > 8 && f.t < er.lip - 30 ? 0.8 : 0, dt * 3)
@@ -1360,6 +1398,58 @@ export class Rivals {
     c.goal = c.pass = c.tyre = c.slide = c.stuck = c.off = c.ramp = c.rise = 0
   }
 
+  // Choose a free lane before take-off and keep it: clear of everyone near for the whole flight, most of all of the player.
+  // The camera swings round in the leap (view.js), so a kart a few lengths behind can also end up between it and the player.
+  choose(c, f, v) {
+    if (f.aim !== undefined && (this.tick + c.id) % 6) return f.aim
+    const er = this.er,
+      m = this.me,
+      l = m.leap,
+      drift = l ? clamp((l.q - (m.wasQ ?? l.q)) * 10, -5, 5) * 0.5 : 0
+    let best = 1e9,
+      pick = f.lane
+    for (let q = -6.8, most = f.t > er.lip - 12 ? 6.9 : 6; q < 6.9; q += 0.85)
+      if (Math.abs(q) < most) {
+        let cost =
+            0.03 * Math.abs(q - f.lane) +
+            0.03 * Math.abs(q - f.q) +
+            (f.aim === undefined ? 0 : 0.06 * Math.abs(q - f.aim)),
+          wide = m.wide
+        for (let t = 0.15; t < 5 && cost < best; t += 0.33) {
+          const at = f.t + v * t,
+            side = toward(f.q, q, 3.4 * (t - 0.1))
+          if (at > er.touch) break
+          for (const k of this.pack) {
+            const n = k === c || k.ghost > 0 ? null : k.leap
+            if (!n) continue
+            const me = k === m,
+              gap = Math.abs(n.t + k.speed * t - at),
+              x = Math.abs(
+                side -
+                  (me ? n.q + drift * Math.min(1, t) : gap < 5 ? n.q : toward(n.q, n.aim ?? n.q, 3.4 * t))
+              )
+            if (gap < 6.5) cost += (me ? 4 : 2) * clamp(((me ? 4.6 : 3.7) - x) / 1.2) * clamp((6.5 - gap) / 2)
+          }
+          const there = l ? l.t + m.speed * t : 0
+          if (there <= at || there > er.touch) continue
+          wide = clamp(wide + 0.33 * (there > er.lip && er.touch - there > 1.4 * m.speed ? 1.44 : -2.16))
+          const me = er.at(there, l.q + drift * Math.min(1, t)),
+            a = me.a,
+            p = er.at(at, side)
+          const w = wide * wide * (3 - 2 * wide),
+            look = a + 0.37 * angle(er.at(there + 9).a - a) + w * 0.95 * angle(SHOT - a),
+            x = p.x - me.x,
+            z = p.z - me.z
+          if (z * Math.cos(look) - x * Math.sin(look) < 9 + 7 * w)
+            cost += (0.12 + w) * clamp((3.8 - Math.abs(x * Math.cos(look) + z * Math.sin(look))) / 1.4) // in front of the lens
+        }
+        if (cost < best) {
+          best = cost
+          pick = q
+        }
+      }
+    return (f.aim = pick)
+  }
   drive(c, dt) {
     const T = this.tune,
       rand = this.rand,
@@ -1753,6 +1843,34 @@ export class Rivals {
     }
   }
 
+  // Nobody can brake or steer much in the air, so karts that fly close together are eased apart sideways.
+  // A rival gives way to the player, never the other way round.
+  spread(dt) {
+    const len = this.course.len,
+      road = this.course.road
+    for (const c of this.cars) {
+      let want = 0
+      if (c.fly && !c.crest && !c.leap && !c.rescue && !(c.ghost > 0))
+        for (const k of this.pack) {
+          if (k === c || !k.fly || k.leap || k.ghost > 0 || Math.abs(k.y - c.y) > 2.6) continue
+          const ds = Math.abs(near(k.s - c.s, len)),
+            d = c.side - k.side
+          if (ds < 7 && Math.abs(d) < ROOM)
+            want +=
+              (Math.sign(d) || (c.id < k.id ? -1 : 1)) *
+              (ROOM - Math.abs(d)) *
+              clamp((7 - ds) / 2.5) *
+              (k === this.me ? 6 : 3.5)
+        }
+      if (want * c.side > 0 && Math.abs(c.side) > road.half(c.s) - 1.2) want = 0
+      c.sway = toward(c.sway, clamp(want, -3.6, 3.6), (want ? 24 : 12) * dt)
+      if (c.sway) {
+        c.x += c.sway * Math.cos(c.road) * dt
+        c.z += c.sway * Math.sin(c.road) * dt
+      }
+    }
+  }
+
   // Soft ellipses. Overlap is eased apart and closing speed is shared, so a nudge
   // moves both karts and nobody spins.
   contact(dt) {
@@ -1764,6 +1882,7 @@ export class Rivals {
           b = p[j],
           dx = b.x - a.x,
           dz = b.z - a.z
+        if (a.leap?.fly && b.leap?.fly) continue // see overLava
         if (
           !(dx * dx + dz * dz <= T.long * T.long) ||
           a.ghost > 0 ||
