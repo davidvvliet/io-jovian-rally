@@ -1,0 +1,143 @@
+// Jovian satellite catalogue, checked 2026-12-22. 57 named and 58 provisional.
+// https://ssd.jpl.nasa.gov/sats/discovery.html
+// https://science.nasa.gov/jupiter/jupiter-moons/
+// Use the discovery table spellings for Megaclite (519) and Philophrosyne
+// (558). The orbital table misspells one and truncates the other.
+//
+// km is the mean semimajor axis relative to Jupiter's center. These fitted
+// elements describe the orbit at epoch J2000, not current positions.
+// https://ssd.jpl.nasa.gov/sats/elem/  JUP365, JUP347, JUP348, JUP349
+//
+// radius (km) comes from JPL for the eight regular moons and Himalia.
+// g (m/s²) is their nominal spherical gravity, 1000 × GM / radius².
+// This omits rotation and local shape. Small moons have large uncertainties,
+// especially Adrastea, where the GM error exceeds the nominal value.
+// https://ssd.jpl.nasa.gov/sats/phys_par/
+//
+// Ten other radii are half the effective NEOWISE thermal diameters in
+// Denk et al. (2026), table 8. These estimates depend on thermal models.
+// https://doi.org/10.1007/s11214-025-01263-6
+// null means no value verified from these sources. We skip sizes based
+// solely on assumed albedo and gravities based on assumed density.
+
+function moon(name, km, radius = null, g = null) {
+  return { name, km, radius, g }
+}
+
+export const satellites = [
+  moon('Metis', 128000, 21.5, 0.0054),
+  moon('Adrastea', 129000, 8.2, 0.0021),
+  moon('Amalthea', 181400, 83.5, 0.024),
+  moon('Thebe', 221900, 49.3, 0.012),
+  moon('Io', 421800, 1821.49, 1.796),
+  moon('Europa', 671100, 1560.8, 1.315),
+  moon('Ganymede', 1070400, 2631.2, 1.428),
+  moon('Callisto', 1882700, 2410.3, 1.236),
+  moon('Themisto', 7397000),
+  moon('S/2011 J 4', 11104600),
+  moon('Leda', 11145200, 10.75),
+  moon('Ersa', 11399400),
+  moon('S/2018 J 2', 11419700),
+  moon('Himalia', 11439000, 85, 0.021),
+  moon('Pandia', 11479600),
+  moon('Lysithea', 11699100, 21.1),
+  moon('Elara', 11710700, 39.95),
+  moon('S/2011 J 3', 11716800),
+  moon('S/2017 J 17', 11776100),
+  moon('Dia', 12257900),
+  moon('S/2018 J 4', 16328500),
+  moon('Carpo', 17039500),
+  moon('Valetudo', 18690100),
+  moon('Euporie', 19261900),
+  moon('S/2003 J 18', 20332800),
+  moon('Eupheme', 20763400),
+  moon('S/2021 J 3', 20776600),
+  moon('S/2010 J 2', 20786900),
+  moon('S/2016 J 1', 20796700),
+  moon('Mneme', 20815800),
+  moon('Euanthe', 20822900),
+  moon('S/2003 J 16', 20877500),
+  moon('Harpalyke', 20887500),
+  moon('Orthosie', 20897800),
+  moon('Helike', 20911400),
+  moon('S/2021 J 2', 20926600),
+  moon('Praxidike', 20931100, 3.5),
+  moon('S/2017 J 3', 20936500),
+  moon('S/2021 J 1', 20954700),
+  moon('S/2003 J 12', 20959300),
+  moon('S/2017 J 7', 20960400),
+  moon('Thelxinoe', 20972300),
+  moon('Thyone', 20972700),
+  moon('S/2021 J 8', 20978900),
+  moon('S/2003 J 2', 20992900),
+  moon('S/2022 J 3', 21015100),
+  moon('Ananke', 21029500, 14.55),
+  moon('Iocaste', 21062300),
+  moon('S/2017 J 10', 21075800),
+  moon('Hermippe', 21103600),
+  moon('S/2010 J 6', 21489800),
+  moon('S/2017 J 9', 21764200),
+  moon('Philophrosyne', 22600200),
+  moon('S/2016 J 3', 22719300),
+  moon('S/2022 J 1', 22744700),
+  moon('S/2010 J 4', 22793400),
+  moon('S/2017 J 8', 22819600),
+  moon('Pasithee', 22840800),
+  moon('S/2017 J 13', 22842700),
+  moon('S/2021 J 6', 22870400),
+  moon('S/2003 J 24', 22882400),
+  moon('Eurydome', 22894500),
+  moon('S/2011 J 2', 22903400),
+  moon('S/2003 J 4', 22922300),
+  moon('S/2017 J 18', 22923800),
+  moon('Chaldene', 22926300),
+  moon('S/2017 J 2', 22949600),
+  moon('Isonoe', 22976300),
+  moon('S/2017 J 11', 22991300),
+  moon('S/2017 J 16', 23007800),
+  moon('Kallichore', 23017100),
+  moon('S/2021 J 4', 23019700),
+  moon('Erinome', 23027200),
+  moon('Kale', 23047800),
+  moon('Eirene', 23051300),
+  moon('Aitne', 23059400),
+  moon('Eukelade', 23062400),
+  moon('S/2022 J 2', 23073400),
+  moon('Arche', 23093200),
+  moon('Taygete', 23103400),
+  moon('S/2016 J 4', 23113900),
+  moon('S/2011 J 1', 23120800),
+  moon('Carme', 23139200, 23.35),
+  moon('Herse', 23146700),
+  moon('S/2003 J 19', 23153100),
+  moon('S/2017 J 15', 23170300),
+  moon('S/2010 J 1', 23185600),
+  moon('S/2003 J 9', 23195100),
+  moon('S/2017 J 5', 23202000),
+  moon('S/2011 J 6', 23238700),
+  moon('S/2017 J 6', 23251200),
+  moon('S/2018 J 5', 23269900),
+  moon('S/2017 J 12', 23270500),
+  moon('Kalyke', 23298000, 3.45),
+  moon('S/2021 J 7', 23305900),
+  moon('Hegemone', 23342600),
+  moon('S/2003 J 10', 23384400),
+  moon('S/2018 J 3', 23400200),
+  moon('S/2017 J 14', 23412500),
+  moon('S/2021 J 5', 23414600),
+  moon('S/2024 J 1', 23462100),
+  moon('Pasiphae', 23463200, 28.9),
+  moon('S/2011 J 5', 23527800),
+  moon('Sponde', 23538700),
+  moon('S/2010 J 5', 23581000),
+  moon('Megaclite', 23640100),
+  moon('Cyllene', 23650000),
+  moon('Sinope', 23679300, 17.5),
+  moon('S/2017 J 1', 23739600),
+  moon('Aoede', 23773100),
+  moon('Autonoe', 23785200),
+  moon('Callirrhoe', 23789400, 4.8),
+  moon('S/2003 J 23', 23824000),
+  moon('S/2010 J 3', 23862900),
+  moon('Kore', 24203300),
+]

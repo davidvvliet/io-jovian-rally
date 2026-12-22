@@ -1,0 +1,1809 @@
+// Rival drivers, race order and lap logic. Pure simulation: no rendering, no
+// allocation after construction, deterministic for a seed and the player's motion.
+//
+//   const rivals=new Rivals(course,seed,{level:'medium'}) // or 'easy', 'hard', 'expert', 0..3
+//   place the player at grid(course,5)                    // s -20, side 2.7
+//   every 1/60 s: rivals.step(1/60,player)                // counts 3 s down, then races
+//   rivals.go()                                           // or end the countdown yourself
+//
+// options   count 5, laps 2, countdown 3 (s, Infinity waits for go()), slot (the player's,
+//           default count), drivers DRIVERS, tune {overrides for TUNE,
+//           for example {gravityScale:3.5}}
+// player    {s,side,x,y,z,speed}. Rivals see and avoid it. Contact with it is the main loop's.
+// .cars     stable objects, same conventions as the player:
+//   s       continuous metres: negative on the grid, first lap ends at course.len
+//   side    metres right of centre; x y z world position, y = course.at(s,side).y + air,
+//           plus the ramp underneath while climbing one
+//   a       heading, 0 = -Z, clockwise from above as in Course. Includes the slide angle
+//   speed   m/s; vx vy vz velocity; lap from 1, held at the last; boost seconds left
+//   air     height above the road, 0 with wheels down; steer -1..1, right positive
+//   drift   0, or the signed share of full slide, + in a right-hander
+//   hit     1 on a hard knock or landing, fading; place from 1; finished, time, bestLap
+//   Write side, x, z, speed, vx or vz from outside to bump one. The next step absorbs it.
+// .me       the same record for the player: lap, place, finished, time, bestLap
+// .wrongWay true after about a second of travelling backwards
+// .clock    race time, negative in the countdown
+// .order(player) leader first, reused array holding cars and the player object
+// .results() rows for the finish screen. .reset() replays the same race
+import { angle, wrap } from './course.js'
+import { GUIDE_ANGLE, impactStrength, retention } from './roads.js'
+import { clamp, lerp, random, TAU } from './mesh.js'
+import { wedge } from './meteor.js'
+import { FLOOR, FUNNEL } from './eruption.js'
+
+// Numbers shared with the player's kart mirror src/physics.js. Metres, seconds, radians.
+// After a change there: update these, then run lab/rivals/field.mjs and retune LEVELS.
+export const TUNE = {
+  top: 38,
+  accel: 17,
+  brake: 28, // thrust falls off with the square of speed
+  boostTop: 50,
+  boostAccel: 24,
+  bleed: 1.22, // bleed: share of overspeed lost per second
+  padTime: 0.46,
+  padHalf: 2.1,
+  padLong: 2.6, // boost seconds, half width and half length
+  rampHalf: 4.18,
+  rampLong: 7,
+  rampAngle: 0.15,
+  rampAt: -7, // rampAt: the foot, from jump.s. The lip is at 0
+  ringTime: 0.62,
+  ringHalf: 3.46,
+  ringLow: 0.55,
+  ringHigh: 6.65, // air height that counts
+  cells: 5,
+  cellTime: 1.03,
+  cellCarry: 0.65,
+  cellHalf: 1.9, // five are banked until fired; carry: boost still running
+  launchTime: 0.78,
+  trickTime: 0.42,
+  trickCarry: 0.34,
+  yaw: [1.78, 0.013, 0.39, 0.44],
+  fade: [34, 12, 0.39, 0.24],
+  airborne: 0.59, // see lateral()
+  crest: [1.15, 0.43, 2.25], // load lost per g of a crest falling away, and where a kart lets go
+  bite: 0.07,
+  stiff: 9,
+  slide: 2.7, // s to load a tyre; slip angle is side force / (this * speed)
+  drag: 0.055,
+  slideDrag: 0.093, // speed lost per unit of side force the rack makes, gripped and sliding
+  driftIn: 14,
+  driftOut: 7,
+  charge: 0.96,
+  arc: [0.042, 0.092], // side force to enter and leave a slide; charge as in physics.js
+  turbo: [0.56, 0.33, 0.94, 0.57], // charge -> boost seconds, two stages
+  spin: 4,
+  yawLag: 0.07,
+  gravityScale: 3.5, // times course.gravity: flights then fit the road
+  shoulderGrip: 0.72,
+  shoulderDrag: 0.74, // off the tarmac. Its width and the rail are in course.road
+  long: 3.35,
+  wide: 2.5,
+  bounce: 0.2, // contact ellipse between two karts
+  draftTop: 2.6,
+  draftAccel: 3.5,
+}
+export const DRIVERS = [
+  // line: precision. push: aggression. corner, top: pace shares. react: s. slip: mistakes per corner.
+  // start, flair: chance of a perfect launch and of a trick, at full skill. hunt: how often they go after a leader.
+  {
+    name: 'Vex Marrow',
+    line: 0.95,
+    push: 0.55,
+    corner: 1.0,
+    top: 1.002,
+    react: 0.12,
+    slip: 0.03,
+    start: 0.55,
+    flair: 0.35,
+    hunt: 1,
+  }, // all-round
+  {
+    name: 'Ilse Rook',
+    line: 0.9,
+    push: 0.85,
+    corner: 0.965,
+    top: 1.006,
+    react: 0.08,
+    slip: 0.05,
+    start: 0.65,
+    flair: 0.6,
+    hunt: 0.9,
+  }, // fast in a straight line
+  {
+    name: 'Dorn Haka',
+    line: 0.72,
+    push: 1.0,
+    corner: 0.97,
+    top: 0.992,
+    react: 0.2,
+    slip: 0.08,
+    start: 0.3,
+    flair: 0.8,
+    hunt: 0.75,
+  }, // shoves, dives, errs
+  {
+    name: 'Sable Quill',
+    line: 0.98,
+    push: 0.25,
+    corner: 1.03,
+    top: 0.972,
+    react: 0.17,
+    slip: 0.01,
+    start: 0.6,
+    flair: 0.15,
+    hunt: 0.6,
+  }, // clean and quick in corners
+  {
+    name: 'Cass Orlov',
+    line: 0.8,
+    push: 0.7,
+    corner: 1.01,
+    top: 0.976,
+    react: 0.03,
+    slip: 0.07,
+    start: 0.95,
+    flair: 0.5,
+    hunt: 0.6,
+  }, // off the line first
+  {
+    name: 'Nadia Kest',
+    line: 0.86,
+    push: 0.4,
+    corner: 0.95,
+    top: 0.977,
+    react: 0.26,
+    slip: 0.04,
+    start: 0.4,
+    flair: 0.3,
+    hunt: 0.4,
+  },
+  {
+    name: 'Tarn Voss',
+    line: 0.6,
+    push: 0.9,
+    corner: 0.96,
+    top: 0.962,
+    react: 0.05,
+    slip: 0.1,
+    start: 0.8,
+    flair: 0.9,
+    hunt: 0.5,
+  },
+]
+// How hard a driver tries, 0 to 1. At 1 a rival drives by the player's own limits: same grip, top speed and boosts.
+const corner = (x) => Math.min(1.06, 0.8 + 0.22 * x),
+  topAt = (x) => Math.min(1, 0.8 + 0.2 * x),
+  gainAt = (x) => clamp(0.35 + 0.65 * x, 0.2, 1) // shares of each
+export const LEVELS = [
+  // base: effort when level with the player. lo, hi: how far the catch-up may take it.
+  // pull: effort per metre of gap. wait: extra per metre past 40 ahead of the player, chase: past 20 behind.
+  // lead: metres the pack plans to be ahead of the player early on, and at the flag.
+  // hunt: the most effort of the two who go after a leading player. push: what they add on the last lap.
+  // ease: how fast they let up, per second, up to twice that when they are far ahead, so that one big mistake is not the end of a beginner's race.
+  // skill: share of launches, tricks and banked boosts used well. slip: mistake rate.
+  {
+    name: 'easy',
+    base: 0.2,
+    lo: -1,
+    hi: 0.8,
+    pull: 0.005,
+    wait: 0.006,
+    chase: 0.005,
+    lead: [-40, -140],
+    hunt: 0.7,
+    push: -0.1,
+    ease: 0.04,
+    skill: 0.35,
+    slip: 2,
+  },
+  {
+    name: 'medium',
+    base: 0.43,
+    lo: -0.25,
+    hi: 0.94,
+    pull: 0.0035,
+    wait: 0.005,
+    chase: 0,
+    lead: [50, -40],
+    hunt: 1.05,
+    push: 0.04,
+    ease: 0,
+    skill: 0.65,
+    slip: 1.3,
+  },
+  {
+    name: 'hard',
+    base: 0.65,
+    lo: 0.54,
+    hi: 1.05,
+    pull: 0.003,
+    wait: 0.001,
+    chase: 0,
+    lead: [50, 5],
+    hunt: 1.07,
+    push: 0.1,
+    ease: 0,
+    skill: 0.85,
+    slip: 0.8,
+  },
+  {
+    name: 'expert',
+    base: 0.78,
+    lo: 0.72,
+    hi: 1.2,
+    pull: 0.003,
+    wait: 0,
+    chase: 0,
+    lead: [45, 15],
+    hunt: 1.13,
+    push: 0.25,
+    ease: 0,
+    skill: 1,
+    slip: 0.5,
+  },
+]
+const INSET = 1.9 // a driver aims no closer to the edge of the tarmac
+// Side force a kart can make, as the player's steering does in physics.js: yaw rate times speed, with less rack at
+// speed, .39 more in a slide, some help from the road's own bend, and less of it all when a crest unloads the tyres.
+const lateral = (T, v, load, drift) => {
+  const f = clamp((v - T.fade[0]) / T.fade[1])
+  return (
+    v *
+    ((T.yaw[0] - T.yaw[1] * v + T.yaw[2] * drift) * (1 - T.fade[2] * f) + T.yaw[3] * (1 - T.fade[3] * f)) *
+    (0.68 + 0.32 * load)
+  )
+}
+const loaded = (T, fall, v, G) => clamp(T.crest[0] - (T.crest[1] * fall * v * v) / (16 * G), 0.35, 1) // fall: see crests()
+// How sharply the road falls away around each node, over 4 m fore and aft, and its slope there.
+function crests(course) {
+  const N = course.count,
+    y = (i) => course.at(i * course.size, 0).y,
+    F = new Float64Array(N),
+    P = new Float64Array(N)
+  for (let i = 0; i < N; i++) {
+    const s = i * course.size,
+      a = course.at(s - 4, 0).y,
+      b = course.at(s + 4, 0).y
+    F[i] = 2 * y(i) - a - b
+    P[i] = (b - a) / 8
+  }
+  return { F, P }
+}
+const LANE = 3.05 // side by side spacing
+// rate: change per second. The rest is extra effort: off the line, in one-lap races, and fading over the first half.
+const BAND = { launch: 0.35, rate: 0.035, sprint: 0.07, early: 0.08 }
+// Hunting. end: metres before the flag in which a saved bank is spent. tow: how close behind to use the slipstream.
+// place: only a player this far up is hunted. gap: metres kept behind until the last lap.
+// keen: extra effort. pull: effort per metre. rate: change per second.
+const HUNT = { place: 2, end: 420, tow: 26, gap: 6, keen: 0.24, pull: 0.012, rate: 0.09 }
+const ROOKIE_TURN = 25 // m/s through the diversion, before the deck accelerates everyone
+const pull = (course, T) => (course.gravity ?? course.data?.gravity ?? 1.4) * T.gravityScale
+const near = (d, len) => d - len * Math.round(d / len)
+const toward = (a, b, r) => (a < b ? Math.min(b, a + r) : Math.max(b, a - r))
+
+// Grid slot i, two wide: rows at -6, -13, -20 and on back.
+export function grid(course, i) {
+  const s = -6 - 7 * (i >> 1),
+    side = i % 2 ? 2.7 : -2.7
+  return { s, side, ...course.at(s, side) }
+}
+
+// ---------------------------------------------------------------- racing line
+// Gauss-Seidel on bending energy (curvature squared) plus c times stretch, with
+// the offset at each node boxed by lo and hi. A weight above 1 straightens flights.
+function relax(g, d, lo, hi, w, c, sweeps, from = 0, n = g.n) {
+  const { X, Z, U, V, n: N, h } = g,
+    px = g.px,
+    pz = g.pz,
+    W = g.W,
+    e = c * h * h
+  for (let i = 0; i < N; i++) {
+    px[i] = X[i] + d[i] * U[i]
+    pz[i] = Z[i] + d[i] * V[i]
+  }
+  for (let k = 0; k < sweeps; k++)
+    for (let q = 0; q < n; q++) {
+      // On the inside of a bend the nodes crowd together: without this a kink there would look cheap.
+      if (!q && k % 20 === 0)
+        for (let i = 0; i < N; i++) {
+          const a = (i + N - 1) % N,
+            b = (i + 1) % N
+          W[i] = w[i] * clamp((2 * h) / Math.hypot(px[b] - px[a], pz[b] - pz[a]), 0.7, 3) ** 3
+        }
+      const j = (from + (k & 1 ? n - 1 - q : q) + N) % N,
+        a = (j + N - 1) % N,
+        b = (j + 1) % N,
+        aa = (j + N - 2) % N,
+        bb = (j + 2) % N
+      const wa = W[a],
+        wj = W[j],
+        wb = W[b]
+      const f = (p) =>
+        wa * (p[aa] - 2 * p[a] + p[j]) -
+        2 * wj * (p[a] - 2 * p[j] + p[b]) +
+        wb * (p[j] - 2 * p[b] + p[bb]) +
+        e * (2 * p[j] - p[a] - p[b])
+      const r = (f(px) * U[j] + f(pz) * V[j]) / (wa + 4 * wj + wb + 2 * e)
+      d[j] = clamp(d[j] - 1.5 * r, lo[j], hi[j])
+      px[j] = X[j] + d[j] * U[j]
+      pz[j] = Z[j] + d[j] * V[j]
+    }
+}
+function strip(course, n) {
+  const f = () => new Float64Array(n),
+    g = { n, h: course.len / n, X: f(), Z: f(), U: f(), V: f(), px: f(), pz: f(), W: f() }
+  for (let i = 0; i < n; i++) {
+    const p = course.at(i * g.h)
+    g.X[i] = p.x
+    g.Z[i] = p.z
+    g.U[i] = Math.cos(p.a)
+    g.V[i] = Math.sin(p.a)
+  }
+  return g
+}
+const spread = (from, to) =>
+  to.map((_, i) => {
+    const f = (i * from.length) / to.length,
+      j = Math.floor(f)
+    return lerp(from[j], from[(j + 1) % from.length], f - j)
+  })
+const plans = new WeakMap() // by course object: seeded runs may share an id
+// -> {lines:[fast, other], marks, split}. The other line takes the opposite choice at
+// every ramp where that costs under a second, listed in split. Each line has per-node offset D, slope S, path
+// curvature K, speed ceiling V and the curvature C of the corner that sets it.
+export function racingLine(course, T = TUNE) {
+  const key = JSON.stringify(T),
+    kept = plans.get(course)
+  if (kept?.key === key) return kept
+  const N = course.count,
+    h = course.size,
+    g = strip(course, N),
+    G = pull(course, T)
+  const node = (s) => Math.round(wrap(s, course.len) / h) % N
+  const f = () => new Float64Array(N)
+  const road = course.road,
+    E = f().map((_, i) => road.half(i * h) - INSET),
+    fork = road.island,
+    fall = crests(course).F
+  // Fastest a corner of curvature k can be taken, by bisection.
+  const ceiling = (k, fall) => {
+    const ok = (v) => v * v * k < 0.92 * lateral(T, v, loaded(T, fall, v, G), 1)
+    if (ok(58)) return 70
+    let a = 7,
+      b = 58
+    for (let i = 0; i < 11; i++) {
+      const v = (a + b) / 2
+      if (ok(v)) a = v
+      else b = v
+    }
+    return a
+  }
+  const make = (d) => ({
+    D: d,
+    S: f(),
+    K: f(),
+    V: f(),
+    C: f(),
+    air: new Uint8Array(N),
+    gift: f(),
+    F: f(),
+    time: 0,
+  })
+
+  // Curvature, then the ceiling: corner grip, and brakes working backwards from each corner.
+  function profile(L, marks) {
+    const { D, S, K, V, C, F, air, gift } = L,
+      ds = g.px
+    air.fill(0)
+    gift.fill(0)
+    for (const m of marks) {
+      if (m.pad && Math.abs(D[m.i] - m.x) < T.padHalf - 0.3) gift[m.i] = T.padTime
+      if (m.take) {
+        for (let k = 0; k < m.n; k++) air[(m.i + k + 1) % N] = 1
+        gift[(m.i + Math.round((T.rampLong + 17) / h)) % N] = T.ringTime
+      }
+    }
+    const X = (i) => g.X[i] + D[i] * g.U[i],
+      Z = (i) => g.Z[i] + D[i] * g.V[i],
+      raw = g.pz
+    for (let i = 0; i < N; i++) {
+      const a = (i + N - 1) % N,
+        b = (i + 1) % N,
+        x = X(i),
+        z = Z(i)
+      const ux = x - X(a),
+        uz = z - Z(a),
+        vx = X(b) - x,
+        vz = Z(b) - z,
+        p = Math.hypot(ux, uz),
+        q = Math.hypot(vx, vz)
+      raw[i] = (2 * Math.asin(clamp((ux * vz - uz * vx) / (p * q), -1, 1))) / (p + q)
+      S[i] = (D[b] - D[a]) / (2 * h)
+    }
+    for (let i = 0; i < N; i++) K[i] = (raw[(i + N - 1) % N] + 2 * raw[i] + raw[(i + 1) % N]) / 4
+    for (let i = 0; i < N; i++) {
+      ds[i] = Math.hypot(X((i + 1) % N) - X(i), Z((i + 1) % N) - Z(i))
+    }
+    for (let i = 0; i < N; i++) {
+      V[i] = air[i] ? Math.min(70, Math.sqrt(24 / (Math.abs(K[i]) + 1e-5))) : ceiling(Math.abs(K[i]), fall[i])
+      C[i] = K[i]
+    }
+    for (let k = 2 * N; k--;) {
+      const i = k % N,
+        j = (i + 1) % N,
+        v = Math.sqrt(V[j] ** 2 + (air[i] ? 0 : 2 * 0.62 * T.brake * ds[i]))
+      if (v < V[i]) {
+        V[i] = v
+        C[i] = C[j]
+      }
+    }
+    // Drive it from a flying start to price the line, boosts included.
+    let v = 30,
+      boost = 0,
+      t = 0
+    for (let k = 0; k < 2 * N; k++) {
+      const i = k % N,
+        top = boost > 0 ? T.boostTop : T.top
+      F[i] = v
+      if (gift[i]) boost = gift[i]
+      const a = air[i]
+        ? boost > 0
+          ? 0.61 * T.boostAccel * (1 - (v / top) ** 2)
+          : 0
+        : (v < top
+            ? (T.accel + (boost > 0 ? T.boostAccel : 0)) * (1 - (v / top) ** 2)
+            : -T.bleed * (v - top) - T.drag * Math.max(0, Math.abs(K[i]) * v - T.yaw[3]) * v) -
+          T.shoulderDrag * road.rub(i * h, D[i]) * v
+      const dt = ds[i] / v
+      if (k >= N) t += dt
+      boost -= dt
+      v = Math.min(Math.sqrt(Math.max(25, v * v + 2 * a * ds[i])), V[(i + 1) % N])
+    }
+    return (L.time = t)
+  }
+  // How many nodes a launch at speed v covers before the road comes back up.
+  function flight(j, v) {
+    let s = j.s + T.rampAt + T.rampLong,
+      y = course.at(s, j.x).y + T.rampLong * T.rampAngle
+    let vy =
+      Math.max(3, v * T.rampAngle) +
+      clamp(((course.at(s + 2, j.x).y - course.at(s, j.x).y) / 2) * v, -2.1, 2.1)
+    for (let t = 0; t < 6; t += 1 / 60) {
+      s += v / 60
+      vy -= G / 60
+      y += vy / 60
+      if (y < course.at(s, j.x).y) break
+    }
+    return Math.ceil((s - j.s) / h)
+  }
+  const w = f().fill(1),
+    lo = E.map((e) => -e),
+    hi = E.slice()
+  let base,
+    best = Infinity
+  for (const c of [0, 1e-4, 4e-4]) {
+    // a little stretch often beats pure curvature
+    let d
+    for (const q of [6, 2, 1]) {
+      const m = q === 1 ? g : strip(course, Math.round(N / q)),
+        one = new Float64Array(m.n).fill(1)
+      d = d ? spread(d, new Float64Array(m.n)) : new Float64Array(m.n)
+      const e = one.map((_, i) => road.half(i * m.h) - INSET)
+      relax(
+        m,
+        d,
+        e.map((x) => -x),
+        e,
+        one,
+        c,
+        q === 1 ? 120 : 400
+      )
+    }
+    const L = make(d)
+    profile(L, [])
+    if (L.time < best) {
+      best = L.time
+      base = L
+      base.c = c
+    }
+  }
+  // Price every jump (over, left, right) and then every pad (hit or ignore).
+  const marks = [],
+    reach = Math.round(110 / h)
+  const attempt = (at, setup, mark) => {
+    const keep = [w.slice(), lo.slice(), hi.slice()]
+    setup()
+    const d = base.D.slice()
+    relax(g, d, lo, hi, w, base.c, 260, at - reach, 2 * reach + (mark.n || 0))
+    const L = make(d)
+    L.c = base.c
+    profile(L, [...marks, mark])
+    const trial = [w.slice(), lo.slice(), hi.slice()]
+    ;[w, lo, hi].forEach((a, i) => a.set(keep[i]))
+    return { L, trial, mark }
+  }
+  const box = (i, n, a, b) => {
+    for (let k = -n; k <= n; k++) {
+      const j = (i + k + N) % N
+      lo[j] = Math.max(-E[j], a)
+      hi[j] = Math.min(E[j], b)
+    }
+  }
+  const accept = (o) => {
+    base = o.L
+    marks.push(o.mark)
+    ;[w, lo, hi].forEach((a, i) => a.set(o.trial[i]))
+  }
+  const jump = (j) => {
+    const i = node(j.s + T.rampAt),
+      n = flight(j, Math.max(base.F[i], T.top * 0.9))
+    const clear = T.rampHalf + 0.6,
+      tries = []
+    tries.push(
+      attempt(
+        i,
+        () => {
+          box(i + 1, 3, j.x - 1.6, j.x + 1.6)
+          for (let k = 0; k <= n; k++) w[(i + k) % N] = 2.5
+        },
+        { i, n, x: j.x, take: 1, j }
+      )
+    )
+    if (j.x - clear > -E[i]) tries.push(attempt(i, () => box(i, 5, -99, j.x - clear), { i, x: j.x, j }))
+    if (j.x + clear < E[i]) tries.push(attempt(i, () => box(i, 5, j.x + clear, 99), { i, x: j.x, j }))
+    return tries
+  }
+  const time = (o) => o.L.time - (o.mark.take ? 0.15 : 0) // near ties fly, because racing drivers would
+  for (const j of course.jumps || []) accept(jump(j).reduce((a, b) => (time(b) < time(a) ? b : a)))
+  profile(base, marks)
+  for (const p of course.pads || []) {
+    const i = node(p.s),
+      o = attempt(i, () => box(i, 1, p.x - T.padHalf + 0.9, p.x + T.padHalf - 0.9), { i, x: p.x, pad: 1 })
+    if (o.L.time < base.time - 0.02) accept(o)
+  }
+  profile(base, marks)
+  const fast = base,
+    main = marks.slice(),
+    split = new Set()
+  for (const m of main)
+    if (m.j) {
+      const k = marks.indexOf(m),
+        was = base.time
+      marks.splice(k, 1)
+      // Free the ramp's own box and stiffness before trying it the other way.
+      const keep = [w.slice(), lo.slice(), hi.slice()]
+      for (let q = -6; q <= (m.n || 0) + 6; q++) {
+        const j = (m.i + q + N) % N
+        w[j] = 1
+        lo[j] = -E[j]
+        hi[j] = E[j]
+      }
+      const o = jump(m.j)
+        .filter((o) => !o.mark.take !== !m.take)
+        .sort((a, b) => a.L.time - b.L.time)[0] // none on a narrow road
+      if (o && o.L.time < was + 1) {
+        accept(o)
+        split.add(m.j)
+      } else {
+        marks.push(m)
+        ;[w, lo, hi].forEach((a, i) => a.set(keep[i]))
+      }
+    }
+  // A fork: the second line takes the cut, so each driver chooses, early, and keeps to it.
+  let cut = null
+  if (fork) {
+    const F = road.fork,
+      i = node(F.from),
+      n = node(F.to) - i
+    // Nobody can fly the ramp just before it and turn in as well
+    const m = marks.find((m) => m.j && F.from - m.j.s > 0 && F.from - m.j.s < 40)
+    if (m) marks.splice(marks.indexOf(m), 1)
+    const o = attempt(
+      i,
+      () => {
+        if (m) {
+          for (let q = -6; q <= (m.n || 0) + 6; q++) {
+            const j = (m.i + q + N) % N
+            w[j] = 1
+            lo[j] = -E[j]
+            hi[j] = E[j]
+          }
+          box(m.i, 5, m.x + T.rampHalf + 1, 99)
+        }
+        for (let k = 0; k <= n; k++) {
+          const j = (i + k) % N,
+            C = road.C[j],
+            on = road.B[j]
+          lo[j] = on ? road.B[j] + 1.5 : Math.min(C - 1.5, E[j])
+          hi[j] = C + 1.5
+        }
+      },
+      { i, n, x: F.side }
+    )
+    base = o.L
+    ;[w, lo, hi].forEach((a, q) => a.set(o.trial[q]))
+    cut = { s: F.from - 15, run: F.to - F.from + 30, cut: true }
+  }
+  const other = base
+  profile(other, marks)
+  profile(fast, main)
+  const plan = {
+    key,
+    lines: [fast, other],
+    marks: main,
+    split: [...split].map((j) => ({ s: j.s, run: 20 })).concat(cut || []),
+  }
+  plans.set(course, plan)
+  return plan
+}
+
+// ---------------------------------------------------------------- drivers
+class Car {
+  constructor(id, who) {
+    this.id = id
+    this.driver = who
+    this.name = who ? who.name : 'Player'
+    this.s = this.side = this.x = this.y = this.z = this.a = this.speed = 0
+    this.lap = 1
+    this.boost = this.air = this.drift = this.steer = 0
+    this.finished = false
+    this.time = 0
+    this.place = id + 1
+    this.hit = 0
+    this.rescue = false
+    this.vx = this.vy = this.vz = this.w = this.best = this.node = this.road = 0
+    this.rest = this.railed = this.cells = this.tyre = this.ramp = this.rise = this.fly = 0
+    this.wasSide =
+      this.wasSpeed =
+      this.slide =
+      this.charge =
+      this.shift =
+      this.goal =
+      this.lo =
+      this.hi =
+      this.follow =
+      this.draft =
+        0
+    this.mood =
+      this.plan =
+      this.pass =
+      this.hold =
+      this.effort =
+      this.pace =
+      this.power =
+      this.greed =
+      this.wander =
+      this.phase =
+      this.corner =
+        0
+    this.hunt =
+      this.dare =
+      this.forked =
+      this.hungry =
+      this.save =
+      this.wait =
+      this.sore =
+      this.rank =
+      this.fired =
+      this.whip =
+      this.settle =
+        0
+    this.load = 1
+    this.launch = this.trick = this.flip = this.crest = false
+    this.leap = null
+    this.safe = 0
+    this.evade = NaN
+    this.fault = this.bias = this.stuck = this.off = this.ghost = this.react = 0
+    this.lapStart = this.lastLap = this.bestLap = 0
+  }
+}
+const o = { d: 0, m: 0, k: 0, v: 0, c: 0 } // scratch for line samples
+
+export class Rivals {
+  constructor(course, seed = 1, options = {}) {
+    this.course = course
+    this.seed = seed
+    this.er = null
+    this.marks = [] // er: Io's last lap, given by Race
+    this.options = {
+      count: 5,
+      level: 1,
+      laps: 2,
+      countdown: 3,
+      slot: undefined,
+      drivers: DRIVERS,
+      ...options,
+    }
+    const T = (this.tune = { ...TUNE, ...this.options.tune })
+    this.level = LEVELS[this.options.level] || LEVELS.find((l) => l.name === this.options.level) || LEVELS[1]
+    this.laps = this.options.laps
+    this.tops = this.options.drivers.map((d) => 1 + d.top - 0.985)
+    this.plan = racingLine(course, T)
+    this.g = pull(course, T)
+    const N = course.count,
+      f = () => new Float64Array(N)
+    this.X = f()
+    this.Z = f()
+    this.A = f()
+    this.B = f() // nodes, heading and heading change
+    Object.assign(this, crests(course)) // F, P: falls and slopes
+    const wide = Math.max(
+      ...Array.from({ length: N }, (_, i) =>
+        Math.max(course.road.limit(i * course.size, -1), course.road.limit(i * course.size, 1))
+      )
+    )
+    const M = (this.M = 2 * Math.ceil(Math.max(12, wide + 0.2) / 3) + 1) // road height every 3 m across, -12 to 12 or as wide as it gets
+    this.Y = new Float64Array(N * M)
+    this.lanes = [0, 0]
+    for (let i = 0; i < N; i++) {
+      const s = i * course.size,
+        p = course.at(s)
+      this.X[i] = p.x
+      this.Z[i] = p.z
+      this.A[i] = p.a
+      this.B[i] = angle(course.at(s + course.size).a - p.a)
+      for (let k = 0; k < M; k++) this.Y[i * M + k] = course.at(s, 3 * k - (M - 1) * 1.5).y
+    }
+    this.cars = Array.from(
+      { length: this.options.count },
+      (_, i) => new Car(i, this.options.drivers[i % this.options.drivers.length])
+    )
+    this.me = new Car(this.cars.length, null) // the player as the rivals see them
+    this.pack = [...this.cars, this.me]
+    this.ranks = this.pack.slice()
+    this.board = this.pack.slice()
+    this.reset()
+  }
+  reset() {
+    const { course, cars, options } = this,
+      rand = (this.rand = random((this.seed * 7919 + (course.id | 0) * 104729) >>> 0))
+    for (let i = 0; i < 9; i++) rand() // the first draws of nearby seeds are alike
+    this.clock = -options.countdown
+    this.tick = 0
+    this.wrongWay = false
+    this.reverse = 0
+    this.seen = false
+    // Quick drivers start towards the back, shuffled by the seed, so they have to come through.
+    const slot = options.slot === undefined ? cars.length : options.slot
+    const order = cars.map((c) => [c.driver.top + 0.022 * rand(), c]).sort((a, b) => a[0] - b[0])
+    order.forEach(([, c], i) => {
+      const fresh = new Car(c.id, c.driver),
+        p = grid(course, i < slot ? i : i + 1)
+      Object.assign(c, fresh, p, { y: p.y, best: p.s })
+      c.flux = c.fluxEnd = 0
+      c.charged = false
+      c.usedLip = c.impactFlight = false
+      c.seenIce = 0
+      c.iceLink = false
+      c.node = Math.floor(wrap(c.s, course.len) / course.size)
+      c.react = c.driver.react * (0.7 + 0.9 * rand())
+      c.wander = rand() * TAU
+      c.phase = rand() * TAU
+      c.greed = rand()
+      c.corner = -1
+      this.push(c, Math.min(0.95, this.level.base + BAND.launch))
+      c.plan = (rand() - 0.5) * 50
+      this.sample(c, c.s, 0)
+      c.wasSide = c.side
+      c.road = c.a
+      c.shift = c.goal = c.side - o.d
+      ;[c.lo, c.hi] = this.span(c)
+      c.follow = 99
+      c.forked = -9
+      c.launch = rand() < c.driver.start * this.level.skill
+      if (c.launch) c.react = 0
+      c.save = 2 + 7 * rand()
+      c.rank = c.id + 1
+      c.hungry = rand()
+    })
+    // Two of them make it personal: they go after a player who gets away.
+    const keen = cars.map((c) => [c.driver.hunt * (0.35 + rand()), c]).sort((a, b) => b[0] - a[0])
+    keen.forEach(([, c], i) => (c.hunt = i < 2 ? 1 : 0))
+    Object.assign(this.me, new Car(cars.length, null), grid(course, slot))
+    this.me.best = this.me.s
+    for (let i = 0; i < this.ranks.length; i++) this.ranks[i] = this.pack[i]
+    this.sort()
+  }
+  go() {
+    if (this.clock < 0) this.clock = 0
+  }
+
+  // Blend of the two lines at s, plus the driver's own wander. Fills o.
+  sample(c, s, preview) {
+    const L = this.plan.lines,
+      A = L[0],
+      B = L[1],
+      N = A.D.length
+    const f = wrap(s + preview, this.course.len) / this.course.size,
+      i = Math.floor(f) % N,
+      j = (i + 1) % N,
+      u = f - Math.floor(f)
+    const g = c.greed,
+      q = 1 - g
+    o.d = (A.D[i] + (A.D[j] - A.D[i]) * u) * g + (B.D[i] + (B.D[j] - B.D[i]) * u) * q
+    o.m = (A.S[i] + (A.S[j] - A.S[i]) * u) * g + (B.S[i] + (B.S[j] - B.S[i]) * u) * q
+    o.k = (A.K[i] + (A.K[j] - A.K[i]) * u) * g + (B.K[i] + (B.K[j] - B.K[i]) * u) * q
+    o.v = (A.V[i] + (A.V[j] - A.V[i]) * u) * g + (B.V[i] + (B.V[j] - B.V[i]) * u) * q
+    o.c = g > 0.5 ? A.C[i] : B.C[i]
+    if (this.field && c.lap === 3) this.field.aim(c, s + preview, o)
+    if (this.meteor && c.lap === 3) this.meteor.aim(c, s + preview, o)
+    if (this.shelf && c.lap === 3) this.shelf.aim(c, s + preview, o)
+    return o
+  }
+  lineAt(c, s) {
+    return this.sample(c, s, 0).d
+  }
+
+  // Closest centre-line segment within four nodes of the last one.
+  locate(c) {
+    const { X, Z, A, B } = this,
+      N = X.length,
+      h = this.course.size
+    let best = Infinity,
+      idx = 0,
+      t = 0
+    for (let k = -4; k <= 4; k++) {
+      const i = (c.node + k + N) % N,
+        j = (i + 1) % N,
+        dx = X[j] - X[i],
+        dz = Z[j] - Z[i],
+        ex = c.x - X[i],
+        ez = c.z - Z[i]
+      const u = clamp((ex * dx + ez * dz) / (dx * dx + dz * dz)),
+        d = (ex - u * dx) ** 2 + (ez - u * dz) ** 2
+      if (d < best) {
+        best = d
+        idx = i
+        t = u
+      }
+    }
+    const j = (idx + 1) % N,
+      a = A[idx] + B[idx] * t
+    c.node = idx
+    c.road = a
+    c.side =
+      (c.x - X[idx] - t * (X[j] - X[idx])) * Math.cos(a) + (c.z - Z[idx] - t * (Z[j] - Z[idx])) * Math.sin(a)
+    c.s += near((idx + t) * h - c.s, this.course.len)
+  }
+
+  // Same surface as course.at(s,side).y without the garbage. Cubic along the road,
+  // because a linear blend has kinks sharp enough to throw karts off crests.
+  height(c) {
+    const Y = this.Y,
+      M = this.M,
+      N = this.X.length,
+      f = wrap(c.s, this.course.len) / this.course.size,
+      i = Math.floor(f),
+      u = f - i
+    const g = clamp((c.side + (M - 1) * 1.5) / 3, 0, M - 1.001),
+      k = Math.floor(g),
+      w = g - k
+    const a = ((i + N - 1) % N) * M + k,
+      b = (i % N) * M + k,
+      d = ((i + 1) % N) * M + k,
+      e = ((i + 2) % N) * M + k,
+      o = 1 - w
+    const p = Y[a] * o + Y[a + 1] * w,
+      q = Y[b] * o + Y[b + 1] * w,
+      m = Y[d] * o + Y[d + 1] * w,
+      n = Y[e] * o + Y[e + 1] * w
+    return q + 0.5 * u * (m - p + u * (2 * p - 5 * q + 4 * m - n + u * (3 * (q - m) + n - p)))
+  }
+
+  step(dt, player) {
+    this.clock += dt
+    this.tick++
+    const { cars } = this,
+      racing = this.clock >= 0
+    this.er?.step(this.clock, this.me, this.pack, this.laps)
+    this.watch(dt, player)
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i]
+      c.hit = Math.max(0, c.hit - dt * 4)
+      // External nudges can also change speed and progress. Validate them
+      // before a driver's next decision samples the road.
+      if (this.mend(c, dt)) continue
+      if ((this.tick + i) % 6 === 0) this.think(c, 0.1) // ten decisions a second, staggered
+      if (racing) this.drive(c, dt)
+    }
+    if (racing) this.contact(dt)
+    for (let i = 0; i < cars.length; i++) this.score(cars[i], dt)
+    this.sort()
+  }
+
+  // Follow the player's own s. Progress is accumulated, so backing over the line
+  // and returning gains nothing, and a leap ahead earns nothing until undone.
+  watch(dt, p) {
+    const m = this.me,
+      len = this.course.len
+    if (!p) {
+      m.ghost = 1
+      return
+    }
+    m.ghost = 0
+    const d = near(p.s - m.s, len)
+    if (!this.seen) {
+      m.s += d
+      m.best = Math.min(m.s, 0)
+      this.seen = true
+      m.x = p.x
+      m.z = p.z
+    } else if (d < 30) m.s += d
+    const vx = (p.x - m.x) / dt,
+      vz = (p.z - m.z) / dt,
+      sane = vx * vx + vz * vz < 6400
+    m.vx = sane ? vx : 0
+    m.vz = sane ? vz : 0
+    m.x = p.x
+    m.y = p.y
+    m.z = p.z
+    m.side = p.side
+    m.speed = p.speed
+    m.leap = p.leap
+    // Facing does not count, only travel: a spin is not a wrong way.
+    const rate = d / dt
+    this.reverse = this.clock < 0 ? 0 : clamp(this.reverse + (rate < -3 ? dt : rate > 2 ? -3 * dt : 0), 0, 1)
+    if (this.reverse > 0.8) this.wrongWay = true
+    else if (this.reverse <= 0) this.wrongWay = false
+    this.score(m, dt)
+  }
+  score(c, dt) {
+    const len = this.course.len
+    if (c.s <= c.best) return
+    const old = c.best
+    c.best = c.s
+    if (c.best < 0) return
+    const lap = Math.floor(c.best / len) // laps completed
+    if (lap < c.lap) return
+    if (!c.finished) {
+      const t = this.clock - (dt * (c.best - lap * len)) / Math.max(1e-6, c.best - old) // time at the line
+      c.lastLap = t - c.lapStart
+      c.lapStart = t
+      c.bestLap = c.bestLap ? Math.min(c.bestLap, c.lastLap) : c.lastLap
+      if (lap >= this.laps) {
+        c.finished = true
+        c.time = t
+      }
+    }
+    c.lap = Math.min(lap + 1, this.laps)
+  }
+  sort() {
+    const r = this.ranks
+    for (let i = 1; i < r.length; i++) {
+      const c = r[i]
+      let j = i
+      while (j > 0 && this.leads(c, r[j - 1])) {
+        r[j] = r[j - 1]
+        j--
+      }
+      r[j] = c
+    }
+    for (let i = 0; i < r.length; i++) r[i].place = i + 1
+  }
+  leads(a, b) {
+    return a.finished && b.finished ? a.time < b.time : a.finished !== b.finished ? a.finished : a.s > b.s
+  }
+  // Leader first. The player's own object stands in its place. The array is reused.
+  order(player) {
+    for (let i = 0; i < this.ranks.length; i++)
+      this.board[i] = this.ranks[i] === this.me && player ? player : this.ranks[i]
+    return this.board
+  }
+  // For the results screen: real times, or an honest estimate for cars still out.
+  results() {
+    return this.ranks.map((c) => ({
+      name: c.name,
+      car: c,
+      place: c.place,
+      finished: c.finished,
+      bestLap: c.bestLap,
+      time: c.finished
+        ? c.time
+        : this.clock + ((this.laps * this.course.len - c.s) * Math.max(1, this.clock)) / Math.max(1, c.s),
+    }))
+  }
+
+  // The tarmac a driver may aim for here, or the cut once past the nose of the island. Reused pair.
+  span(c) {
+    const r = this.course.road,
+      l = this.lanes
+    const g = r.gate(c.s)
+    if (g && r.lane(c.s, c.side)) {
+      l[0] = g[1] + 0.9
+      l[1] = r.limit(c.s, 1) - 0.9
+    } else {
+      l[1] = r.half(c.s) - INSET
+      l[0] = -l[1]
+      if (r.fork && c.greed < 0.5) {
+        const x = r.mix(r.C, c.s)
+        if (x && !g) l[1] = Math.max(l[1], x + 1.5)
+      } // turning in or rejoining
+    }
+    const e = this.er?.sides(c.s + c.speed * 0.45)
+    if (e) {
+      l[0] = Math.max(l[0], e[0] + 0.7)
+      l[1] = Math.min(l[1], e[1] - 0.7)
+    }
+    return l
+  }
+
+  // Tactics, ten times a second: corners, traffic, draft and how hard to try.
+  think(c, dt) {
+    const { driver: w, s } = c,
+      L = this.level,
+      T = this.tune,
+      len = this.course.len,
+      v = c.speed,
+      rand = this.rand
+    c.hold -= dt
+    // A new corner is a new decision about line, commitment and nerve.
+    this.sample(c, s, v * 0.6)
+    const turn = Math.abs(o.c) > 0.009 && o.v < 60 ? Math.sign(o.c) : 0
+    if (turn !== c.corner) {
+      c.corner = turn
+      if (turn) {
+        // Too hot, or a lift. Leading with the player close behind makes hands sweat.
+        const press = s > this.me.s && s < this.me.s + 90 ? 1.6 : 1
+        c.fault = rand() < w.slip * L.slip * press ? (rand() < 0.6 ? 0.06 : -0.09) : 0
+        c.bias = (rand() - 0.5) * 3.6 * (1.15 - w.line)
+      } else c.fault = 0
+    }
+    if (rand() < 0.012) c.phase = rand() * TAU
+    // Drift between the two lines, but commit to one well before a ramp where they part.
+    let greed = clamp(w.line * 0.55 + 0.75 * (0.5 + 0.5 * Math.sin(s * 0.0043 + c.phase))),
+      rate = 0.125
+    let fork = false // on the way into the cut: no detours, no passing
+    for (const q of this.plan.split) {
+      const d = near(q.s - s, len)
+      if (d >= 150 || d <= -q.run) continue
+      let first = c.greed > 0.5
+      if (q.cut) {
+        // one decision per lap: the bold take the cut often, the careful hardly ever
+        const lap = Math.round((s + d - q.s) / len)
+        if (c.forked !== lap) {
+          c.forked = lap
+          c.dare = rand() < clamp((w.push - 0.1) * 0.8) ? 1 : 0
+        }
+        first = !c.dare || (!!this.er && lap >= this.laps - 1)
+        fork = !first && d < 70
+      }
+      greed = first ? 1 : 0
+      rate = 0.5
+    }
+    c.greed = toward(c.greed, greed, rate * dt)
+
+    // A hunter's last lap: keep the bank for the run to the flag, and sit in the leader's tow on the straights before it.
+    const lead = this.me,
+      togo = this.laps * len - s,
+      behind = lead.s - s
+    const duel =
+      c.hunt &&
+      !lead.ghost &&
+      !lead.finished &&
+      lead.place <= HUNT.place &&
+      behind > -6 &&
+      behind < 45 &&
+      togo < Math.min(len, 900)
+
+    const me = this.lineAt(c, s)
+    const [left, right] = this.span(c)
+    let block = null,
+      gap = 1e9,
+      chased = false,
+      tow = false,
+      lo = left,
+      hi = right,
+      draft = 0,
+      follow = 99
+    for (let i = 0; i < this.pack.length; i++) {
+      const k = this.pack[i]
+      if (k === c || k.ghost > 0 || Math.abs(k.y - c.y) > 4) continue
+      const ds = near(k.s - s, len),
+        room = k === this.me ? LANE + 0.25 * (1 - w.push) + 0.1 : LANE
+      if (Math.abs(ds) < 5) {
+        // alongside: own the space on this side of them
+        // Whoever is out wide keeps a lane of road: nobody gets squeezed onto the shoulder.
+        if (k.side < c.side) lo = Math.max(lo, Math.min(right, Math.max(k.side, left) + room))
+        else hi = Math.min(hi, Math.max(left, Math.min(k.side, right) - room))
+      }
+      if (ds < -3 && ds > -14 && k.speed > v - 1) chased = true
+      if (ds > 5 && ds < 24) tow = true
+      if (ds <= 1.5 || ds > 12 + v * 0.5 + Math.max(0, v - k.speed) * 1.5) continue
+      const over = Math.abs(k.side - c.side)
+      if (over < 1.9 && ds > 3 && ds < 17 && v > 22 && Math.abs(o.k) < 0.012) draft = 1
+      if (over < 2.5) follow = Math.min(follow, Math.max(3, k.speed + (ds - 4.4) * 1.5))
+      if (ds < gap && Math.abs(k.side - (this.lineAt(c, k.s) + c.shift)) < 2.7) {
+        gap = ds
+        block = k
+      }
+    }
+    c.lo = lo
+    c.hi = hi
+    c.follow = follow
+    c.draft = toward(c.draft, draft, dt * (draft ? 0.8 : 1.6))
+    // Pick a side, then stay with it until past or until the door shuts.
+    if (fork) {
+      c.pass = 0
+      c.goal = 0
+      c.hold = 0
+    } else if (block && (v > block.speed - 1.5 || gap < 9 || c.stuck > 0.5)) {
+      const base = this.lineAt(c, block.s),
+        side = block.side
+      if (c.hold <= 0 || !c.pass) {
+        let best = 1e9,
+          pick = 0
+        for (let q = -1; q <= 1; q += 2) {
+          const lane = side + q * (LANE + 0.15)
+          if (lane > right + 0.7 || lane < left - 0.7) continue
+          let cost =
+            Math.abs(lane - base) + 0.6 * Math.abs(lane - c.side) - (q === turn ? 1 + 2.5 * w.push : 0)
+          for (let i = 0; i < this.pack.length; i++) {
+            const k = this.pack[i]
+            if (k === c || k === block || k.ghost > 0) continue
+            const ds = near(k.s - s, len)
+            if (ds > -6 && ds < gap + 8 && Math.abs(k.side - lane) < 2.6) cost += 6
+          }
+          if (cost < best) {
+            best = cost
+            pick = q
+          }
+        }
+        if (best < 6 + 7 * w.push || c.stuck > 0.5) {
+          c.pass = pick
+          c.hold = 1.1 + rand() * 0.9
+        } else c.pass = 0
+      }
+      c.goal = c.pass ? clamp(side + c.pass * (LANE + 0.15), left - 0.6, right + 0.6) - base : 0
+    } else if (duel && !turn && !c.pass && behind > 7 && behind < HUNT.tow) {
+      c.goal = clamp(lead.side, left, right) - this.lineAt(c, s + behind)
+    } else if (c.hold <= 0) {
+      c.pass = 0
+      c.goal = c.bias + (1 - w.line) * 1.3 * Math.sin(s * 0.021 + c.wander)
+      // Cells close to the line are worth a small detour while the bank has room.
+      if (c.cells < T.cells && c.hungry < Math.max(L.skill, 0.8 * c.hunt))
+        for (let i = 0; i < this.course.items.length; i++) {
+          const m = this.course.items[i],
+            ds = near(m.s - s, len)
+          if (m.ring || ds < 4 || ds > v * 1.1) continue
+          const d = m.x - this.lineAt(c, m.s)
+          if (Math.abs(d) < 3) {
+            c.goal = d
+            break
+          }
+        }
+      // One defensive move on a straight, by the drivers who like that sort of thing.
+      if (w.push > 0.6 && !turn)
+        for (let i = 0; i < this.pack.length; i++) {
+          const k = this.pack[i],
+            ds = k.ghost > 0 || k === c ? 0 : near(k.s - s, len)
+          if (ds < -4 && ds > -11 && k.speed > v - 0.5 && Math.abs(k.side - c.side) > 1) {
+            c.goal = clamp((k.side - me) * 0.4, -1.8, 1.8)
+            c.hold = 1.6
+            break
+          }
+        }
+    }
+    if (this.er?.on) this.dodge(c, left, right)
+    // Everyone has a plan for the next while: attack, sit in, or save it for later.
+    if (rand() < 0.012) {
+      c.mood = (rand() - 0.5) * 0.12
+      c.plan = (rand() - 0.5) * 70 + (w.top - 0.98) * 300
+    }
+    // Catch-up. Effort leans towards that place around the player: slow, small, and only ever driving
+    // harder or softer. Nobody exceeds the player's own grip, top speed or boosts.
+    // The first half of a race is theirs: they push hardest there, and it tells on them later.
+    const early = lead.ghost ? 0 : BAND.early * clamp(1 - (2 * lead.s) / (this.laps * len))
+    let x = L.base + early + c.mood + (this.laps > 1 ? 0 : BAND.sprint),
+      most = L.hi + early,
+      quick = BAND.rate,
+      ease = L.ease
+    if (!lead.ghost && !lead.finished) {
+      const done = clamp(lead.s / (this.laps * len)),
+        ahead = s - lead.s
+      const over = ahead - c.plan - lerp(L.lead[0], L.lead[1], done)
+      x -= over * L.pull + Math.max(0, over - 40) * L.wait + Math.min(0, over + 20) * L.chase
+      ease *= clamp(over / 40, 1, 2) // faster the further they are out of reach
+      // The hunters sit a few lengths behind a leading player, and on the last lap they go for the pass.
+      // Rookies abandon the chase when the diversion closes the road.
+      if (c.hunt && ahead < 4 && lead.place <= HUNT.place && !(L === LEVELS[0] && this.er?.shut)) {
+        const last = lead.s > (this.laps - 1 + (this.laps > 1 ? 0 : 0.6)) * len
+        x = Math.max(
+          x,
+          L.base + HUNT.keen + (last ? L.push : 0) - (ahead + (last ? 0 : HUNT.gap)) * HUNT.pull
+        )
+        most = Math.max(most, L.hunt)
+        quick = HUNT.rate
+      }
+    }
+    const aim = clamp(x, L.lo, most)
+    this.push(c, toward(c.effort, aim, (aim < c.effort ? Math.max(quick, ease) : quick) * dt))
+    // A full bank is spent on a clear straight, and for a reason: to answer a pass, to get by, or to stay ahead.
+    // Patience runs out in the end.
+    c.sore = c.place > c.rank ? 2.5 : c.sore - dt
+    c.rank = c.place
+    if (c.cells >= T.cells && !c.finished && !c.fly && c.boost < 0.25 && !(duel && togo > HUNT.end)) {
+      c.wait += dt * Math.max(L.skill, 0.8 * c.hunt)
+      let clear = true
+      for (let q = 0.4; q < 1.5 && clear; q += 0.35) clear = this.sample(c, s, v * q).v * c.pace > T.boostTop
+      if (
+        (clear && (duel || c.wait > c.save || (c.wait > 0.4 && (c.sore > 0 || chased || tow)))) ||
+        c.wait > c.save + 7
+      ) {
+        this.turbo(c, T.cellTime + Math.min(T.cellCarry, c.boost))
+        c.cells = c.wait = 0
+        c.save = 2 + 7 * rand()
+        c.fired = this.clock
+      }
+    }
+  }
+
+  // Lava bombs: read the marks on the road, as the player does, and take the nearest clear lane.
+  dodge(c, left, right) {
+    const M = this.er.threats(c.s, c.speed, this.marks)
+    if (!M.length) {
+      c.evade = NaN
+      return
+    }
+    let best = 1e9,
+      pick = c.side
+    for (let x = left; x <= right + 0.01; x += (right - left) / 10) {
+      let cost =
+        Math.abs(x - c.side) + 0.15 * Math.abs(x) + (c.evade === c.evade ? 0.6 * Math.abs(x - c.evade) : 0) // stay with a decision
+      for (const b of M) cost += 60 * clamp((b.r + 1.6 - Math.abs(x - b.side)) / 1.1)
+      for (const k of this.pack)
+        if (k !== c && !(k.ghost > 0) && Math.abs(k.s - c.s) < 7 && Math.abs(k.side - x) < 2.6) cost += 9
+      if (cost < best) {
+        best = cost
+        pick = x
+      }
+    }
+    c.evade = pick
+    c.pass = 0
+    c.hold = 0.25
+  }
+  // On the deck and over the lake a rival runs along the path itself: t by speed, q towards its own lane.
+  overLava(c, dt) {
+    const T = this.tune,
+      er = this.er,
+      f = c.leap,
+      rand = this.rand
+    this.absorb(c)
+    if (f.lane === undefined) f.lane = clamp(f.q * 0.5 + (c.id - 2) * 1.5, -4.4, 4.4)
+    let v = Math.hypot(c.vx, c.vz)
+    const own = this.tops[c.id % this.tops.length],
+      top =
+        c.boost > 0
+          ? T.boostTop * Math.min(1, (0.4 + 0.6 * c.power) * own)
+          : T.top * Math.min(1, own * c.power)
+    const rookie = this.level === LEVELS[0]
+    const most = f.t < er.lip - 26 ? (rookie ? ROOKIE_TURN : 33 + 5 * c.pace) * c.driver.corner : 99 // through the bend
+    if (!f.fly) {
+      v +=
+        dt *
+        (v > most
+          ? -Math.min(T.brake, 9 * (v - most))
+          : v > top
+            ? -T.bleed * (v - top)
+            : (T.accel + (c.boost > 0 ? T.boostAccel : 0)) * (1 - (v / top) ** 2))
+      if (f.t > er.lip - 26 && v < FLOOR) v += 75 * dt
+      // A full bank pays here, and the board over the deck says so
+      if (!rookie && f.t > er.lip - 24 && c.cells >= T.cells && !f.asked) {
+        f.asked = true
+        if (rand() < this.level.skill) {
+          this.turbo(c, T.cellTime + Math.min(T.cellCarry, c.boost))
+          c.cells = c.wait = 0
+        }
+      }
+      if (f.t >= er.lip) {
+        c.speed = v
+        v = er.launch(c)
+        c.fly = dt
+        c.flip = rand() < c.driver.flair * this.level.skill
+      }
+    }
+    f.t = Math.min(er.last, f.t + v * dt)
+    // Room to the side of everyone near, most of all the player: side by side in the air, never one in the other
+    let push = 0
+    for (const k of this.pack) {
+      const l = k === c || k.ghost > 0 ? null : k.leap
+      if (!l) continue
+      const d = Math.abs(l.t - f.t),
+        x = f.q - l.q,
+        room = k === this.me ? 4.6 : 3.7
+      if (d < 10 && Math.abs(x) < room)
+        push += (x || (c.id & 1 ? 1 : -1)) * (room / Math.max(0.4, Math.abs(x)) - 1) * (1.3 - d / 10)
+    }
+    f.q = clamp(toward(f.q, f.lane, (push ? 0.4 : 1.8) * dt) + clamp(push * 3.4, -4.5, 4.5) * dt, -5.9, 5.9)
+    const p = er.at(f.t, f.q)
+    c.boost = Math.max(0, c.boost - dt)
+    c.drift = toward(c.drift, !f.fly && f.t > 8 && f.t < er.lip - 30 ? 0.8 : 0, dt * 3)
+    c.w = 0
+    c.x = p.x
+    c.z = p.z
+    c.s = f.base + p.s
+    c.side = c.wasSide = f.q
+    c.road = p.a
+    c.vx = v * Math.sin(p.a)
+    c.vz = -v * Math.cos(p.a)
+    c.a = angle(c.a + angle(p.a + c.drift * 0.3 - c.a) * Math.min(1, 8 * dt))
+    c.steer = c.drift * 0.5
+    const y = this.course.ground(p.x, p.z) + 0.32
+    if (f.fly) {
+      c.y = er.height(f) + 0.32
+      c.vy = er.climb(f, v)
+      c.fly += dt
+      if (c.flip && c.fly > 0.5) {
+        c.flip = false
+        c.trick = true
+        c.whip = 0.52
+      }
+      if (c.y <= y) {
+        c.y = y
+        c.fly = 0
+        c.vy = 0
+        c.hit = 0.6
+        c.settle = 0.53
+        if (c.trick) this.turbo(c, T.trickTime + Math.min(T.trickCarry, c.boost))
+        c.trick = false
+        c.leap = null
+      }
+    } else {
+      c.y = y
+      c.vy = 0
+    }
+    c.whip = Math.max(0, c.whip - dt)
+    c.air = c.fly ? Math.max(0.01, c.y - y) : 0
+    c.speed = c.wasSpeed = v
+    c.node = Math.floor(wrap(c.s, this.course.len) / this.course.size) % this.X.length
+    c.shift = c.side - this.lineAt(c, c.s)
+    c.goal = c.pass = c.tyre = c.slide = c.stuck = c.off = c.ramp = c.rise = 0
+  }
+
+  drive(c, dt) {
+    const T = this.tune,
+      rand = this.rand,
+      w = c.driver,
+      course = this.course,
+      own = this.tops[c.id % this.tops.length]
+    if (c.rescue) return this.tow(c, dt)
+    if (this.er?.follow(c, course.len)) return this.overLava(c, dt)
+    if (this.clock < c.react) {
+      c.speed = 0
+      return
+    }
+    if (c.launch) {
+      c.launch = false
+      this.turbo(c, T.launchTime)
+    }
+    c.whip = Math.max(0, c.whip - dt)
+    c.settle -= dt
+    if (c.ghost > 0) c.ghost -= dt
+    this.absorb(c)
+    let v = Math.sqrt(c.vx * c.vx + c.vz * c.vz)
+    const go = v > 1 ? Math.atan2(c.vx, -c.vz) : c.a // direction of travel, the nose may differ
+    const road = course.road,
+      rub = road.rub(c.s, c.side),
+      [left, right] = this.span(c),
+      drop = (this.F[c.node] * v * v) / (16 * this.g)
+    c.load = lerp(c.load, clamp(T.crest[0] - T.crest[1] * drop, 0.35, 1), 0.24)
+    const mu =
+      Math.max(8, lateral(T, v, c.load, Math.abs(c.drift))) *
+      (c.fly ? T.airborne : 1 - (1 - T.shoulderGrip) * rub)
+
+    // Where the driver wants to be.
+    this.sample(c, c.s, v * 0.07)
+    const evade = c.evade === c.evade // out of the way of a bomb, quicker than any other change of lane
+    if (evade) c.shift = c.goal = c.evade - o.d
+    const free = clamp(o.d + c.shift, left - 0.6, right + 0.6)
+    const target = c.lo <= c.hi ? clamp(free, c.lo, c.hi) : (c.lo + c.hi) / 2
+    const held = evade || Math.abs(target - o.d - c.shift) > 0.01
+    c.shift = toward(c.shift, c.goal, (c.pass ? 4.5 : 1.8) * dt)
+    // Held off the line by the road edge or a neighbour, follow the road, not the line's own slant.
+    const bend = held ? this.B[c.node] / course.size : o.k
+    const most = evade ? 6 : 2.4,
+      e = clamp(c.side - target, -most, most),
+      along = c.road + (held ? 0 : Math.atan(o.m)),
+      skew = angle(go - along)
+    const tight = clamp(1 - o.c * (target - o.d), 0.7, 1.25) // moving inside shortens the radius
+    const cruise = c.finished ? 0.74 : 1
+    const nerve = w.corner * c.pace * cruise * (1 + c.fault)
+    let limit = o.v * nerve * Math.sqrt(tight)
+    if (c.side < left - 1.3 || c.side > right + 1.3) limit *= 0.93
+    limit = Math.min(limit, c.follow)
+    if (this.level === LEVELS[0] && this.er?.shut) {
+      const s = c.s % course.len
+      if (s > FUNNEL[0] - 46 && s < FUNNEL[1]) limit = Math.min(limit, ROOKIE_TURN * w.corner)
+    }
+
+    // Steering: path curvature, damped heading error and lateral error (2.1 rad/s, zeta .95).
+    const ask = v * v * bend - 4 * v * Math.sin(skew) - 4.4 * e
+    const corner = c.fly ? Infinity : road.lateral(c.s, v, Math.abs(c.drift), v > limit + 0.4 ? 1 : 0)
+    const cap = Math.min(mu, v * 2.4, corner) // slow karts are limited by lock, not grip
+    const A = clamp(ask, -cap, cap)
+    if (!c.fly) {
+      const load = Math.abs(A)
+      if (!c.slide && load > T.driftIn && v > 19 && c.rest <= 0) {
+        c.slide = Math.sign(A)
+        c.charge = 0
+      } else if (c.slide && (c.charge > 1.02 || load < T.driftOut || v < 14 || A * c.slide < 0)) {
+        // full charge: cash it in
+        const b = T.turbo
+        if (!c.finished && c.charge >= b[0]) this.turbo(c, c.charge > b[2] ? b[3] : b[1])
+        c.slide = 0
+        c.rest = 0.4
+      }
+    }
+    c.rest -= dt
+    if (c.slide && !c.fly)
+      c.charge +=
+        dt * T.charge * clamp((((this.B[c.node] * 12) / course.size) * c.slide - T.arc[0]) / T.arc[1])
+    c.drift = toward(c.drift, c.fly ? 0 : c.slide, dt * 4.5)
+    const stiff = lerp(T.stiff, T.slide, Math.abs(c.drift))
+    // The nose leads the travel by the slip angle that makes this much side force.
+    const slip = c.fly ? c.drift * 0.2 : clamp(c.tyre / (stiff * Math.max(v, 8)), -0.5, 0.5)
+    const turn = clamp(c.tyre / Math.max(v, 4) + 7 * angle(go + slip - c.a), -T.spin, T.spin)
+    c.w += (turn - c.w) * Math.min(1, dt / T.yawLag)
+    c.a = angle(c.a + c.w * dt)
+    // Front wheels: into the corner, or against it once the tail is out.
+    c.steer += (clamp((A / 90) * 0.8 - c.drift * 1.15, -1, 1) - c.steer) * Math.min(1, dt * 10)
+
+    // Forces along and across the direction of travel.
+    c.tyre += (A - c.tyre) * Math.min(1, dt / T.bite)
+    c.tyre = clamp(c.tyre, -corner, corner)
+    const sin = Math.sin(go),
+      cos = Math.cos(go),
+      R = c.tyre
+    const draft = c.draft > 0.4 ? c.draft : 0
+    const top =
+      c.boost > 0
+        ? T.boostTop * Math.min(1, (0.4 + 0.6 * c.power) * own)
+        : (T.top + draft * T.draftTop) * Math.min(1, own * c.power) * cruise
+    let F
+    if (c.fly) F = c.boost > 0 ? T.boostAccel * 0.61 * (1 - (v / top) ** 2) : 0
+    else {
+      if (v > limit + 0.4) F = -Math.min(T.brake, (v - limit) * 9)
+      else if (v > top) F = -T.bleed * (v - top)
+      else
+        F =
+          (T.accel + draft * T.draftAccel + (c.boost > 0 ? T.boostAccel : 0)) *
+          (1 - (v / top) ** 2) *
+          (v > limit - 0.3 ? 0.35 : 1)
+      F -= T.shoulderDrag * rub * v
+      F -=
+        lerp(T.drag, T.slideDrag, Math.abs(c.drift)) *
+        Math.max(0, Math.abs(R) - v * (T.yaw[3] + T.yaw[2] * Math.abs(c.drift)))
+      F -= clamp(c.vy / Math.max(5, v), -0.22, 0.22) * this.g // hills
+    }
+    c.vx += (F * sin + R * cos) * dt
+    c.vz += (R * sin - F * cos) * dt
+    if (v > 1 && !c.fly && Math.cos(go - c.a) < 0) {
+      c.vx *= 0.9
+      c.vz *= 0.9
+    } // knocked backwards: scrub it off
+    c.x += c.vx * dt
+    c.z += c.vz * dt
+    const s = c.s
+    this.locate(c)
+    const wall =
+      (this.er && this.er.wall(c, 0)) ||
+      road.wall(c.s, c.side, c.fly ? c.y + (c.vy - this.g * dt) * dt - this.height(c) : 0)
+    if (wall) {
+      // the energy rail turns momentum back, as it does for the player
+      const q = Math.sign(wall.over),
+        d = c.side - wall.back,
+        line = c.road + wall.turn,
+        into = angle(Math.atan2(c.vx, -c.vz) - line)
+      const n = clamp(Math.sin(into) * q),
+        back = wall.guide
+          ? GUIDE_ANGLE
+          : Math.atan2(clamp(n * 0.39, 0.09, 0.43), Math.max(0.47, Math.cos(into))),
+        a = line - q * back
+      const k = wall.guide
+        ? Math.hypot(c.vx, c.vz)
+        : v * (c.railed > 0 ? 1 : retention(n, impactStrength(v, n)))
+      c.x -= d * Math.cos(c.road)
+      c.z -= d * Math.sin(c.road)
+      c.side -= d
+      if (!wall.guide || n > 0) {
+        c.vx = k * Math.sin(a)
+        c.vz = -k * Math.cos(a)
+      }
+      if (!wall.guide) {
+        c.tyre = 0
+        c.slide = 0
+        c.trick = false
+        if (n > 0.48) c.boost = 0
+        if (c.railed <= 0) c.hit = 1
+        c.railed = 0.5
+      }
+    }
+    c.railed -= dt
+    c.boost = Math.max(0, c.boost - dt)
+
+    // Height: ramps throw the kart, gravity brings it back.
+    const floor = this.height(c)
+    v = Math.sqrt(c.vx * c.vx + c.vz * c.vz)
+    if (c.fly) {
+      c.vy -= this.g * dt
+      c.y += c.vy * dt
+      c.fly += dt
+      const high = c.y - floor
+      if (c.crest) {
+        // the magnets pull a kart that hopped off a crest straight back
+        c.vy -= dt * (6 + Math.max(0, high) * 95)
+        if (high > 0.25) c.y = lerp(c.y, floor + 0.25, 0.46)
+      } else if (c.flip && high > 0.6) {
+        c.flip = false
+        c.trick = true
+        c.whip = 0.52
+      }
+      if (c.y <= floor) {
+        c.y = floor
+        c.fly = 0
+        if (!c.crest) c.hit = Math.max(c.hit, clamp(-c.vy / 12))
+        c.vy = 0
+        const kick = this.meteor?.land(c)
+        if (kick) this.turbo(c, kick)
+        else if (c.trick) this.turbo(c, T.trickTime + Math.min(T.trickCarry, c.boost))
+        c.trick = c.crest = c.flip = false
+        c.settle = 0.53
+      }
+    } else {
+      // Magnetic wheels hold the crests, so only ramps let go. The foot must be hit
+      // square on; sliding off the side is just a drop.
+      c.vy = clamp((floor - c.y + c.rise) / dt, -15, 15)
+      for (let i = 0; i < course.jumps.length; i++) {
+        const j = course.jumps[i],
+          foot = j.s + T.rampAt,
+          on = Math.abs(c.side - j.x) < T.rampHalf
+        if (c.ramp === i + 1) {
+          const u = near(c.s - foot, course.len) / T.rampLong
+          c.rise = clamp(u) * T.rampLong * T.rampAngle
+          if (u >= 1 || u < 0 || !on) {
+            c.ramp = 0
+            c.slide = 0
+            if (u >= 1) c.vy = Math.max(3, v * T.rampAngle) + clamp(c.vy - v * T.rampAngle, -2.1, 2.1)
+            const lift = u >= 1 && course.data.jet?.(c, this.clock)
+            if (lift) this.turbo(c, lift)
+            c.y = floor + c.rise
+            c.rise = 0
+            c.fly = dt
+            c.crest = false
+            c.flip = u >= 1 && rand() < w.flair * this.level.skill
+          }
+        } else if (!c.ramp && on && this.crossed(s, c.s, foot)) c.ramp = i + 1
+      }
+      if (this.meteor && !c.fly && !c.ramp && c.lap === 3) {
+        if (this.meteor.take(c, s, v)) {
+          c.vy = Math.max(3, v * wedge.slope) + clamp(c.vy - v * wedge.slope, -2.1, 2.1)
+          c.y = floor + c.rise
+          c.rise = c.slide = 0
+          c.fly = dt
+          c.crest = false
+          c.flip = rand() < w.flair * this.level.skill
+        } else c.rise = this.meteor.rise(c)
+      }
+      if (
+        !c.fly &&
+        drop > T.crest[2] &&
+        v > 25 &&
+        !rub &&
+        !c.ramp &&
+        c.settle <= 0 &&
+        c.railed <= 0 &&
+        !course.jumps.some((j) => {
+          const d = near(c.s - j.s, course.len)
+          return d >= -32 && d < 2
+        })
+      ) {
+        c.fly = dt
+        c.crest = true
+        c.vy = this.P[c.node] * v + 1.48
+        c.y = Math.max(floor + 0.01, c.y + c.vy * dt)
+      }
+      if (!c.fly) c.y = floor + c.rise
+      for (let i = 0; i < course.pads.length; i++) {
+        // once per strip, at its front edge
+        const p = course.pads[i]
+        if (Math.abs(c.side - p.x) < T.padHalf && this.crossed(s, c.s, p.s - T.padLong))
+          this.turbo(c, T.padTime)
+      }
+    }
+    const current = this.field?.pull(c, s, c.fly ? c.y - floor : 0)
+    if (current > c.boost) this.turbo(c, current)
+    const vent = this.shelf?.cross(c, s, c.fly ? c.y - floor : 0)
+    if (vent) this.turbo(c, vent)
+    // Rings and cells work as they do for the player, but nobody takes them from anybody.
+    for (let i = 0; i < course.items.length; i++) {
+      const m = course.items[i]
+      if (!this.crossed(s, c.s, m.s)) continue
+      const d = Math.abs(c.side - m.x),
+        h = c.fly ? c.y - floor : 0
+      if (m.ring) {
+        if (d < T.ringHalf && h > T.ringLow && h < T.ringHigh) this.turbo(c, T.ringTime)
+      } else if (d < T.cellHalf && h < 2.3 && c.cells < T.cells) c.cells++
+    }
+    c.speed = c.wasSpeed = v
+    c.wasSide = c.side
+    c.air = c.fly ? Math.max(0.01, c.y - floor) : 0
+
+    if (this.er?.on) {
+      c.safe -= dt
+      if (c.safe <= 0 && this.er.struck(c)) {
+        // the same bombs and the same price as for the player
+        const u = this.er.hurt(v) / Math.max(v, 0.1)
+        c.vx *= u
+        c.vz *= u
+        c.speed = c.wasSpeed = v * u
+        c.hit = 1
+        c.boost = 0
+        c.safe = 2.5
+      }
+    }
+    if (this.er?.burns(c)) {
+      // as for the player: back to before the barrier
+      c.s = this.er.back(c)
+      const q = course.at(c.s)
+      Object.assign(c, {
+        x: q.x,
+        y: q.y,
+        z: q.z,
+        a: q.a,
+        side: 0,
+        wasSide: 0,
+        vx: 8 * Math.sin(q.a),
+        vz: -8 * Math.cos(q.a),
+        speed: 8,
+        wasSpeed: 8,
+        road: q.a,
+        ghost: 1.2,
+        node: Math.floor(wrap(c.s, course.len) / course.size),
+      })
+      c.boost = c.fly = c.air = c.vy = c.rise = c.ramp = c.tyre = c.slide = c.shift = c.goal = 0
+    }
+    // Trouble: first try the other way round, then get towed.
+    c.stuck = v < 3.5 ? c.stuck + dt : Math.max(0, c.stuck - 2 * dt)
+    c.off = Math.abs(c.side) > road.half(c.s) + 4 && rub === 1 ? c.off + dt : 0
+    if (c.stuck > 1.6 && c.ghost <= 0 && c.stuck < 1.7) {
+      c.pass = -c.pass
+      c.hold = 0
+      c.ghost = 1.4
+    }
+    if (c.stuck > 3.5 || c.off > 1.4) c.rescue = true
+    this.mend(c, dt)
+  }
+  // Broken numbers are mended at once, before the road, another kart or the player's contact code can read them.
+  mend(c, dt) {
+    const sum = c.x + c.z + c.y + c.a + c.vx + c.vy + c.vz + c.w + c.speed + c.s + c.side + c.air
+    if (Number.isFinite(sum)) return false
+    c.rescue = true
+    c.a = NaN
+    this.tow(c, dt)
+    return true
+  }
+  push(c, x) {
+    c.effort = x
+    c.pace = corner(x)
+    c.power = topAt(x)
+  } // the three always move together
+  turbo(c, time) {
+    c.boost = Math.max(c.boost, time * gainAt(c.effort))
+  }
+  // Someone outside moved this car: turn the edit into a real shove.
+  absorb(c) {
+    if (c.side !== c.wasSide) {
+      const d = clamp(c.side - c.wasSide, -3, 3)
+      c.x += d * Math.cos(c.road)
+      c.z += d * Math.sin(c.road)
+      c.wasSide = c.side
+    }
+    if (c.speed !== c.wasSpeed) {
+      const v = clamp(c.speed, 0, this.tune.boostTop),
+        k = Math.sqrt(c.vx * c.vx + c.vz * c.vz)
+      if (k > 0.5) {
+        c.vx *= v / k
+        c.vz *= v / k
+      } else {
+        c.vx = v * Math.sin(c.a)
+        c.vz = -v * Math.cos(c.a)
+      }
+      c.wasSpeed = c.speed
+    }
+  }
+  crossed(a, b, s) {
+    const len = this.course.len,
+      d = near(s - a, len)
+    return b > a && d > 0 && d <= b - a
+  }
+  // A recovery drone carries the kart back at walking-the-dog speed: visible, never a teleport.
+  tow(c, dt) {
+    c.impactFlight = false
+    if (!(c.x === c.x && c.z === c.z && c.a === c.a)) {
+      // only broken numbers may jump
+      c.s = c.best
+      const p = this.course.at(c.s)
+      c.x = p.x
+      c.z = p.z
+      c.y = p.y
+      c.a = p.a
+      c.node = Math.floor(wrap(c.s, this.course.len) / this.course.size)
+      c.w = c.vy = c.steer = c.shift = 0
+    }
+    this.locate(c)
+    const d = this.lineAt(c, c.s) - c.side,
+      r = toward(0, d, 12 * dt)
+    c.x += r * Math.cos(c.road) + 5 * dt * Math.sin(c.road)
+    c.z += r * Math.sin(c.road) - 5 * dt * Math.cos(c.road)
+    c.a = angle(c.a + clamp(angle(c.road - c.a), -3 * dt, 3 * dt))
+    const y = this.height(c)
+    c.y = toward(c.y, Math.abs(d) > 0.5 ? y + 1.2 : y, 5 * dt)
+    c.vx = 5 * Math.sin(c.road)
+    c.vz = -5 * Math.cos(c.road)
+    c.vy = c.w = c.tyre = c.ramp = c.rise = c.slide = c.drift = c.steer = c.boost = 0
+    c.speed = c.wasSpeed = 5
+    c.wasSide = c.side
+    c.fly = dt
+    c.air = Math.max(0.01, c.y - y)
+    c.ghost = 1.2
+    if (Math.abs(d) < 0.5 && c.y <= y + 0.05) {
+      c.rescue = c.crest = c.trick = c.flip = false
+      c.air = c.fly = c.stuck = c.off = c.shift = c.goal = 0
+      c.y = y
+    }
+  }
+
+  // Soft ellipses. Overlap is eased apart and closing speed is shared, so a nudge
+  // moves both karts and nobody spins.
+  contact(dt) {
+    const T = this.tune,
+      p = this.cars
+    for (let i = 0; i < p.length; i++)
+      for (let j = i + 1; j < p.length; j++) {
+        const a = p[i],
+          b = p[j],
+          dx = b.x - a.x,
+          dz = b.z - a.z
+        if (
+          !(dx * dx + dz * dz <= T.long * T.long) ||
+          a.ghost > 0 ||
+          b.ghost > 0 ||
+          Math.abs(a.y - b.y) > 1.5
+        )
+          continue
+        const sin = Math.sin(a.a),
+          cos = Math.cos(a.a)
+        const f = (dx * sin - dz * cos) / T.long,
+          r = (dx * cos + dz * sin) / T.wide,
+          q = Math.hypot(f, r)
+        if (q >= 1) continue
+        let nf = f / T.long,
+          nr = r / T.wide,
+          m = Math.hypot(nf, nr)
+        if (m < 1e-6) {
+          nf = 0
+          nr = m = 1
+        }
+        nf /= m
+        nr /= m
+        const nx = nf * sin + nr * cos,
+          nz = nr * sin - nf * cos,
+          out = (1 - q) * T.wide * Math.min(1, 14 * dt)
+        const close = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz
+        const kick = close < 0 ? Math.min(6, (-close * (1 + T.bounce)) / 2) : 0
+        a.x -= (nx * out) / 2
+        a.z -= (nz * out) / 2
+        a.vx -= nx * kick
+        a.vz -= nz * kick
+        const hit = clamp(kick / 5)
+        a.hit = Math.max(a.hit, hit)
+        a.w -= nr * kick * 0.05
+        b.x += (nx * out) / 2
+        b.z += (nz * out) / 2
+        b.vx += nx * kick
+        b.vz += nz * kick
+        b.hit = Math.max(b.hit, hit)
+        b.w += nr * kick * 0.05
+      }
+  }
+}

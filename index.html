@@ -1,0 +1,46 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Io • Jovian Rally</title>
+<style>/*STYLE*/</style></head>
+<body>
+<canvas id="display" aria-label="3D racing view"></canvas>
+<div id="vignette"></div>
+<div id="menu"></div>
+<div id="hud" hidden>
+  <div class="rank" id="rank"></div>
+  <div id="aheadBehind"><div id="ahead"></div><div id="behind"></div></div>
+  <div id="pass" hidden></div>
+  <div id="slide" hidden><div><i></i></div></div>
+  <div class="timing"><div id="lap"></div><div id="clock"></div><div id="delta"></div></div>
+  <canvas id="map" width="360" height="360"></canvas>
+  <div class="dash">
+    <div id="burn" hidden><i></i><span></span></div><div id="reserve" hidden></div>
+    <div id="speed"></div><div id="rev"></div><div id="cells"></div>
+  </div>
+  <div id="msg"></div><div id="count"></div><div id="launch"></div>
+  <div id="rookieTip" hidden><b>Rookie</b> eases off the gas before tight turns</div>
+  <div id="hints"></div><div id="touch"></div>
+</div>
+<div id="utility"></div><div id="fade"></div>
+<template id="brand">
+<svg viewBox="0 0 421 257" aria-label="Io, Jovian Rally" role="img">
+ <defs>
+  <linearGradient id="chrome" x2="0" y2="1"><stop stop-color="white"/><stop offset=".55" stop-color="#f6fbff"/><stop offset=".565" stop-color="#acbdcf"/><stop offset="1" stop-color="#ecfcff"/></linearGradient>
+  <linearGradient id="solar" x2=".18" y2="1"><stop stop-color="#ffef89"/><stop offset=".27" stop-color="#ffc33f"/><stop offset=".6" stop-color="#ff780c"/><stop offset="1" stop-color="#ff3907"/></linearGradient>
+  <path id="letter" d="M55 17H206L197 54H161L135 169H169L161 204H10L19 169H56L82 54H46Z"/>
+  <path id="orbit" fill-rule="evenodd" d="M196 133C208 85 244 56 312 56C375 56 394 87 383 132C372 182 332 209 267 209Q174 209 196 133ZM261 132Q251 172 279 172Q309 172 318 132Q327 94 300 94Q271 94 261 132Z"/>
+ </defs>
+ <g transform="translate(1 6)" stroke-linejoin="round">
+ <g fill="#080f21" stroke="#080f21" stroke-width="13"><use href="#letter"/><use href="#orbit"/></g>
+ <g fill="#5a718c" stroke="#364155" stroke-width="4"><use href="#letter"/></g>
+ <g fill="#ae2406" stroke="#851d09" stroke-width="4"><use href="#orbit"/></g></g>
+ <use href="#letter" fill="url(#chrome)" stroke="#fff" stroke-width="2"/>
+ <use href="#orbit" fill="url(#solar)" stroke="#ffce58" stroke-width="2"/>
+ <path fill="#fff" d="M217 98Q262 47 345 64Q265 58 217 98"/>
+ <path fill="#ff6222" d="M168 126C154 123 147 117 157 106C192 70 353 3 394 11Q424 18 366 64L354 58Q414 15 379 20C334 27 212 80 181 107Q169 116 192 115Z"/>
+ <circle cx="388" cy="35" r="11" fill="#ffab27"/><circle cx="386" cy="33" r="5" fill="#ffec96"/>
+ <g transform="skewX(-10)" fill="white">
+ <text x="244" y="249" text-anchor="middle" font-family="Rally" font-size="23" letter-spacing="9">JOVIAN RALLY</text>
+ </g>
+</svg></template>
+<script>/*GAME*/</script></body></html>

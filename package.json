@@ -1,0 +1,16 @@
+{
+  "name": "io-jovian-rally",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node drive-test.mjs --all"
+  },
+  "type": "module",
+  "dependencies": {
+    "@fontsource/nunito-sans": "^5.3.1",
+    "@fontsource/russo-one": "^5.3.1",
+    "esbuild": "^0.28.1",
+    "three": "https://registry.npmjs.org/three/-/three-0.170.0.tgz"
+  },
+  "private": true
+}
