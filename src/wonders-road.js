@@ -22,6 +22,7 @@ import {
   fbm,
   Skin,
   land,
+  body,
   boulders,
   star,
   bulbs,
@@ -30,9 +31,11 @@ import {
   reach,
   daylight,
   stone,
+  rock,
   discs,
   surface,
 } from './moonkit.js'
+import { mean } from './surface.js'
 import { groundSheet } from './road.js'
 
 const pick = (A, k) => {
@@ -117,12 +120,230 @@ const fin = (skin, at, a, long, thick, high, lean, seed, shade, n = 15) => {
   )
 }
 
+// A block with flat faces, cut by planes [direction, distance] around its middle. inner(k): which plane cut this face, -1 for the round outside
+const block = (
+  skin,
+  at,
+  r,
+  rnd,
+  shade,
+  { U = 10, V = 17, planes, ball = 9, yaw = rnd() * 6, lean = 0 } = {}
+) => {
+  const P =
+      planes ??
+      Array.from({ length: 12 }, () => [
+        unit([rnd() - 0.5, (rnd() - 0.5) * 0.9, rnd() - 0.5]),
+        0.55 + 0.45 * rnd(),
+      ]),
+    C = cos(yaw),
+    S = sin(yaw),
+    c = cos(lean),
+    s = sin(lean),
+    N = [],
+    K = []
+  const turn = ([x, y, z]) => {
+    const a = x * c - y * s,
+      b = x * s + y * c
+    return [a * C - z * S, b, a * S + z * C]
+  }
+  skin.sheet(
+    U,
+    V,
+    (i, j) => {
+      const t = (i / (U - 1)) * PI,
+        f = ((j % (V - 1)) / (V - 1)) * TAU,
+        q = [sin(t) * cos(f), cos(t), sin(t) * sin(f)]
+      let k = ball,
+        w = -1
+      P.forEach(([n, d], m) => {
+        const e = dot(n, q)
+        if (e > 0.01 && d / e < k) {
+          k = d / e
+          w = m
+        }
+      })
+      const n = w < 0 ? q : P[w][0]
+      N[i * V + j] = turn(unit(n.map((x, o) => x / r[o])))
+      K[i * V + j] = w
+      const p = turn(q.map((x, o) => x * k * r[o]))
+      return [at[0] + p[0], at[1] + p[1], at[2] + p[2], (p[0] + p[2]) / 8, p[1] / 8]
+    },
+    (p, n, i, j) => shade(p, N[i * V + j], K[i * V + j]),
+    { wrap: true, out: () => at }
+  )
+}
+
+// Broken stone, laid on in metres from three sides, so that no wall can stretch it. One tile: red = blocks between joints, green = grain
+// and chips, blue = halves of drill holes, all around one half
+let chips
+const hewnMap = () => {
+  if (chips) return chips
+  const N = 256,
+    n = 6,
+    rnd = random(77),
+    h = new Float32Array(N * N),
+    tone = new Float32Array(N * N),
+    d = new Uint8Array(N * N * 4),
+    cell = Array.from({ length: n * n }, () => [
+      rnd() * 0.9 + 0.05,
+      rnd() * 0.9 + 0.05,
+      rnd(),
+      (rnd() - 0.5) * 5,
+      (rnd() - 0.5) * 5,
+    ]),
+    holes = Array.from({ length: 9 }, (_, i) => [(i + 0.2 + rnd() * 0.6) / 9, rnd(), 0.25 + rnd() * 0.5])
+  const wave = (x, y, k, s) => {
+    const X = x * k,
+      Y = y * k,
+      i = floor(X),
+      j = floor(Y),
+      u = X - i,
+      v = Y - j,
+      g = (a, b) => {
+        const q = sin((((a % k) + k) % k) * 127.1 + (((b % k) + k) % k) * 311.7 + s) * 43758.5
+        return q - floor(q)
+      },
+      a = u * u * (3 - 2 * u),
+      b = v * v * (3 - 2 * v)
+    return lerp(lerp(g(i, j), g(i + 1, j), a), lerp(g(i, j + 1), g(i + 1, j + 1), a), b) - 0.5
+  }
+  for (let y = 0, o = 0; y < N; y++)
+    for (let x = 0; x < N; x++, o++) {
+      const X = (x / N) * n + 0.07 * wave(x / N, y / N, 20, 1),
+        Y = (y / N) * n + 0.07 * wave(x / N, y / N, 20, 2)
+      let a = 9,
+        b = 9,
+        w,
+        wx,
+        wy
+      for (let j = floor(Y) - 1; j <= floor(Y) + 1; j++)
+        for (let i = floor(X) - 1; i <= floor(X) + 1; i++) {
+          const q = cell[(((j % n) + n) % n) * n + (((i % n) + n) % n)],
+            u = i + q[0] - X,
+            v = j + q[1] - Y,
+            e = max(abs(u), abs(v)) * 0.7 + (abs(u) + abs(v)) * 0.3
+          if (e < a) {
+            b = a
+            a = e
+            w = q
+            wx = u
+            wy = v
+          } else if (e < b) b = e
+        }
+      h[o] =
+        -0.55 * smooth(0.05, 0.0, b - a) +
+        wx * w[3] +
+        wy * w[4] +
+        1.1 * wave(x / N, y / N, 16, 3) +
+        0.8 * wave(x / N, y / N, 40, 4) +
+        0.5 * wave(x / N, y / N, 96, 8)
+      tone[o] = w[2] - 0.5 - 0.7 * smooth(0.045, 0.0, b - a) * (0.5 + wave(x / N, y / N, 8, 9))
+    }
+  const at = (x, y) => h[((y + N) % N) * N + ((x + N) % N)]
+  for (let y = 0, o = 0; y < N; y++)
+    for (let x = 0; x < N; x++, o++) {
+      const u = x / N,
+        v = y / N
+      let k = 0
+      for (const [m, z, l] of holes) {
+        const e = ((u - m + 1.5) % 1) - 0.5,
+          f = (v - z + 1) % 1
+        if (f < l)
+          k += smooth(0.013, 0.004, abs(e)) * (e > 0 ? 1 : -1.2) * smooth(0, 0.02, f) * smooth(l, l - 0.02, f)
+      }
+      const g = wave(u, v, 32, 5) + 0.8 * wave(u, v, 80, 6) + 0.6 * wave(u, v, 128, 7)
+      d[o * 4] =
+        255 * clamp(0.5 + 0.2 * tone[o] + 0.17 * (at(x - 1, y) - at(x + 1, y) + at(x, y - 1) - at(x, y + 1)))
+      d[o * 4 + 1] = 255 * clamp(0.5 + 0.55 * g)
+      d[o * 4 + 2] = 255 * clamp(0.5 + 0.42 * k)
+      d[o * 4 + 3] = 255
+    }
+  chips = new T.DataTexture(d, N, N)
+  chips.wrapS = chips.wrapT = T.RepeatWrapping
+  chips.magFilter = T.LinearFilter
+  chips.minFilter = T.LinearMipmapLinearFilter
+  chips.generateMipmaps = true
+  chips.anisotropy = 8
+  chips.needsUpdate = true
+  return chips
+}
+// size: metres of one big block. drill: how strong the drill marks are
+const hewn = (c, { size = 4, drill = 0, tint = [1, 1, 1], options } = {}) =>
+  rock(
+    c,
+    'hewn',
+    {
+      uHewn: { value: new T.Vector4(1 / (size * 6), drill, mean(c.id, 'cliff'), 0) },
+      uChip: { value: hewnMap() },
+      uStone: { value: new T.Vector3(...tint) },
+    },
+    {
+      options: { side: T.DoubleSide, map: hewnMap(), ...options },
+      head: `uniform vec4 uHewn;
+uniform sampler2D uChip;uniform vec3 uStone;vec3 laid(vec3 q,vec3 w){return texture2D(uChip,q.zy).rgb*w.x+texture2D(uChip,q.xz).rgb*w.y+texture2D(uChip,q.xy).rgb*w.z;}
+`,
+      body: [
+        `vec3 fn=abs(normalize(cross(dFdx(vOn),dFdy(vOn)))),w3=pow(fn+.02,vec3(6.));w3/=w3.x+w3.y+w3.z;
+  vec3 q3=vOn*uHewn.x,b0=laid(q3,w3),b1=laid(q3*3.3+.37,w3),b2=laid(q3*9.7+.71,w3);
+  diffuseColor.rgb=uStone*(uHewn.z*max(.12,(.10+1.8*b0.r)*(.20+1.6*b1.r)*(.38+.76*b2.g+.48*b2.r)*(1.+uHewn.y*(1.-w3.y)*(laid(q3*2.4,w3).b-.5))));`,
+        'diffuseColor.rgb*=vColor;',
+      ],
+    }
+  )
+
+// A bluff in steps beside the road from s0 to s1, on side w
+const bluff = (c, skin, s0, s1, w, top, shade) => {
+  const P = [
+      [0, -0.1],
+      [0, 0],
+      [0.7, 0.3],
+      [0.9, 0.34],
+      [3.0, 0.35],
+      [3.6, 0.64],
+      [3.8, 0.68],
+      [6.6, 0.69],
+      [7.2, 0.97],
+      [7.6, 1],
+      [15, 1.02],
+      [30, 0.8],
+      [37, -0.3],
+    ],
+    n = Math.round((s1 - s0) / 3.6)
+  skin.sheet(
+    n + 1,
+    P.length,
+    (i, j) => {
+      const s = lerp(s0, s1, i / n),
+        g = smooth(s0, s0 + 30, s) * smooth(s1, s1 - 30, s),
+        [a, b] = P[j],
+        o =
+          16.4 +
+          a * 1.15 +
+          (1 - g) * 4 +
+          (j && j < 10
+            ? 1.8 * beds(s * 0.5 + (j >> 1) * 2.3, w * 3) +
+              1.3 * noise(s * 0.24, (j >> 1) * 3) +
+              0.6 * noise(s * 0.8, j)
+            : 0),
+        p = c.at(s, w * max(14.8, o))
+      return [p.x, c.at(s).y - 0.6 + top * b * g * (0.86 + 0.4 * noise(s * 0.045, w + 2)), p.z, 0, 0, s]
+    },
+    shade,
+    {
+      out: (p) => {
+        const v = c.at(p[5], w * 42)
+        return [v.x, p[1] - 22, v.z]
+      },
+    }
+  )
+}
+
 export const worlds = {
   // Harpalyke: one road becomes two. The high one runs in the sun along the outside of a split rock, the low one through the split.
   split(scene, c, time) {
     const sun = unit([-0.72, 0.42, 0.3]),
       rnd = random(35),
-      dark = [0.01, 0.062, 0.125],
+      dark = [0.04, 0.057, 0.112],
       lit = daylight(sun, [1.1, 0.92, 0.72], 1.9, dark),
       tilt = [(sun[0] / sun[1]) * 0.5, (sun[2] / sun[1]) * 0.5]
     const M = c.data.ridge,
@@ -452,14 +673,71 @@ export const worlds = {
       strew(c, rnd, 420, 6.5, (x, z) => !(K(z) > 2 && K(z) < 29 && x > m(z) - 6 && x < q(z) + 46)),
       (p, n, b) => lit(n, 1, 0.95 + b * 0.3)
     )
+    // The second half of the lap. Blades of rock lean away on both sides before the first ramp and again before the second
+    const bare = (p, n) => lit(n, 1, 0.92 * strata(p[1], p[0] + p[2]) + 0.14 * fbm(p[2] * 0.06, p[1] * 0.09)),
+      far_ = new Skin()
+    for (const [s0, s1, big] of [
+      [856, 972, 26],
+      [1462, 1572, 22],
+    ])
+      for (let s = s0, k = 0; s < s1; s += 15 + rnd() * 7, k++)
+        for (const w of [-1, 1]) {
+          const l = 6 + rnd() * 5,
+            v = big * (0.55 + rnd() * 0.7),
+            p = c.at(s + (w > 0 ? 7 : 0), w * (20.5 + rnd() * 3))
+          fin(
+            far_,
+            [p.x, p.y - 0.6, p.z],
+            p.a + w * 0.3 + rnd() * 0.2,
+            l,
+            2.2 + rnd() * 1.4,
+            v,
+            w * 0.22,
+            k * 7.3 + w * 3 + s0,
+            bare
+          )
+          ground.stamp(p.x, p.z, 5, v * 0.8)
+        }
+    // Bluffs along the first bend after it and along the outside of the last ones
+    bluff(c, far_, 1628, 1850, -1, 30, bare)
+    bluff(c, far_, 1168, 1300, 1, 20, bare)
+    // Balanced rock: a block as big as a house on a thin neck, straight ahead of the first ramp
+    const [bx, bz] = [391, -196],
+      by = c.ground(bx, bz),
+      neck = [
+        [2.1, -0.1],
+        [1.7, 0.03],
+        [1.15, 0.13],
+        [0.8, 0.3],
+        [0.62, 0.52],
+        [0.5, 0.74],
+        [0.46, 0.88],
+        [0.78, 1.0],
+        [0.2, 1.04],
+      ]
+    far_.sheet(
+      neck.length,
+      29,
+      (i, j) => {
+        const a = ((j % 28) / 28) * TAU,
+          [u, v] = neck[i],
+          l =
+            17 *
+            u *
+            (1 + 0.26 * noise(cos(a) * 2 + 5, sin(a) * 2 + v) + 0.12 * noise(cos(a) * 6, sin(a) * 6 + v * 4))
+        return [bx + cos(a) * l, by + v * 50, bz + sin(a) * l, 0, 0]
+      },
+      bare,
+      { wrap: true, out: () => [bx, by + 18, bz] }
+    )
+    block(far_, [bx - 3, by + 61, bz + 2], [27, 13, 21], rnd, bare, { U: 17, V: 33, lean: 0.1 })
+    ground.stamp(bx, bz, 20, 60)
+    for (let v = 0; v < 5; v++)
+      tips.push([bx - 17 * lerp(1.5, 0.62, v / 4) - 1.4, by + 5 + v * 8.5, bz + 3, 1.3, ...teal])
+    const more = far_.mesh(hewn(c, { size: 7, tint: [1.5, 0.98, 0.52] }), 'more')
+    more.userData.own = true
     const wall = cut.mesh(stone(c, { tilt, rough: 0.9, options: { side: T.DoubleSide } }), 'cut'),
-      stand = rock.mesh(
-        stone(c, {
-          tilt: [tilt[0] * 0.6, tilt[1] * 0.6],
-          options: { side: T.DoubleSide, map: surface(c.id, 'cliff') },
-        }),
-        'rocks'
-      )
+      stand = rock.mesh(hewn(c, { size: 7, tint: [1.5, 0.98, 0.52] }), 'rocks')
     wall.userData.own = stand.userData.own = true
     const signs = plain(line, 'paint', true),
       metal = plain(steel, 'steel')
@@ -468,6 +746,7 @@ export const worlds = {
       ground.mesh,
       wall,
       stand,
+      more,
       signs,
       metal,
       blocks.mesh(stone(c, { tilt }), 'rock'),
@@ -481,7 +760,7 @@ export const worlds = {
     return {
       ground,
       day: [1.12, 1.0, 0.84],
-      dark: [0.02, 0.07, 0.115],
+      dark: [0.042, 0.062, 0.108],
       sun,
       glow: [0.14, 1.1, 1.75],
       beam: 1.8,
@@ -634,6 +913,42 @@ export const worlds = {
       for (const h of [0.25, 0.5, 0.75]) tips.push([...leg(0, h), 1.4, 1, 0.66, 0.26])
       tips.push([X2, y + 80, Z2, 3.4, 1, 0.26, 0.1])
     }
+    // The lamp chain of the tall mast runs on over pylons beside the road, and twice right across it, as far as the last straight
+    {
+      let w = [X2, ground.height(X2, Z2) + 66, Z2]
+      ;[
+        [1352, 1],
+        [1412, 1],
+        [1472, -1],
+        [1532, -1],
+        [1592, -1],
+        [1652, 1],
+        [1712, 1],
+        [1772, 1],
+        [1832, 1],
+      ].forEach(([s, q], n) => {
+        const top = n < 1 ? 24 : 19,
+          leg = (k, h) => {
+            const u = (k * PI) / 2 + PI / 4,
+              r = 1.7 * (1 - h * 0.8)
+            return at(s + cos(u) * r, q * (16 + sin(u) * r), -1 + h * top)
+          }
+        for (let k = 0; k < 4; k++) {
+          bar(steel, leg(k, 0), leg(k, 1), 0.15, iron)
+          for (let i = 0; i < 6; i++) bar(steel, leg(k, i / 6), leg(k + 1, (i + 1) / 6), 0.06, iron)
+        }
+        const v = at(s, q * 16, top - 0.6),
+          l = hypot(...v.map((x, i) => x - w[i])),
+          N = Math.round(l / 6.5),
+          m = (u) => w.map((x, i) => lerp(x, v[i], u) - (i === 1 ? l * 0.055 * sin(u * PI) : 0))
+        for (let i = 0; i < N; i++) {
+          bar(steel, m(i / N), m((i + 1) / N), 0.05, iron)
+          if (i) tips.push([...m(i / N), 1.2, 1, 0.66, 0.26])
+        }
+        tips.push([v[0], v[1] + 1, v[2], 1.8, 1, 0.26, 0.1])
+        w = v
+      })
+    }
     const blocks = new Skin(),
       spots = strew(c, rnd, 400, 6.5)
     for (let k = 0; k < 60; k++) {
@@ -647,10 +962,16 @@ export const worlds = {
       spots.push([X + cos(a) * r, Z + sin(a) * r, 0.5 + rnd() ** 3.4 * 7])
     }
     boulders(blocks, ground, rnd, spots, (p, n, b) => lit(n, 1, 0.95 + b * 0.3))
+    // And a bluff stands close along the outside of the last bends
+    const cliff = new Skin()
+    bluff(c, cliff, 1636, 1872, -1, 25, (p, n) => lit(n, 1, 1.0 + 0.2 * fbm(p[0] * 0.04, p[2] * 0.04)))
+    const wall = cliff.mesh(hewn(c, { size: 7, tint: [1.72, 0.8, 0.5] }), 'bluff')
+    wall.userData.own = true
     const metal = plain(steel, 'steel')
     metal.userData.raw = true
     scene.add(
       ground.mesh,
+      wall,
       blocks.mesh(stone(c, { tilt }), 'rock'),
       metal,
       star(sun),
@@ -933,13 +1254,7 @@ export const worlds = {
           },
         }
       )
-    const rock = walls.mesh(
-      stone(c, {
-        tilt: [tilt[0] * 0.5, tilt[1] * 0.5],
-        options: { side: T.DoubleSide, map: surface(c.id, 'cliff') },
-      }),
-      'walls'
-    )
+    const rock = walls.mesh(hewn(c, { size: 9, tint: [1.42, 0.86, 0.5] }), 'walls')
     rock.userData.own = true
     // The butte: stands on the outside of the first bend, straight ahead of the start
     const [bx, bz] = [-8, -596],
@@ -975,13 +1290,7 @@ export const worlds = {
       (p, m) => tint(day(m, 1), p[1]),
       { wrap: true, out: () => [bx, y0 + 45, bz] }
     )
-    const tower = butte.mesh(
-      stone(c, {
-        tilt: [tilt[0] * 0.5, tilt[1] * 0.5],
-        options: { side: T.DoubleSide, map: surface(c.id, 'cliff') },
-      }),
-      'butte'
-    )
+    const tower = butte.mesh(hewn(c, { size: 12, tint: [1.42, 0.86, 0.5] }), 'butte')
     tower.userData.own = true
     ground.stamp(bx, bz, 20, 60)
     // Rope bridges high above the road, with lamps
@@ -1274,7 +1583,7 @@ export const worlds = {
           smooth(-0.15, 0.25, noise(x * 0.017 + 3, z * 0.017)) *
           (0.45 + 0.55 * smooth(-0.2, 0.3, noise(l * 0.05, y * 0.16)))
       const o = lerp(0.62 + 0.75 * b, 0.36, d)
-      return [lerp(1.12 * o, 0.16, g), lerp(0.66 * o, 0.8, g), lerp(0.43 * o, 0.7, g)]
+      return [lerp(1.06 * o, 0.16, g), lerp(0.74 * o, 0.74, g), lerp(0.56 * o, 0.66, g)]
     }
     const lit = (p, n, open, k = 1) => {
       const g = warm(p),
@@ -1311,9 +1620,18 @@ export const worlds = {
     // Terraces: along the road from s0 to s1 on side q, `wide` across, rising (or falling) by up(s) in n steps with a sharp edge each
     const walls = new Skin(),
       terrace = (s0, s1, q, n, wide, up, back) => {
-        const M = Math.round((s1 - s0) / 4.2) + 1,
+        const M = Math.round((s1 - s0) / 3.4) + 1,
           P = [[12.2, 0]]
-        for (let k = 0; k < n; k++) P.push([k, 0, 0], [k, 0, 0.1], [k, 1, 0.9], [k, 1, 1.0])
+        for (let k = 0; k < n; k++)
+          P.push(
+            [k, 0, 0],
+            [k, 0, 0.0],
+            [k, 0.08, 0.05],
+            [k, 0.9, 0.55],
+            [k, 1, 0.8],
+            [k, 1, 0.8],
+            [k, 1, 1.7]
+          )
         P.push([n, 1, 0])
         if (back) P.push([n, 2, 1])
         const at = (i, j) => {
@@ -1325,39 +1643,37 @@ export const worlds = {
           let o = 12.2,
             y = 0
           if (j) {
-            const [k, m, a] = P[j]
+            const [k, m, a] = P[j],
+              b = floor((s + k * 3.1) / 6.8),
+              r = sin(b * 12.9 + k * 78.2 + q) * 4375.5,
+              v = r - floor(r)
             o =
               15.4 +
               (w - 15.4) * (k < n ? k / max(1, n - 1) : 1) +
               (k < n ? 0 : 3) +
               a +
-              (m < 2 && k < n ? 1.1 * noise(s * 0.05, k * 5 + q) + 0.7 * noise(s * 0.45, k * 3 + m * 0.3) : 0)
+              (m < 2 && k < n ? 1.1 * noise(s * 0.05, k * 5 + q) + 1.5 * (v - 0.4) : 0)
             y = h * (k < n ? (k + min(m, 1)) / n : 1) - (m === 2 ? 26 : 0)
-            if (k < n && m) y += 0.25 * noise(s * 0.3, k * 7)
+            if (k < n && m > 0.5)
+              y += 0.5 * noise(b * 3.3, k * 7) - (m === 1 && a < 1 ? max(0, 0.9 * noise(s * 1.7, k * 3)) : 0)
           }
           const p = c.at(s, q * max(o, 12.2))
-          return [p.x, b + y - (1 - e) * (j ? 7 : 0), p.z, s / 64 + j * 0.1, (y + o * 0.4) / 8]
+          return [p.x, b + y - (1 - e) * (j ? 7 : 0), p.z, 0, 0]
         }
         walls.sheet(
           M,
           P.length,
           at,
           (p, n, i, j) => {
-            const m = j && P[j][1] === 1 && P[j][2] > 0 ? 1.9 : j && P[j][1] === 0 ? 0.55 : 1
-            return lit(
-              p,
-              n,
-              0.1 + 0.9 * smooth(9, 24, p[1]),
-              n[1] > 0.8
-                ? m * (0.9 + 0.2 * noise(p[0] * 0.2, p[2] * 0.2))
-                : m * strata(p[1] * 1.5, p[0] + p[2])
-            )
+            const v = j ? P[j][1] : 0,
+              m = v === 1 && P[j][2] < 1 ? 2.5 : v === 0 ? 0.28 : 1
+            return lit(p, n, 0.1 + 0.9 * smooth(9, 24, p[1]), m * (1 + 0.25 * noise(p[0] * 0.2, p[2] * 0.2)))
           },
           { out: (p) => [p[0], p[1] - 20, p[2]] }
         )
       }
     const reachTo = (q, w) => (s, b) => c.at(s, q * w).y - b
-    terrace(-185, 612, -1, 5, () => 72, reachTo(-1, 74)) // from the lower road up to the upper one
+    terrace(-185, 612, -1, 7, () => 72, reachTo(-1, 74)) // from the lower road up to the upper one
     terrace(
       -66,
       640,
@@ -1370,7 +1686,7 @@ export const worlds = {
       735,
       2262,
       1,
-      4,
+      5,
       () => 46,
       () => 31,
       1
@@ -1460,9 +1776,9 @@ export const worlds = {
             30 *
             r *
             (1 + 0.24 * noise(cos(a) * 2 + 5, sin(a) * 2) + 0.1 * noise(cos(a) * 7, sin(a) * 7 + (i >> 2)))
-        return [X + 18 + cos(a) * k, ly + h * 82, Z + sin(a) * k, a * 3, h * 11]
+        return [X + 18 + cos(a) * k, ly + h * 82, Z + sin(a) * k, 0, 0]
       },
-      (p, n) => lit(p, n, 1, strata(p[1] * 1.4, p[0] * 2 + p[2])),
+      (p, n) => lit(p, n, 1),
       { wrap: true, out: () => [X + 18, ly + 30, Z] }
     )
     for (let i = 0; i < 26; i++) {
@@ -1502,13 +1818,20 @@ export const worlds = {
           bar(steel, [g.x, Y + (o > 20 ? -30 : -4), g.z], at(o, 0, w * 1.6), 0.24, iron)
         }
     }
+    // Rubble at the foot of every wall beside the road
+    const rubble = new Skin(),
+      heap = []
+    for (let s = 6; s < L - 6; s += 1.9 + rnd() * 3.4)
+      for (const q of [-1, 1]) {
+        if (rnd() < 0.35) continue
+        const r = 0.25 + rnd() ** 4 * 1.3,
+          p = c.at(s, q * (13.7 + r * 1.5 + rnd() * 1.2))
+        heap.push([p.x, p.z, r])
+      }
+    boulders(rubble, ground, rnd, heap, (p, n, b) => lit(p, n, 0.1 + 0.9 * smooth(9, 24, p[1]), 1 + b * 0.3))
     const metal = plain(steel, 'steel')
     metal.userData.raw = true
-    const cliff = () =>
-      stone(c, {
-        tilt: [tilt[0] * 0.5, tilt[1] * 0.5],
-        options: { side: T.DoubleSide, map: surface(c.id, 'cliff') },
-      })
+    const cliff = () => hewn(c, { size: 5, drill: 1, tint: [1.5, 1.25, 1.08] })
     const wall = walls.mesh(cliff(), 'walls'),
       pillar = col.mesh(cliff(), 'pillar')
     wall.userData.own = pillar.userData.own = true
@@ -1519,7 +1842,18 @@ export const worlds = {
         return q
       }),
       low = bulbs(tips.filter((l) => inner(l[0], l[2]) < 95).map((l) => [l[0], 2 * ly - l[1], ...l.slice(2)]))
-    scene.add(ground.mesh, ...below, low, water, wall, pillar, metal, star(sun), bulbs(tips))
+    scene.add(
+      ground.mesh,
+      rubble.mesh(hewn(c, { size: 1.6, tint: [1.4, 1.2, 1.05] }), 'rock'),
+      ...below,
+      low,
+      water,
+      wall,
+      pillar,
+      metal,
+      star(sun),
+      bulbs(tips)
+    )
     return {
       ground,
       day: [1.04, 1.1, 0.98],
@@ -1527,6 +1861,458 @@ export const worlds = {
       sun,
       glow: [3.2, 1.85, 0.8],
       beam: 1.6,
+      bend: 1 / 4200,
+    }
+  },
+
+  // Carpo: dark blue rock on a long slope in raking sunlight, ivory rubble in streaks down the hill. The boulder that made the groove rests by the start.
+  slope(scene, c, time) {
+    const sun = unit([-0.5, 0.34, 0.55]),
+      rnd = random(24),
+      dark = [0.012, 0.03, 0.085],
+      day = daylight(sun, [1.16, 1.0, 0.76], 2.2, dark),
+      tilt = [(sun[0] / sun[1]) * 0.45, (sun[2] / sun[1]) * 0.45],
+      track = c.data.rolled
+    // Pale rubble has slid down the hill in long streaks
+    const lit = (p, n, open = 1, k = 1) => {
+      const s =
+        smooth(
+          0.05,
+          0.5,
+          noise(p[2] * 0.055 + 0.6 * noise(p[0] * 0.012, p[2] * 0.02), p[0] * 0.006 + 4) +
+            0.35 * noise(p[2] * 0.21, p[0] * 0.015)
+        ) * smooth(0.62, 0.85, n[1])
+      return day(n, open, k).map((x, i) => x * lerp([0.52, 0.68, 0.98][i], [2.05, 1.66, 1.1][i], s))
+    }
+    // Down the slope from the course the ground falls away, up the slope it climbs on to a crest
+    const ground = land(c, {
+      sun,
+      sharp: 13,
+      span: 940,
+      n: 196,
+      material: stone(c, { tilt }),
+      paint: (x, y, z, n) =>
+        lit(
+          [x, y, z],
+          n,
+          1,
+          (0.92 + 0.26 * fbm(x * 0.03, z * 0.03)) *
+            (1 - 0.35 * exp(-(((z - track(x)) / 9) ** 2)) * smooth(-40, -20, x))
+        ),
+      rise: (x, z, d) => {
+        const up = max(0, x - 345),
+          down = max(0, -15 - x),
+          k = x * 0.055 + z * 0.018 + 1.1 * noise(x * 0.012, z * 0.012),
+          f = k - floor(k) // long steps of rock run along the hill
+        return (
+          (up * 0.3 -
+            min(70, up * up * 0.0011) -
+            down * 0.34 +
+            4.5 * (smooth(0.72, 0.98, f) - f) * smooth(25, 45, d) +
+            7 * fbm(x * 0.012 + 2, z * 0.012) +
+            2.2 * fbm(x * 0.05, z * 0.05)) *
+          (1 - 0.8 * exp(-(((z - track(x)) / 16) ** 2)))
+        )
+      },
+    })
+    // The boulder, half sunk at the end of its groove
+    const big = new Skin(),
+      bx = -43,
+      bz = track(-43),
+      by = ground.height(bx, bz)
+    body(big, [bx, by + 13, bz], [20, 18, 19], {
+      seed: 7.3,
+      rough: 0.3,
+      U: 34,
+      V: 46,
+      shade: (p, n, b) => lit(p, n, 0.35 + 0.65 * smooth(-1, 7, p[1] - by), 1 + b * 0.25),
+    })
+    ground.stamp(bx, bz, 19, 30)
+    // Broken blocks of rock stick out of the hill, in groups
+    const tors = new Skin(),
+      shade = (p, n) => lit(p, [n[0], min(n[1], 0.6), n[2]], 1, 1.25 * strata(p[1] * 0.8, p[0] + p[2]))
+    for (let k = 0, s = 120; s < c.len - 60; s += 34 + rnd() * 34, k++) {
+      const q = rnd() < 0.55 ? 1 : -1,
+        h = 7 + rnd() ** 1.8 * 24,
+        o = 17 + h * 0.45 + rnd() * 16,
+        p = c.at(s, q * o)
+      if (ground.clear(p.x, p.z) < 15 + h * 0.32 || abs(p.z - track(p.x)) < 17 + h * 0.4) continue
+      for (let i = 0; i < 3; i++) {
+        const g = h * (i ? 0.35 + rnd() * 0.3 : 0.8),
+          x = p.x + (i ? (rnd() - 0.5) * h * 1.6 : 0),
+          z = p.z + (i ? (rnd() - 0.5) * h * 1.6 : 0)
+        if (ground.clear(x, z) < 14.5 + g * 0.75) continue
+        block(tors, [x, ground.height(x, z) + g * 0.12, z], [g * 0.75, g * 0.7, g * 0.62], rnd, shade, {
+          lean: 0.35,
+        })
+        ground.stamp(x, z, g * 0.6, g * 0.7)
+      }
+    }
+    // Nets on posts hold loose rock back above the road
+    const steel = new Skin(),
+      tips = [],
+      iron = (n) => [0.36, 0.36, 0.32].map((x, i) => x * (0.25 + 1.3 * max(0, dot(n, sun))) + dark[i])
+    for (const [s0, s1, q] of [
+      [395, 520, -1],
+      [690, 880, 1],
+      [1140, 1600, -1],
+    ]) {
+      let last
+      for (let s = s0; s <= s1; s += 9) {
+        const p = c.at(s, q * 14.2),
+          r = 0.42 * q,
+          foot = [p.x, p.y - 1.2, p.z],
+          top = [p.x - cos(p.a) * q * 1.3, p.y + 4.6, p.z - sin(p.a) * q * 1.3]
+        if (c.jumps.some((j) => abs(s - j.s) < 26) || abs(p.z - track(p.x)) < 17) {
+          last = null
+          continue
+        }
+        bar(steel, foot, top, 0.11, iron)
+        if (last) {
+          for (const f of [0.35, 0.6, 0.85, 1])
+            bar(
+              steel,
+              last[0].map((x, i) => lerp(x, last[1][i], f)),
+              foot.map((x, i) => lerp(x, top[i], f)),
+              0.03,
+              iron
+            )
+          bar(steel, last[0], top, 0.022, iron)
+          bar(steel, last[1], foot, 0.022, iron)
+        }
+        last = [foot, top]
+        if ((s - s0) % 27 === 0) tips.push([top[0], top[1] + 0.2, top[2], 1, 1, 0.8, 0.5])
+      }
+    }
+    const blocks = new Skin(),
+      spots = strew(c, rnd, 360, 4)
+    for (let k = 0; k < 110; k++) {
+      const x = -30 + rnd() * 420
+      spots.push([x, track(x) + (rnd() < 0.5 ? -1 : 1) * (11 + rnd() * 9), 0.4 + rnd() ** 2.5 * 2.6])
+    }
+    boulders(blocks, ground, rnd, spots, (p, n, b) => lit(p, n, 1, 0.95 + b * 0.3))
+    // Half way: a slab of the crest has slid down and lies across the road on two blocks
+    {
+      const S = 765,
+        m = c.at(S),
+        q = (o, y, ds = 0) => {
+          const p = c.at(S + ds, o)
+          return [p.x, m.y + y, p.z]
+        },
+        flat = [
+          [[0, 1, 0], 1],
+          [[0, -1, 0], 1],
+          ...Array.from({ length: 8 }, (_, i) => {
+            const a = ((i + rnd() * 0.6) / 8) * TAU
+            return [unit([cos(a), (rnd() - 0.5) * 0.6, sin(a)]), 0.8 + 0.2 * rnd()]
+          }),
+        ]
+      block(tors, q(3, 18.6), [37, 3.9, 15], rnd, shade, {
+        planes: flat,
+        lean: -0.12,
+        yaw: 0.16,
+        U: 19,
+        V: 41,
+      })
+      for (const o of [-26, 27]) {
+        const p = q(o, 0)
+        block(tors, [p[0], p[1] + 4, p[2]], [11, o < 0 ? 13 : 17, 14], rnd, shade, { U: 14, V: 25 })
+        ground.stamp(p[0], p[2], 13, 16)
+      }
+      ground.stamp(m.x, m.z, 22, 26)
+      for (const o of [-7, 0, 7]) tips.push([...q(o, 14.0 + o * 0.12), 1.4, 1, 0.82, 0.52])
+      ground.lamp(m.x, m.z, 17)
+    }
+    // A gallery over the last descent keeps falling rock off the road: posts, beams, and a roof of plates with gaps
+    const old = (n) => iron(n).map((x, i) => x * [0.44, 0.36, 0.31][i]),
+      roof = new Skin(),
+      R0 = c.len - 430,
+      at = (s, o, y) => {
+        const p = c.at(s, o),
+          m = c.at(s)
+        return [p.x, m.y + y, p.z]
+      }
+    for (let k = 0; k <= 14; k++) {
+      const s = R0 + k * 9
+      for (const o of [-15.4, 15.4]) bar(steel, at(s, o, -3), at(s, o, 12.8), 0.42, old)
+      bar(steel, at(s, -17, 13), at(s, 17, 13), 0.4, old)
+      bar(steel, at(s, -15.4, 8.8), at(s, -11, 12.7), 0.2, old)
+      bar(steel, at(s, 15.4, 8.8), at(s, 11, 12.7), 0.2, old)
+      if (k < 14) {
+        for (const o of [-15.4, 0, 15.4]) bar(steel, at(s, o, 13.3), at(s + 9, o, 13.3), 0.22, old)
+        for (let j = 0; j < 5; j++) {
+          if ((k * 3 + j * 5) % 7 === 0) continue
+          const o = -16.6 + j * 6.8,
+            dent = noise(k * 1.7, j * 2.3) * 0.5
+          roof.sheet(
+            2,
+            2,
+            (a, b) => [...at(s + 0.6 + a * 7.8, o + b * 6.3, 13.7 + dent * (a + b - 1)), 0, 0],
+            (p, n) => old(n).map((x) => x * 0.8),
+            { out: (p) => [p[0], p[1] - 9, p[2]] }
+          )
+        }
+        tips.push([...at(s + 4.5, k % 2 ? -9 : 9, 12.5), 1.5, 1, 0.82, 0.52])
+        ground.lamp(...((p) => [p[0], p[2]])(at(s + 4.5, k % 2 ? -6 : 6, 0)), 13)
+      }
+    }
+    const lid = plain(roof, 'roof', true)
+    lid.userData.raw = true
+    const metal = plain(steel, 'steel')
+    metal.userData.raw = true
+    const rock = tors.mesh(hewn(c, { size: 5, tint: [0.92, 1.02, 1.22] }), 'tors'),
+      ball = big.mesh(stone(c, { tilt: [tilt[0] * 0.7, tilt[1] * 0.7] }), 'boulder')
+    rock.userData.own = ball.userData.own = true
+    scene.add(
+      ground.mesh,
+      lid,
+      rock,
+      ball,
+      blocks.mesh(stone(c, { tilt }), 'rock'),
+      metal,
+      star(sun),
+      bulbs(tips)
+    )
+    return {
+      ground,
+      day: [1.16, 1.04, 0.84],
+      dark: [0.036, 0.058, 0.12],
+      sun,
+      rim: [1.2, 1.05, 0.75, 0.16],
+      from: sun,
+      glow: [1.0, 0.82, 0.52],
+      beam: 1.3,
+      bend: 1 / 3600,
+    }
+  },
+
+  // Thyone: slabs of dark crust over nothing, champagne light from a low sun. The other half of the moon hangs ahead, in pieces.
+  broken(scene, c, time) {
+    const sun = unit([0.62, 0.38, 0.42]),
+      rnd = random(45),
+      dark = [0.016, 0.034, 0.058],
+      sunlit = daylight(sun, [1.12, 1.0, 0.84], 2.4, dark),
+      to = unit(c.data.aim),
+      day = (n, o, k = 1) => {
+        const j = 0.3 * max(0, 0.25 + dot(n, to)) + 0.1 * max(0, -dot(n, to))
+        return sunlit(n, o, k).map((x, i) => x + [1, 0.8, 0.6][i] * j * k)
+      },
+      tilt = [(sun[0] / sun[1]) * 0.35, (sun[2] / sun[1]) * 0.35],
+      cracks = c.data.cracks
+    // Dark crust outside; where it broke, pale mineral shows in layers. Below there is no light
+    const fade = (y) => 0.1 + 0.9 * smooth(-62, -8, y),
+      crust = (p, n, k = 1) => day(n, 1, k * fade(p[1])).map((x, i) => x * [0.98, 0.94, 0.92][i]),
+      inside = (p, n, k = 1) => {
+        const f = fade(p[1]),
+          v = smooth(0.1, 0.0, abs(noise(p[1] * 0.1 + 3, (p[0] + p[2]) * 0.022)))
+        return day(n, 1, k * f).map(
+          (x, i) => x * [0.92, 1.86, 2.42][i] * (1 + 1.1 * v) + [0.012, 0.11, 0.19][i] * f
+        )
+      }
+    const N = 206,
+      span = 940,
+      g = span / (N - 1),
+      x0 = c.center.x - span / 2,
+      z0 = c.center.z - span / 2,
+      near = reach(c, x0, z0, N, g),
+      far = (x, z) => near[Math.round((z - z0) / g) * N + Math.round((x - x0) / g)]
+    const across = (x, z) => {
+      let k = 0
+      for (const [X, Z, a, w] of cracks) {
+        const s = sin(a),
+          q = -cos(a),
+          d = abs((x - X) * s + (z - Z) * q + 5 * noise(x * 0.06, z * 0.06)),
+          t = abs((x - X) * q - (z - Z) * s)
+        if (t < 110) k = max(k, smooth(w + 1, w - 7, d))
+      }
+      return k
+    }
+    const ground = land(c, {
+      sun,
+      sharp: 13,
+      span,
+      n: N,
+      material: hewn(c, { size: 6 }),
+      paint: (x, y, z, n, d) => {
+        const e = smooth(0.8, 0.62, n[1])
+        const a = crust([x, y, z], n, 0.95 + 0.35 * fbm(x * 0.04, z * 0.04)),
+          b = inside([x, y, z], n, 0.9 * strata(y * 0.9, x + z))
+        return a.map((v, i) => lerp(v, b[i], e))
+      },
+      rise: (x, z, d) => 3.5 * fbm(x * 0.03, z * 0.03) + (noise(x * 0.02, z * 0.02) > 0.1 ? 2.5 : 0),
+      cut: (x, z) => {
+        const d = far(x, z),
+          w = 31 + 15 * noise(x * 0.035 + 2, z * 0.035) + 4 * noise(x * 0.13, z * 0.13)
+        return 78 * max(smooth(w, w + 7, d), across(x, z) * smooth(13.5, 21, d))
+      },
+    })
+    // The slabs in the open: plates of crust that drift beside, below and high above the road
+    const drift = new Skin(),
+      shade = (p, n, k) =>
+        n[1] > 0.75 ? crust(p, n, 1.05) : inside(p, n, 0.85 * strata(p[1] * 1.1, p[0] + p[2])),
+      flat = () => [
+        [[0, 1, 0], 0.9 + rnd() * 0.1],
+        [[0, -1, 0], 1],
+        ...Array.from({ length: 7 }, (_, i) => {
+          const a = ((i + rnd() * 0.7) / 7) * TAU
+          return [unit([cos(a), (rnd() - 0.5) * 0.7, sin(a)]), 0.62 + 0.38 * rnd()]
+        }),
+      ]
+    for (let i = 0, k = 0; i < 400 && k < 46; i++) {
+      const x = x0 + 40 + rnd() * (span - 80),
+        z = z0 + 40 + rnd() * (span - 80),
+        d = far(x, z),
+        r = 8 + rnd() ** 2 * 34,
+        y = -34 + rnd() ** 1.4 * 95
+      if (d < r * 1.15 + (y > 30 ? -60 : 46) || hypot(x, z) < r + 30) continue
+      block(drift, [x, y, z], [r, r * (0.16 + rnd() * 0.22), r * (0.6 + rnd() * 0.4)], rnd, shade, {
+        planes: flat(),
+        lean: (rnd() - 0.5) * 0.55,
+        U: 13,
+        V: 23,
+      })
+      k++
+    }
+    // Two of them hang right over the road
+    for (const s of [560, 1290]) {
+      const p = c.at(s, 0)
+      block(drift, [p.x - 6, p.y + 31, p.z], [46, 10, 23], rnd, shade, {
+        planes: flat(),
+        lean: 0.16,
+        yaw: 0.2,
+        U: 19,
+        V: 39,
+      })
+      ground.stamp(p.x - 6, p.z, 24, 30)
+    }
+    // The broken half: a ball cut by the planes between random points, its pieces pushed apart
+    const moon = new Skin(),
+      [mx, my, mz] = c.data.remains ?? [-190, 138, -640],
+      R = 112,
+      far_ = unit([0.8, 0.35, 0.5]),
+      sites = Array.from({ length: 17 }, () =>
+        unit([rnd() - 0.5, rnd() - 0.5, rnd() - 0.5]).map((x) => x * (0.25 + 0.6 * rnd()))
+      ),
+      skinOf = (p, n, k) => {
+        const o = k < 0 ? [1.1, 1.02, 0.96] : [0.92, 1.86, 2.42],
+          l = 1 + 0.35 * noise(p[0] * 0.05 + p[1] * 0.03, p[2] * 0.05 + p[1] * 0.04)
+        return day(n, 1, l).map((x, i) => x * o[i])
+      }
+    sites.forEach((s, i) => {
+      const away = 1.3 + 0.75 * max(0, dot(unit(s), far_)),
+        m = s.map((x, o) => x * R * away)
+      // Distances from the piece's own middle: to its neighbours' planes, and to the round outside
+      const P = sites
+        .filter((_, j) => j !== i)
+        .map((q) => {
+          const d = q.map((x, o) => x - s[o]),
+            l = hypot(...d)
+          return [d.map((x) => x / l), l / 2]
+        })
+      const N_ = [],
+        K_ = [],
+        U = 17,
+        V = 29
+      moon.sheet(
+        U,
+        V,
+        (a, b) => {
+          const t = (a / (U - 1)) * PI,
+            f = ((b % (V - 1)) / (V - 1)) * TAU,
+            q = [sin(t) * cos(f), cos(t), sin(t) * sin(f)],
+            e = dot(q, s)
+          let k = -e + Math.sqrt(max(0, e * e + 1 - dot(s, s))),
+            w = -1
+          P.forEach(([n, d], j) => {
+            const v = dot(n, q)
+            if (v > 0.01 && d / v < k) {
+              k = d / v
+              w = j
+            }
+          })
+          N_[a * V + b] = w < 0 ? unit(s.map((x, o) => x + q[o] * k)) : P[w][0]
+          K_[a * V + b] = w
+          const o = q.map((x, o) => m[o] + x * k * R * 0.96)
+          return [mx + o[0], my + o[1], mz + o[2], (o[0] + o[2]) / 40, o[1] / 40]
+        },
+        (p, n, a, b) => skinOf(p, N_[a * V + b], K_[a * V + b]),
+        { wrap: true, out: () => [mx + m[0], my + m[1], mz + m[2]] }
+      )
+    })
+    for (let i = 0; i < 34; i++) {
+      const q = unit([rnd() - 0.5 + far_[0] * 0.8, rnd() - 0.5 + far_[1] * 0.5, rnd() - 0.5 + far_[2] * 0.8]),
+        d = R * (1.5 + rnd() * 1.6),
+        r = 3 + rnd() ** 2 * 15
+      block(
+        moon,
+        [mx + q[0] * d, my + q[1] * d * 0.7, mz + q[2] * d * 0.6],
+        [r, r * 0.8, r],
+        rnd,
+        (p, n) => skinOf(p, n, rnd() < 0.5 ? -1 : 1),
+        { U: 7, V: 11 }
+      )
+    }
+    // Loose stones along the road, rubble in the gaps, lamps on both edges of every gap
+    const blocks = new Skin(),
+      spots = strew(c, rnd, 300, 3.4)
+    for (const [X, Z, a] of cracks)
+      for (let i = 0; i < 26; i++) {
+        const o = (rnd() < 0.5 ? -1 : 1) * (13 + rnd() * 13),
+          d = (rnd() - 0.5) * 44
+        spots.push([X + cos(a) * o + sin(a) * d, Z + sin(a) * o - cos(a) * d, 0.6 + rnd() ** 2 * 3])
+      }
+    boulders(
+      blocks,
+      ground,
+      rnd,
+      spots.filter(([x, z]) => far(x, z) < 30),
+      (p, n, b) => crust(p, n, 1 + b * 0.3)
+    )
+    const steel = new Skin(),
+      tips = [],
+      iron = (n) => [0.36, 0.34, 0.32].map((x, i) => x * (0.25 + 1.3 * max(0, dot(n, sun))) + dark[i])
+    for (const [X, Z, a, w] of cracks)
+      for (const e of [-1, 1])
+        for (const q of [-1, 1])
+          for (const m of [0, 9, 18]) {
+            const d = e * (w + 7 + m),
+              p = c.project(X + sin(a) * d, Z - cos(a) * d),
+              o = c.at(p.s, q * 12.4),
+              h = m ? 1.4 : 5.2
+            bar(steel, [o.x, o.y - 1.5, o.z], [o.x, o.y + h, o.z], m ? 0.08 : 0.15, iron)
+            tips.push([o.x, o.y + h + 0.2, o.z, m ? 0.9 : 2, 1, 0.72, 0.4])
+          }
+    const metal = plain(steel, 'steel')
+    metal.userData.raw = true
+    const plates = drift.mesh(hewn(c, { size: 7 }), 'plates'),
+      half = moon.mesh(hewn(c, { size: 22 }), 'moonlet')
+    plates.userData.own = half.userData.own = true
+    scene.add(
+      ground.mesh,
+      plates,
+      half,
+      blocks.mesh(stone(c, { tilt }), 'rock'),
+      metal,
+      star(sun),
+      bulbs(tips),
+      discs(
+        Array.from({ length: 230 }, () => {
+          const a = -0.32 + rnd() ** 1.5 * 2.7,
+            h = 0.2 + 0.1 * sin(a * 1.4) + (rnd() - 0.5) * (rnd() - 0.5) * 0.34,
+            k = 0.25 + rnd() ** 2 * 0.9
+          return [[sin(a), h, -cos(a)], 0.05 + rnd() ** 5 * 0.36, 0.95 * k, 1.0 * k, 1.06 * k]
+        })
+      )
+    )
+    return {
+      ground,
+      day: [1.12, 1.04, 0.92],
+      dark: [0.04, 0.056, 0.078],
+      sun,
+      rim: [1.5, 1.3, 1.0, 0.2],
+      from: sun,
+      glow: [1.2, 0.85, 0.45],
+      beam: 1.4,
       bend: 1 / 4200,
     }
   },

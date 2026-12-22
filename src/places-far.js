@@ -2,7 +2,8 @@
 // They are drawn in wonders-far.js.
 import { route, bowl, swell, ease } from './placekit.js'
 const { abs, min } = Math,
-  lerp = (a, b, t) => a + (b - a) * t
+  lerp = (a, b, t) => a + (b - a) * t,
+  far = (x, z) => Math.sqrt(x * x + z * z)
 
 // Pasiphae's decks: slabs of crust, each heeled to one side like a ship, one after the other along two straights.
 //   x: middle of the road, dir: -1 northward, 1 southward, lips: distance along that direction where a deck breaks off,
@@ -42,6 +43,14 @@ const fleet = (f, x, z) => {
     h = up + (x0 < ROLL ? lerp(f.heel[i - 1] * c, now, ease(x0 / ROLL)) : now)
   return [h, ease((d - f.from) / 30) * (1 - ease((d - f.end + 10) / 50)) * (1 - ease((abs(q) - 78) / 40))]
 }
+
+// Sinope: the hill of dishes, and the crests of the road [x,z,radius,height]
+export const HILL = { x: 182, z: -490, high: 25, foot: 116 },
+  CRESTS = [
+    [0, -85, 118, 8],
+    [262, -300, 112, 8.5],
+    [322, -60, 90, 4],
+  ]
 
 export const places = {
   // Megaclite: a field of colossal standing stones of black glass, sun low behind them. The road is a slalom and every stone is an apex.
@@ -98,6 +107,70 @@ export const places = {
       ],
       eye: [0.15, 0.145, 0.14],
       veil: [0.03, 0.03, 0.035],
+    },
+  },
+
+  // Sinope: frost and night. The road goes round a hill of dishes that listen to Jupiter. Its lamps come on in a wave that runs at the
+  // pace of a good lap: drive slower and there is light far ahead, drive faster and you race into the dark.
+  Sinope: {
+    track: 'Outrun the Light',
+    place: 'relay',
+    pull: 1.15,
+    accent: 0x7a3a30,
+    floor: false,
+    look: { family: 'charcoal', style: 3, base: 0x7d8b9a },
+    line: route([
+      [0, 190, 60],
+      [0, -235, 120],
+      [46, -400, 110],
+      [36, -640, 82],
+      [322, -640, 82],
+      [330, -400, 85],
+      [232, -262, 80],
+      [322, -120, 80],
+      [318, 60, 56],
+      [205, 75, 46],
+      [185, 205, 50],
+    ]),
+    jumps: [258, 1390],
+    jumpSide: [0, 0],
+    pads: [40, 170, 470, 800, 1080, 1560],
+    padSide: [0, 0, 0, 0, 0, 0],
+    road: {
+      width: [
+        [80, 8.7],
+        [600, 8.7],
+      ],
+      edges: [],
+      turns: [610, 870, 1590],
+    },
+    shape: (x, z, b) =>
+      b +
+      swell(x, z) * 0.55 +
+      HILL.high * ease((HILL.foot - far(x - HILL.x, z - HILL.z)) / 74) +
+      CRESTS.reduce(
+        (h, [X, Z, r, k]) => h + k * (0.5 + 0.5 * Math.cos(Math.PI * min(1, far(x - X, z - Z) / r))),
+        0
+      ),
+    signal: 39,
+    mood: { dim: 0.03, size: 3 },
+    aim: [0.29, 0.3, -1],
+    view: 20,
+    light: {
+      sun: [-0.2, 0.95, 0.2],
+      key: [1.15, 1.1, 1.0],
+      high: [0.16, 0.18, 0.24],
+      bounce: [0.22, 0.22, 0.24],
+      side: [0.1, 0.11, 0.14],
+      line: [0.42, 0.42, 0.44],
+      zenith: [0.006, 0.007, 0.013],
+      edge: [
+        [1.3, 1.3, 1.35],
+        [1.3, 1.3, 1.35],
+      ],
+      eye: [0.1, 0.1, 0.115],
+      veil: [0.03, 0.03, 0.04],
+      shade: 0.35,
     },
   },
 

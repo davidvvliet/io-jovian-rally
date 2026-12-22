@@ -43,6 +43,36 @@ const quarry = (x, z) => {
   return inside * (1 - west) + 34 * ease((z - 86) / 118) * west
 }
 
+// Carpo's hillside rises to the right. A boulder rolled down it and left a groove right across the course: x -> z of its middle, depth
+const track = (x) => -118 + 13 * ease((x - 18) / 92) - 16 * ease((x - 148) / 50) + 15 * ease((x - 234) / 78)
+const groove = (x, z) => {
+  const d = Math.abs(z - track(x)),
+    e = ease((x + 38) / 14)
+  return e * (-3.6 * Math.exp(-((d / 8.5) ** 2)) + 1.1 * Math.exp(-(((d - 15) / 5) ** 2)))
+}
+
+// Thyone's gaps, straight across the road: [middle x, z, way the road goes there, half width, depth]
+const GAPS = [
+  [0, -190, 0, 27, 12],
+  [290, -175, 3.61, 25, 11],
+  [295, 5, 2.63, 25, 11],
+  [110, 255, -1.571, 27, 12],
+]
+const gaps = (x, z) => {
+  let y = 0
+  for (const [X, Z, a, w, h] of GAPS) {
+    const s = Math.sin(a),
+      c = -Math.cos(a),
+      d = Math.abs((x - X) * s + (z - Z) * c),
+      t = Math.abs((x - X) * c - (z - Z) * s)
+    if (d < w + 22 && t < 75)
+      y +=
+        ((d < w ? -h * (1 - ease(d / w)) : 0) + 1.6 * Math.exp(-(((d - w - 3) / 8) ** 2))) *
+        ease((75 - t) / 30)
+  }
+  return y
+}
+
 export const places = {
   // Two ways, one start: the ridge is wide and has the strip, the trench is narrow and a little shorter.
   Harpalyke: {
@@ -425,6 +455,110 @@ export const places = {
       ],
       eye: [0.17, 0.15, 0.14],
       veil: [0.04, 0.034, 0.03],
+    },
+  },
+
+  // Carpo: a course on a slope. Up in two steps, along the hill, and straight down again. The road crosses the boulder's groove four times.
+  Carpo: {
+    track: 'The Long Slope',
+    place: 'slope',
+    pull: 1.2,
+    accent: 0xb9a888,
+    floor: false,
+    look: { family: 'slate', style: 3, base: 0x64707f },
+    line: route([
+      [0, 240, 62],
+      [0, -215, 62],
+      [130, -215, 60],
+      [130, -10, 49],
+      [230, -10, 49],
+      [230, -300, 56],
+      [345, -300, 56],
+      [345, 240, 62],
+    ]),
+    jumps: [1150, 1830],
+    jumpSide: [0, 0],
+    pads: [60, 210, 470, 620, 860, 1020, 1300, 1500, 1690],
+    padSide: [0, 2, 0, -2, 0, 0, 0, 2, 0],
+    road: {
+      width: [
+        [80, 8.7],
+        [600, 8.7],
+      ],
+      edges: [],
+      turns: [180, 560, 960],
+    },
+    shape: (x, z, b) =>
+      b * 1.3 + swell(x, z) * 0.5 + 0.195 * x * ease((Math.hypot(x, z) - 76) / 90) + groove(x, z),
+    rolled: track,
+    mood: { dim: 0.05, size: 34, tilt: 0.94 },
+    aim: [0.34, 0.33, -1],
+    view: 20,
+    light: {
+      sun: [-0.5, 0.4, 0.55],
+      key: [2.8, 2.4, 1.75],
+      high: [0.04, 0.07, 0.16],
+      bounce: [0.24, 0.23, 0.22],
+      side: [0.16, 0.2, 0.28],
+      line: [0.34, 0.33, 0.32],
+      zenith: [0.004, 0.006, 0.014],
+      edge: [
+        [2.2, 1.9, 1.4],
+        [0.35, 0.5, 0.95],
+      ],
+      eye: [0.16, 0.17, 0.19],
+      veil: [0.035, 0.042, 0.058],
+    },
+  },
+
+  // Thyone: a moon that broke apart. The road leaps from slab to slab over four gaps; slow karts drive down through the rubble in between.
+  Thyone: {
+    track: 'The Broken Moon',
+    place: 'broken',
+    pull: 1.0,
+    accent: 0x8fb0c4,
+    floor: false,
+    look: { family: 'charcoal', style: 3, base: 0x5a5c60 },
+    line: route([
+      [0, 255, 62],
+      [0, -300, 64],
+      [175, -385, 70],
+      [335, -265, 66],
+      [245, -85, 66],
+      [345, 95, 66],
+      [215, 255, 62],
+    ]),
+    jumps: [165, 1010],
+    jumpSide: [0, 0],
+    pads: [60, 330, 500, 700, 900, 1290, 1480, 1610],
+    padSide: [0, 0, 2, -2, 0, 2, 0, -2],
+    road: {
+      width: [
+        [80, 8.7],
+        [600, 8.7],
+      ],
+      edges: [],
+      turns: [300, 740, 1160],
+    },
+    shape: (x, z, b) => b * 1.1 + swell(x, z) * 0.7 + gaps(x, z),
+    cracks: GAPS,
+    mood: { dim: 0.05, size: 40 },
+    aim: [-0.3, 0.2, -1],
+    view: 20,
+    light: {
+      sun: [0.62, 0.44, 0.42],
+      key: [2.9, 2.65, 2.25],
+      high: [0.05, 0.09, 0.15],
+      bounce: [0.18, 0.24, 0.3],
+      side: [0.16, 0.22, 0.3],
+      line: [0.33, 0.36, 0.4],
+      zenith: [0.004, 0.007, 0.013],
+      edge: [
+        [2.3, 2.1, 1.7],
+        [0.35, 0.6, 0.9],
+      ],
+      eye: [0.16, 0.17, 0.19],
+      veil: [0.034, 0.046, 0.058],
     },
   },
 }

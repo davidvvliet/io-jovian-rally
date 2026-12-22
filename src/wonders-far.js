@@ -33,7 +33,7 @@ import {
   craters,
   vec,
 } from './moonkit.js'
-import { FLEETS } from './places-far.js'
+import { FLEETS, HILL } from './places-far.js'
 
 const plain = (skin, name) => skin.mesh(new T.MeshBasicMaterial({ vertexColors: true, name: 'steel' }), name)
 const strew = (c, rnd, count, near, far, big) =>
@@ -193,10 +193,10 @@ const chalky = () => {
 }
 
 // Beds of frost with dust between them, broken by joints. Repeats. The stone material shows it three times finer than its uv
-let layers
-const strata = () => {
-  if (layers) return layers
-  const W = 128,
+const layers = []
+const strata = (cold = 0) => {
+  if (layers[cold]) return layers[cold]
+  const W = cold ? 48 : 128,
     H = 512,
     r = random(913),
     d = new Uint8Array(W * H * 4),
@@ -231,19 +231,77 @@ const strata = () => {
           (1 - 0.1 * smooth(0.6, 1, sin(u * 2 + k * 30 + w * 0.05)))
       const s = min(0.85, stain * (0.6 + 0.6 * sin(u + k * 20) ** 2) + 0.7 * (1 - q))
       d.set(
-        [222 * g * q * lerp(1, 0.86, s), 222 * g * q * lerp(1, 0.58, s), 224 * g * q * lerp(1, 0.42, s), 255],
+        cold
+          ? [
+              214 * g * q * lerp(1, 0.5, s),
+              220 * g * q * lerp(1, 0.58, s),
+              226 * g * q * lerp(1, 0.7, s),
+              255,
+            ]
+          : [
+              222 * g * q * lerp(1, 0.86, s),
+              222 * g * q * lerp(1, 0.58, s),
+              224 * g * q * lerp(1, 0.42, s),
+              255,
+            ],
         (y * W + x) * 4
       )
     }
-  layers = new T.DataTexture(d, W, H)
-  layers.colorSpace = T.SRGBColorSpace
-  layers.wrapS = layers.wrapT = T.RepeatWrapping
-  layers.generateMipmaps = true
-  layers.minFilter = T.LinearMipmapLinearFilter
-  layers.magFilter = T.LinearFilter
-  layers.anisotropy = 4
-  layers.needsUpdate = true
-  return layers
+  const o = new T.DataTexture(d, W, H)
+  o.colorSpace = T.SRGBColorSpace
+  o.wrapS = o.wrapT = T.RepeatWrapping
+  o.generateMipmaps = true
+  o.minFilter = T.LinearMipmapLinearFilter
+  o.magFilter = T.LinearFilter
+  o.anisotropy = 4
+  o.needsUpdate = true
+  return (layers[cold] = o)
+}
+
+// Frost that the wind has cut into long low ridges, seen by a light from one side. Repeats
+let cut
+const windcut = () => {
+  if (cut) return cut
+  const N = 176,
+    r = random(77),
+    H = new Float32Array(N * N),
+    d = new Uint8Array(N * N * 4)
+  const W = Array.from({ length: 11 }, (_, k) => {
+    const f = 2 + floor(r() * (3 + k * 1.15))
+    return [f, Math.round((r() - 0.5) * 2.6), r() * TAU, 1 / (f + 1.5), r() * TAU]
+  })
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      const u = (x / N) * TAU,
+        v = (y / N) * TAU
+      let h = 0
+      for (const [a, b, p, k, q] of W)
+        h +=
+          k *
+          (1 - abs(sin((a * u + b * v + p + 0.9 * sin(v + q) + 0.5 * sin(2 * v + u + q)) * 0.5 * 2))) ** 1.6
+      H[y * N + x] = h
+    }
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      const s =
+          (H[y * N + ((x + 1) % N)] - H[y * N + ((x + N - 1) % N)]) * 2.3 +
+          (H[((y + 1) % N) * N + x] - H[((y + N - 1) % N) * N + x]) * 0.8,
+        k = clamp(0.64 + 0.42 * Math.tanh(s * 2.2) + 0.07 * (r() - 0.5), 0.12, 1),
+        o = (y * N + x) * 4
+      d[o] = 228 * k
+      d[o + 1] = 232 * k
+      d[o + 2] = min(255, 240 * k + 10)
+      d[o + 3] = 255
+    }
+  cut = new T.DataTexture(d, N, N)
+  cut.colorSpace = T.SRGBColorSpace
+  cut.wrapS = cut.wrapT = T.RepeatWrapping
+  cut.generateMipmaps = true
+  cut.minFilter = T.LinearMipmapLinearFilter
+  cut.magFilter = T.LinearFilter
+  cut.anisotropy = 4
+  cut.needsUpdate = true
+  return cut
 }
 
 export const worlds = {
@@ -512,6 +570,741 @@ export const worlds = {
       from: sun,
       beam: 0.28,
       bend: 1 / 5200,
+    }
+  },
+
+  // Sinope: night over white frost. A listening station: a hill of dishes that the road goes round, a cutting through the frost, and the
+  // great dish that the road passes under. Lamps come on ahead of the kart in a wave and go out behind it. Warm are only windows and beacons.
+  relay(scene, c) {
+    const rnd = random(2203),
+      FROST = [0.74, 0.82, 0.96],
+      glow = (n, k = 1) => FROST.map((q) => q * k * (0.42 + 0.58 * n[1])),
+      to = unit(c.data.aim),
+      P = (s, o, y = 0) => {
+        const p = c.at(s, o)
+        return [p.x, p.y + y, p.z]
+      }
+    const ice = (rough = 0.7, map = chalky()) => stone(c, { rough, options: { map, side: T.DoubleSide } })
+    const ground = land(c, {
+      sun: [0, 1, 0],
+      cover: () => 0,
+      material: ice(0.8, windcut()),
+      rise: (x, z, d) =>
+        7 * fbm(x * 0.011 + 4, z * 0.011) +
+        1.8 * fbm(x * 0.06, z * 0.06) +
+        38 *
+          smooth(64, 96, d) *
+          max(0, 0.04 + fbm(x * 0.013 + 2, z * 0.013)) *
+          smooth(120, 150, hypot(x - HILL.x, z - HILL.z)),
+      paint: (x, y, z, n) =>
+        glow(n, 1.22 + 0.4 * fbm(x * 0.05, z * 0.05) + 0.22 * noise(x * 0.03 + z * 0.1, z * 0.02)),
+    })
+    const steel = new Skin(),
+      paint = (n) => {
+        const k = 0.55 + 0.4 * n[1]
+        return [0.52 * k, 0.53 * k, 0.55 * k]
+      },
+      red = () => [0.5, 0.075, 0.045],
+      reds = []
+    const lattice = (foot, head, w0, w1, n, r, skin = steel, tone = paint, mark = red) => {
+      // four legs and their braces, along the line from foot to head
+      const at = (k, h) =>
+        [0, 1, 2].map(
+          (q) =>
+            lerp(foot[q], head[q], h) +
+            (q === 1 ? 0 : (q ? sin : cos)((k * PI) / 2 + PI / 4) * lerp(w0, w1, h))
+        )
+      for (let k = 0; k < 4; k++) {
+        bar(skin, at(k, 0), at(k, 1), r, tone)
+        for (let i = 0; i < n; i++)
+          bar(skin, at(k, i / n), at(k + 1, (i + 1) / n), r * 0.5, i % 3 === 2 ? mark : tone)
+      }
+    }
+    const turn = (s) =>
+        Math.atan2(sin(c.at(s + 16).a - c.at(s - 16).a), cos(c.at(s + 16).a - c.at(s - 16).a)),
+      EAR = 1163,
+      CUT = [952, 1062],
+      WALL = [1492, 1668] // the wall stands only on the left, outside the bend
+    // Towers: a portal now and then, masts between them, always on the outside of a bend
+    const towers = [],
+      whites = [],
+      cones = [],
+      count = Math.round(c.len / 52)
+    for (let i = 0; i < count; i++) {
+      const s = 22 + (i * c.len) / count,
+        b = turn(s),
+        cut = (s > CUT[0] - 12 && s < CUT[1] + 12) || (s > WALL[0] - 8 && s < WALL[1] + 8),
+        portal = abs(b) < 0.1 && i % 3 === 0 && !cut && abs(s - EAR) > 45,
+        q = s > WALL[0] - 8 && s < WALL[1] + 8 ? 1 : abs(b) > 0.1 ? (b < 0 ? 1 : -1) : i % 2 ? 1 : -1,
+        heads = []
+      if (abs(s - EAR) < 26) {
+      } else if (portal) {
+        for (const k of [-1, 1]) {
+          const f = P(s, k * 13.6, -1),
+            h = P(s, k * 12.6, 17.2)
+          lattice(f, h, 1.05, 0.55, 9, 0.1)
+          reds.push([h[0], h[1] + 0.9, h[2], 2.2, 1, 0.1, 0.05])
+        }
+        for (const y of [16, 17.6])
+          for (const e of [-0.6, 0.6]) bar(steel, P(s + e, -13.2, y), P(s + e, 13.2, y), 0.11, paint)
+        for (let k = -13.2; k < 13; k += 2.4)
+          for (const e of [-0.6, 0.6]) bar(steel, P(s + e, k, 16), P(s + e, k + 2.4, 17.6), 0.05, paint)
+        for (const o of [-6.6, -2.2, 2.2, 6.6]) {
+          heads.push(P(s - 0.2, o, 15.6))
+          bar(steel, P(s - 0.7, o, 15.75), P(s + 0.7, o, 15.75), 0.42, paint)
+        }
+      } else {
+        const f = cut ? 19 : 13.9,
+          w = cut ? 19 : 13.4,
+          H = cut ? 21 : 19
+        lattice(P(s, q * f, -1), P(s, q * w, H), 0.95, 0.45, 9, 0.1)
+        bar(steel, P(s, q * w, H - 0.4), P(s, q * (w - 4.4), H + 0.6), 0.13, paint)
+        bar(steel, P(s, q * w, H - 2.4), P(s, q * (w - 4), H + 0.4), 0.07, paint)
+        for (const e of [-0.9, 0.9]) {
+          heads.push(P(s + e, q * (w - 4.2), H))
+          bar(
+            steel,
+            P(s + e - 0.5, q * (w - 4.2), H + 0.2),
+            P(s + e + 0.5, q * (w - 4.2), H + 0.2),
+            0.4,
+            paint
+          )
+        }
+        reds.push([...P(s, q * w, H + 1.2), 2.2, 1, 0.1, 0.05])
+      }
+      for (const h of heads) whites.push([...h, 3.1, 1, 0.97, 0.9])
+      for (const h of portal ? [heads[0], heads[3]] : heads.slice(0, 1))
+        cones.push([i, h, [h[0] + 0.3, c.ground(h[0], h[2]) + 0.2, h[2] + 0.2]])
+      const p = c.at(s, portal || !heads.length ? 0 : q * 8)
+      towers.push({ s, n: heads.length, x: p.x, z: p.z, r: portal ? 37 : 36 })
+    }
+    // Each tower's pool of light as a small stamp for the light map. set() switches one, and sums where two overlap
+    const {
+        map,
+        at: [x0, z0],
+        span,
+      } = ground,
+      N = map.image.width,
+      data = map.image.data,
+      px = span / N,
+      sum = new Float32Array(N * N)
+    for (const t of towers) {
+      t.o = []
+      t.v = []
+      t.on = 0
+      t.was = 0
+      const u = (t.x - x0) / px,
+        v = (t.z - z0) / px,
+        k = Math.ceil(t.r / px)
+      for (let j = max(0, floor(v) - k); j <= min(N - 1, v + k); j++) {
+        const from = j * N + max(0, floor(u) - k),
+          w = min(N - 1, floor(u + k)) - max(0, floor(u) - k) + 1
+        for (let i = 0; i < w; i++) {
+          const e = (hypot((from % N) + i + 0.5 - u, j + 0.5 - v) * px) / t.r
+          if (e < 1) {
+            t.o.push(from + i)
+            t.v.push(255 * (1 - e * e) ** 1.25)
+          }
+        }
+      }
+    }
+    const set = (t, on) => {
+      for (let i = 0; i < t.o.length; i++) {
+        const o = t.o[i]
+        sum[o] += t.v[i] * (on - t.on)
+        data[o * 4 + 1] = min(255, max(0, sum[o]))
+      }
+      t.on = on
+      map.needsUpdate = true
+    }
+    // What is always lit: the hill, the station by the start, the ground under the great dish
+    const ear = c.at(EAR)
+    for (const [x, z, r, k] of [
+      [HILL.x, HILL.z, 96, 0.55],
+      [ear.x, ear.z, 34, 0.8],
+      [116, 96, 62, 0.5],
+    ])
+      (set({ o: [], v: [], on: 0 }, 0),
+        (() => {
+          const u = (x - x0) / px,
+            v = (z - z0) / px,
+            R = r / px
+          for (let j = floor(v - R); j < v + R; j++)
+            for (let i = floor(u - R); i < u + R; i++) {
+              const e = hypot(i + 0.5 - u, j + 0.5 - v) / R
+              if (e < 1 && i >= 0 && j >= 0 && i < N && j < N) {
+                const o = j * N + i
+                sum[o] += 255 * k * (1 - e * e) ** 1.5
+                data[o * 4 + 1] = min(255, sum[o])
+              }
+            }
+        })())
+    // Shafts of light under the lamps, all in one mesh. They are in the order of the towers, so the lit ones are a range of it
+    const one = cones.map(([, a, b]) => beam(a, b, 0.35, 5.4, [0.052, 0.052, 0.048])),
+      shafts = one[0],
+      G = new T.BufferGeometry()
+    for (const [k, n] of [
+      ['position', 3],
+      ['normal', 3],
+      ['along', 1],
+    ])
+      G.setAttribute(
+        k,
+        new T.Float32BufferAttribute(
+          one.flatMap((m) => [...m.geometry.attributes[k].array]),
+          n
+        )
+      )
+    const each = one[0].geometry.attributes.position.count,
+      tris = one[0].geometry.index.count
+    G.setIndex(one.flatMap((m, i) => [...m.geometry.index.array].map((v) => v + i * each)))
+    for (const m of one) m.geometry.dispose()
+    shafts.geometry = G
+    const before = [...towers, 0].map((_, i) => cones.filter((k) => k[0] < i).length * tris)
+    const lamps = bulbs(whites),
+      size = lamps.geometry.getAttribute('size'),
+      first = []
+    size.array.fill(0)
+    {
+      let k = 0
+      for (const t of towers) {
+        first.push(k)
+        k += t.n
+      }
+    }
+
+    // Dishes. up: where it looks. lit from below by floodlights that stand around its foot
+    const big = new Skin(),
+      amber = [],
+      flood =
+        (y0, k = 1) =>
+        (p, n) => {
+          const h = max(0, p[1] - y0),
+            l = (0.1 + 1.0 * exp(-h * 0.035)) * (0.42 + 0.58 * max(0, 0.35 - n[1])) * k
+          return [l * 0.97, l * 0.98, l * 0.92]
+        }
+    const frame = (up) => {
+      const u = unit([up[2], 0, -up[0]])
+      return [u, [up[1] * u[2] - up[2] * u[1], up[2] * u[0] - up[0] * u[2], up[0] * u[1] - up[1] * u[0]]]
+    }
+    const dish = (C, R, up, y0, k = 1, rings = 9, ribs = 20, under = 0.62) => {
+      const [u, v] = frame(up),
+        at = (r, a, e = 0) =>
+          [0, 1, 2].map(
+            (q) => C[q] + (u[q] * cos(a) + v[q] * sin(a)) * r * R + up[q] * (r * r * R * 0.34 + e)
+          ),
+        shade = flood(y0, k)
+      for (const back of [0, 1])
+        big.sheet(
+          rings,
+          ribs * 2 + 1,
+          (i, j) => [
+            ...at(i / (rings - 1), ((j % (ribs * 2)) / (ribs * 2)) * TAU, back ? -0.03 * R : 0),
+            j / 5,
+            i / 2,
+          ],
+          (p, n, i, j) =>
+            shade(p, n).map(
+              (q) =>
+                q *
+                (back ? under : 0.8) *
+                (j % 4 === 0 || i % 4 === 0 ? 0.7 : 1) *
+                (i === rings - 1 ? 1.25 : 1)
+            ),
+          { wrap: true, out: () => (back ? at(0, 0, R * 0.5) : at(0, 0, -R * 0.5)) }
+        )
+      const iron = (n, p) => {
+        const l = 0.17 * k
+        return [l, l, l * 1.05]
+      }
+      for (let j = 0; j < ribs; j++)
+        for (let i = 0, m = R > 40 ? 7 : 3, w = 0.875 / m; i < m; i++)
+          bar(
+            big,
+            at(0.12 + i * w, (j / ribs) * TAU, -0.05 * R - 0.09 * R * (1 - i / m)),
+            at(0.12 + (i + 1) * w, (j / ribs) * TAU, -0.05 * R - 0.09 * R * (1 - (i + 1) / m)),
+            0.009 * R,
+            iron
+          )
+      if (R > 20)
+        for (let j = 0; j < ribs * 2; j++)
+          bar(
+            big,
+            at(1, (j / ribs) * PI, -0.015 * R),
+            at(1, ((j + 1) / ribs) * PI, -0.015 * R),
+            0.017 * R,
+            () => [0.52 * k, 0.53 * k, 0.52 * k]
+          )
+      for (let q = 0; q < 3; q++) bar(big, at(0.94, (q * TAU) / 3 + 0.5), at(0, 0, R * 0.78), 0.013 * R, iron)
+      bar(big, at(0, 0, R * 0.7), at(0, 0, R * 0.84), 0.055 * R, iron)
+      reds.push([...at(0, 0, R * 0.88), 1.2 + R * 0.05, 1, 0.1, 0.05])
+      return at
+    }
+    // The hill: one in the middle, seven around it, all aimed at the small bright Jupiter
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 7) * TAU + 0.3,
+        r = i < 7 ? 62 + 6 * (i % 2) : 0,
+        x = HILL.x + cos(a) * r,
+        z = HILL.z + sin(a) * r,
+        R = i < 7 ? 14 : 25,
+        y = ground.height(x, z),
+        C = [x - to[0] * R * 0.1, y + R * 1.02, z - to[2] * R * 0.1]
+      dish(C, R, to, y, i < 7 ? 0.95 : 1.1, 9, i < 7 ? 14 : 20)
+      const n = () => {
+        const l = 0.26
+        return [l, l, l * 0.95]
+      }
+      for (let k = 0; k < 4; k++) {
+        const b = (k * PI) / 2 + 0.6
+        bar(
+          big,
+          [x + cos(b) * R * 0.42, y - 1.5, z + sin(b) * R * 0.42],
+          [C[0] - to[0] * R * 0.12, C[1] - to[1] * R * 0.12, C[2] - to[2] * R * 0.12],
+          R * 0.028,
+          n
+        )
+      }
+      ground.stamp(x, z, 1, 1)
+    }
+    // Three more down by the last bends
+    for (const [x, z, R] of [
+      [118, 112, 15],
+      [84, 84, 10],
+      [146, 78, 10],
+    ]) {
+      const y = ground.height(x, z)
+      dish([x, y + R * 1.02, z], R, to, y, 0.9, 9, 14)
+      for (let k = 0; k < 4; k++) {
+        const b = (k * PI) / 2 + 0.6
+        bar(
+          big,
+          [x + cos(b) * R * 0.42, y - 1.5, z + sin(b) * R * 0.42],
+          [x - to[0] * R * 0.12, y + R * 0.98, z - to[2] * R * 0.12],
+          R * 0.028,
+          () => [0.26, 0.26, 0.25]
+        )
+      }
+    }
+    // The great dish: four lattice legs beside the road, and the road goes through under it
+    {
+      const g = ear.y,
+        up = unit([to[0] * 0.8, 1.15, to[2] * 0.8]),
+        hub = [ear.x, g + 24, ear.z],
+        white = (n) => {
+          const k = 0.3 + 0.22 * max(0, -n[1]) + 0.16 * abs(n[0])
+          return [k, k, k * 0.95]
+        },
+        C = hub.map((v, q) => v + up[q] * 4)
+      for (const [a, b] of [
+        [-13, -19],
+        [-13, 19],
+        [13, -19],
+        [13, 19],
+      ]) {
+        const f = P(EAR + a, b, -2)
+        lattice(
+          f,
+          [lerp(hub[0], f[0], 0.3), g + 22.5, lerp(hub[2], f[2], 0.3)],
+          1.7,
+          1.0,
+          10,
+          0.17,
+          big,
+          white,
+          () => [0.36, 0.055, 0.035]
+        )
+        reds.push([...P(EAR + a, b * 0.86, 13), 1.6, 1, 0.1, 0.05])
+      }
+      const ring = (r, y, k) => [hub[0] + cos((k * TAU) / 16) * r, g + y, hub[2] + sin((k * TAU) / 16) * r]
+      for (let k = 0; k < 16; k++) {
+        bar(big, ring(9.5, 21.5, k), ring(9.5, 21.5, k + 1), 0.35, white)
+        bar(big, ring(9.5, 23.8, k), ring(9.5, 23.8, k + 1), 0.25, white)
+        bar(big, ring(9.5, 21.5, k), ring(9.5, 23.8, k + 1), 0.12, white)
+        bar(big, ring(9.5, 23.8, k), C, 0.16, white)
+        amber.push([ring(9.55, 22.1, k + 0.2), ring(9.55, 22.1, k + 0.8), 1.0])
+      }
+      const at = dish(C, 46, up, g - 14, 0.74, 13, 28, 1.8)
+      for (let k = 0; k < 10; k++) reds.push([...at(1.01, (k / 10) * TAU), 2.6, 1, 0.1, 0.05])
+    }
+    // The transmitter by the start: a guyed mast, red and white
+    {
+      const X = 66,
+        Z = -176,
+        Y = ground.height(X, Z),
+        H = 150,
+        mast = (k, h) => [
+          X + cos((k * TAU) / 3) * lerp(4.6, 1.2, h),
+          Y - 2 + h * H,
+          Z + sin((k * TAU) / 3) * lerp(4.6, 1.2, h),
+        ],
+        stripe = (h) => (n) => {
+          const k = (0.1 + 0.85 * exp(-h * 2.4)) * (0.6 + 0.4 * max(0, n[2]))
+          return floor(h * 9) % 2 ? [0.55 * k, 0.075 * k, 0.045 * k] : [0.8 * k, 0.8 * k, 0.76 * k]
+        }
+      for (let k = 0; k < 3; k++)
+        for (let i = 0; i < 24; i++) {
+          bar(big, mast(k, i / 24), mast(k, (i + 1) / 24), 0.24, stripe(i / 24))
+          bar(big, mast(k, i / 24), mast(k + 1, (i + 1) / 24), 0.1, stripe(i / 24))
+          bar(big, mast(k, (i + 1) / 24), mast(k + 1, (i + 1) / 24), 0.08, stripe(i / 24))
+        }
+      for (let k = 0; k < 3; k++)
+        for (const h of [0.45, 0.92]) {
+          const a = (k * TAU) / 3 + PI / 3,
+            r = h * 46,
+            x = X + cos(a) * r,
+            z = Z + sin(a) * r
+          bar(big, [x, ground.height(x, z) - 0.5, z], [X, Y + h * H, Z], 0.06, () => [0.1, 0.1, 0.11])
+        }
+      for (const h of [0.25, 0.5, 0.75])
+        for (let k = 0; k < 3; k++) reds.push([...mast(k, h), 3, 1, 0.1, 0.05])
+      reds.push([X, Y + H + 1, Z, 7, 1, 0.12, 0.06])
+    }
+    // Huts with lit windows, half buried in the frost
+    const wall = new Skin(),
+      tips = [],
+      hut = (x, z, yaw, w, d, h) => {
+        const y = ground.height(x, z) - 0.6,
+          C = cos(yaw),
+          S = sin(yaw),
+          at = (a, u, b) => [x + a * C - b * S, y + u, z + a * S + b * C]
+        const shape = [
+          [-1, 0],
+          [-1, 0.72],
+          [-0.72, 1],
+          [0.72, 1],
+          [1, 0.72],
+          [1, 0],
+        ]
+        wall.sheet(
+          2,
+          6,
+          (i, j) => [...at(shape[j][0] * w, shape[j][1] * h, i ? d : -d), i, j],
+          (p, n) => {
+            const k = 0.32 + 0.3 * max(0, n[1])
+            return [k, k * 1.02, k * 1.06]
+          },
+          { out: () => at(0, h * 0.4, 0) }
+        )
+        for (const e of [-1, 1]) {
+          const o = wall.p.length / 3,
+            k = 0.26
+          for (const [a, b] of shape) {
+            wall.p.push(...at(a * w, b * h, e * d))
+            wall.u.push(a, b)
+            wall.c.push(k, k * 1.02, k * 1.05)
+          }
+          for (let j = 1; j < 5; j++) wall.i.push(o, o + j, o + j + 1)
+          amber.push(
+            [at(-w * 0.55, h * 0.46, e * (d + 0.04)), at(-w * 0.1, h * 0.46, e * (d + 0.04)), h * 0.2],
+            [at(w * 0.12, h * 0.46, e * (d + 0.04)), at(w * 0.57, h * 0.46, e * (d + 0.04)), h * 0.2]
+          )
+        }
+        for (const e of [-1, 1])
+          for (let b = -d * 0.8; b < d * 0.7; b += 2.1)
+            amber.push([at(e * (w + 0.05), h * 0.44, b), at(e * (w + 0.05), h * 0.44, b + 1.3), h * 0.18])
+        bar(wall, at(w * 0.4, h, d * 0.5), at(w * 0.4, h + 3.5, d * 0.5), 0.06, () => [0.3, 0.3, 0.32])
+        reds.push([...at(w * 0.4, h + 3.7, d * 0.5), 1.2, 1, 0.1, 0.05])
+        tips.push([...at(0, h * 0.5, 0), 6, 0.3, 0.13, 0.03])
+      }
+    for (const [s, o, w, d, h, a] of [
+      [34, 23, 3.2, 7, 4.2, 0],
+      [52, 31, 2.6, 5, 3.6, 1.5],
+      [88, -25, 3, 6, 4, 0.2],
+      [330, 28, 3, 8, 4.2, 0.1],
+      [352, 38, 2.6, 5, 3.4, 1.4],
+      [610, 32, 3.2, 7, 4.2, 0.3],
+      [735, 30, 3.4, 9, 4.6, 1.5],
+      [772, 36, 2.6, 5, 3.6, 0.1],
+      [1120, -30, 3, 6, 4, 0.4],
+      [1192, -29, 3.4, 8, 4.6, 0],
+      [1210, 34, 2.6, 5, 3.6, 1.2],
+      [1470, 24, 3, 7, 4, 0],
+      [1690, 28, 3, 6, 4, 0.6],
+      [1880, -26, 3.2, 7, 4.2, 1.5],
+      [2090, -24, 3.2, 8, 4.2, 0],
+      [2112, -34, 2.6, 5, 3.6, 1.3],
+    ]) {
+      const p = c.at(s, o)
+      if (ground.clear(p.x, p.z) > 12.6 + hypot(w, d)) hut(p.x, p.z, p.a + a, w, d, h)
+    }
+    for (const [x, z, a] of [
+      [-18, 34, 0.4],
+      [26, 30, 1.2],
+      [4, -38, 0.1],
+      [-94, 602, 0.3],
+      [-42, 610, 1.4],
+    ])
+      hut(HILL.x + x, HILL.z + z, a, 3, 6, 4)
+    const panes = new Skin()
+    for (const [a, b, h] of amber) {
+      const o = panes.p.length / 3,
+        k = 0.55 + 0.75 * rnd()
+      panes.p.push(...a, ...b, b[0], b[1] + h, b[2], a[0], a[1] + h, a[2])
+      panes.u.push(0, 0, 1, 0, 1, 1, 0, 1)
+      for (let q = 0; q < 4; q++) panes.c.push(1 * k, 0.47 * k, 0.13 * k)
+      panes.i.push(o, o + 1, o + 2, o, o + 2, o + 3)
+    }
+    // The cutting: walls of old frost in beds, close on both sides
+    const cliff = new Skin(),
+      rows = [-1.5, 0, 0.8, 1.9, 2.2, 3.8, 4.1, 6, 6.4, 8.4, 10.4, 11.6]
+    for (const [e, [A, B], top_] of [
+      [-1, CUT, 1],
+      [1, CUT, 1],
+      [-1, WALL, 0.8],
+    ]) {
+      const M = Math.round((B - A) * 0.67),
+        chip = (i, j) => {
+          const q = random(floor(j / 3 + 0.6 * noise(i, j * 0.2)) * 31 + floor(i / 2) * 7 + e + 5)
+          q()
+          return q()
+        },
+        tall = (k) =>
+          top_ *
+          smooth(0, 0.24, k) *
+          smooth(1, 0.72, k) *
+          (0.74 + 0.3 * noise(k * 9, e * 7) + 0.13 * noise(k * 31, e * 3)),
+        top = (k, u) => {
+          const s = lerp(A, B, k)
+          return [
+            s,
+            13.3 +
+              0.9 * noise(s * 0.09, e) +
+              0.9 * noise(s * 0.31, u * 0.25 + e * 4) * min(1, u * 0.4) +
+              u * 0.16 +
+              (1 - tall(k)) * 5,
+          ]
+        }
+      cliff.sheet(
+        rows.length + 4,
+        M + 1,
+        (i, j) => {
+          const k = j / M,
+            h = tall(k),
+            u =
+              i < rows.length
+                ? rows[i] * (i > 1 ? h : 1)
+                : 11.6 * h - [0.1, 1.4, 4, 9][i - rows.length] * (0.3 + 0.7 * h),
+            [s, o0] = top(k, min(u, 11)),
+            o = o0 + (i > 1 && i < rows.length ? 1.1 * chip(i, j) : 0),
+            far = i < rows.length ? 0 : [2.2, 7, 15, 26][i - rows.length],
+            p = c.at(s, e * (o + far)),
+            y = far > 12 ? ground.height(p.x, p.z) - 1.5 : p.y + u
+          return [
+            p.x,
+            far > 6 && far < 12 ? max(y, ground.height(p.x, p.z)) : y,
+            p.z,
+            s / 44,
+            (u + far) / 51 + e * 0.3,
+          ]
+        },
+        (p, n, i, j) => {
+          const bed =
+            i < rows.length
+              ? 0.62 + 0.38 * (noise(rows[i] * 3.1, 5) * 0.5 + 0.5) - (i % 2 === 0 && i > 2 ? 0.24 : 0)
+              : 1
+          return FROST.map((q, w) => q * bed * (0.55 + 0.45 * max(0, n[1])) * (w < 2 ? 1 : 1.06))
+        },
+        {
+          out: (p, i, j) => {
+            const q = c.at(lerp(A, B, 0.5), e * 60)
+            return [p[0] * 0 + q.x, p[1] - 30, p[2]]
+          },
+        }
+      )
+    }
+    // Drifts that the wind has cut, all in one direction: a long back, and a steep side in the dark
+    const drift = new Skin(),
+      W = 0.52,
+      wind = [sin(W), cos(W)]
+    for (let n = 0, t = 0; n < 340 && t < 3000; t++) {
+      const s = rnd() * c.len,
+        q = rnd() < 0.5 ? -1 : 1,
+        o = 14 + rnd() ** 1.7 * 46,
+        p = c.at(s, q * o),
+        l = 4 + rnd() * 9,
+        w = 1.1 + rnd() * 2,
+        h = 0.35 + rnd() ** 2 * 1.5
+      if (
+        ground.clear(p.x, p.z) < 13 + w ||
+        ground.clear(p.x + wind[0] * l, p.z + wind[1] * l) < 13 + w ||
+        ground.clear(p.x - wind[0] * l, p.z - wind[1] * l) < 13 + w ||
+        (s > CUT[0] - 10 && s < CUT[1] + 10 && o < 34) ||
+        (s > WALL[0] - 10 && s < WALL[1] + 10 && q < 0 && o < 34)
+      )
+        continue
+      n++
+      drift.sheet(
+        9,
+        5,
+        (i, j) => {
+          const f = i / 4 - 1,
+            k = (1 - f * f) * (1 + 0.3 * noise(i * 0.9, n)),
+            a = [-1.6, -0.5, 0.12, 0.34, 0.8][j] * w * (0.35 + 0.65 * k) + 0.5 * sin(f * 2 + n),
+            x = p.x + wind[0] * f * l + wind[1] * a,
+            z = p.z + wind[1] * f * l - wind[0] * a
+          return [x, ground.height(x, z) - 0.12 + h * k * [0, 0.62, 1, 0.35, 0][j], z, x / 7, z / 7]
+        },
+        (P, N, i, j) =>
+          FROST.map((q, k) => q * [1.05, 1.35, 1.75, 0.34, 0.42][j] * (k === 2 && j > 2 ? 1.3 : 1)),
+        { out: (P) => [P[0], P[1] - 20, P[2]] }
+      )
+    }
+    // Blades of ice in clumps, all leaning the same way
+    const blade = (x, z, h, w, a) => {
+      const y = ground.height(x, z) - 0.2,
+        tip = [x + h * 0.3, y + h, z + h * 0.16],
+        B = [0, 1, 2].map((k) => [
+          x + cos(a + (k * TAU) / 3) * w * (k ? 1 : 1.8),
+          y,
+          z + sin(a + (k * TAU) / 3) * w * (k ? 1 : 1.8),
+        ])
+      for (let k = 0; k < 3; k++) {
+        const A = B[k],
+          D = B[(k + 1) % 3],
+          o = drift.p.length / 3,
+          b = 0.62 + 0.5 * rnd()
+        drift.p.push(...A, ...tip, ...D)
+        drift.u.push(A[0] * 0.1, y * 0.1, x * 0.1, y * 0.1 + 0.3, D[2] * 0.1, y * 0.1)
+        drift.c.push(...[0.3, 1.7, 0.3].flatMap((q) => FROST.map((v) => v * b * q)))
+        drift.i.push(o, o + 1, o + 2)
+      }
+    }
+    for (let n = 0; n < 230; n++) {
+      const s = rnd() * c.len,
+        q = rnd() < 0.5 ? -1 : 1,
+        o = 13.5 + rnd() ** 2.2 * 34,
+        large = rnd() ** 1.7
+      for (let k = 0; k < 9; k++) {
+        const p = c.at(s + (rnd() - 0.5) * 7, q * (o + (rnd() - 0.5) * 4)),
+          h = 0.4 + large * 3 * rnd() + rnd() * 0.7
+        if (
+          ground.clear(p.x, p.z) > 12.6 + h * 0.42 &&
+          !(s > CUT[0] - 10 && s < CUT[1] + 10) &&
+          !(q < 0 && s > WALL[0] - 10 && s < WALL[1] + 10)
+        )
+          blade(p.x, p.z, h, 0.12 + h * 0.12, rnd() * TAU)
+      }
+    }
+    // Glitter: crystals on the frost, each a small mirror that flashes for a moment, only where a lamp shines
+    const g = new T.BufferGeometry(),
+      pos = [],
+      dir = []
+    for (let n = 0; n < 20000; n++) {
+      const p = c.at(rnd() * c.len, (rnd() < 0.5 ? -1 : 1) * (11.6 + rnd() ** 1.7 * 32))
+      pos.push(p.x, ground.height(p.x, p.z) + 0.06 + (rnd() < 0.3 ? rnd() * 0.6 : 0), p.z)
+      dir.push(rnd() * TAU, rnd() * TAU, rnd() * TAU, 0.4 + rnd() ** 3 * 1.6)
+    }
+    g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+    g.setAttribute('dir', new T.Float32BufferAttribute(dir, 4))
+    const glint = new T.Points(
+      g,
+      new T.ShaderMaterial({
+        name: 'glint',
+        transparent: true,
+        depthWrite: false,
+        blending: T.AdditiveBlending,
+        uniforms: { uMap: { value: map }, uAt: { value: new T.Vector3(x0, z0, 1 / span) } },
+        vertexShader: `uniform sampler2D uMap;uniform vec3 uAt;attribute vec4 dir;varying vec3 k;void main(){
+        vec4 mvPosition=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;vec3 v=position-cameraPosition;float l=length(v);v/=l;
+        float s=sin(v.x*41.+dir.x)*sin(v.y*67.+dir.y)*sin(v.z*41.+dir.z);s=smoothstep(.38,.85,abs(s))+.03;
+        float lit=texture2D(uMap,(position.xz-uAt.xy)*uAt.z).g;k=mix(vec3(.80,.90,1.),vec3(1.,.93,.82),fract(dir.x*3.))*s*lit*smoothstep(150.,50.,l)*3.4;
+        gl_PointSize=clamp(dir.w*90./gl_Position.w*projectionMatrix[1][1],2.,9.)*step(.004,s*lit);}`,
+        fragmentShader:
+          'varying vec3 k;void main(){vec2 q=abs(gl_PointCoord*2.-1.);float r=length(q);gl_FragColor=vec4(k*(smoothstep(.9,.0,r)+.5*smoothstep(.16,.0,min(q.x,q.y))*(1.-r)),1.);}',
+      })
+    )
+    glint.frustumCulled = false
+    // Far behind the ridge the sky holds a last warm light
+    const dusk = new T.Mesh(
+      new T.CylinderGeometry(1, 1, 1.1, 64, 8, true),
+      new T.ShaderMaterial({
+        name: 'dusk',
+        side: T.BackSide,
+        transparent: true,
+        depthWrite: false,
+        blending: T.AdditiveBlending,
+        vertexShader:
+          'varying vec3 d;void main(){d=position;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p.xyww;gl_Position.z*=.99999;}',
+        fragmentShader:
+          'varying vec3 d;void main(){vec3 v=normalize(d);float a=max(0.,dot(normalize(v.xz),vec2(-.45,-.893))*.5+.5),e=max(0.,v.y+.01),b=max(0.,dot(normalize(v.xz),vec2(.6,.8))*.5+.5);vec3 c=vec3(1.,.42,.13)*(.26*exp(-e*20.)*pow(a,7.)+.06*exp(-e*7.)*pow(a,4.))+vec3(.9,.38,.14)*.13*exp(-e*22.)*pow(b,9.);gl_FragColor=vec4(pow(c,vec3(.75)),1.);}',
+      })
+    )
+    dusk.frustumCulled = false
+    dusk.renderOrder = -1
+    dusk.userData.far = true
+    dusk.name = 'moons'
+    const blocks = new Skin()
+    boulders(
+      blocks,
+      ground,
+      rnd,
+      strew(c, rnd, 170, 15, 75, 5).filter((p) => hypot(p[0] - HILL.x, p[1] - HILL.z) > 112),
+      (p, n, b) => glow(n, 0.62 + b * 0.3)
+    )
+    const tall = big.mesh(
+        new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide, name: 'steel' }),
+        'steel'
+      ),
+      lit = plain(panes, 'windows')
+    tall.userData.raw = lit.userData.raw = true
+    scene.add(
+      ground.mesh,
+      plain(steel, 'steel'),
+      tall,
+      lit,
+      wall.mesh(ice(0.3), 'huts'),
+      cliff.mesh(ice(1.4, strata(1)), 'cliff'),
+      drift.mesh(ice(0.5), 'frost'),
+      blocks.mesh(ice(0.9), 'rock'),
+      shafts,
+      lamps,
+      bulbs(reds),
+      bulbs(tips),
+      glint,
+      dusk,
+      discs([[[-0.62, 0.26, -1], 0.22, 0.7, 0.62, 0.5]])
+    )
+    const speed = c.data.signal,
+      home = c.len - 60
+    return {
+      ground,
+      day: [0, 0, 0],
+      dark: [0.04, 0.05, 0.078],
+      glow: [1.95, 1.93, 1.8],
+      beam: 3.6,
+      bend: 1 / 11000,
+      dust: 420,
+      tick(t, race) {
+        // On the grid every lamp is lit. At the start they all go out and the wave sets off, never further ahead than 300 m, never nearer than 40
+        const run = race && race.time > 0,
+          s = race ? race.player.s : 0,
+          wave = (t * 75) % (c.len + 420),
+          reach = run ? clamp(115 + speed * max(0, race.time - 1.1) - s, 40, 300) : 0
+        let a = -1,
+          b = -1,
+          change = false
+        towers.forEach((k, i) => {
+          const d = k.s - s,
+            want = race
+              ? !run || (d > -50 && d < reach) || (k.s > home && s < 60)
+              : k.s < 60 || (k.s < wave && k.s > wave - 420)
+          if (want && !k.was) k.from = run || !race ? t : -9
+          k.was = want
+          const on = want ? (t - k.from < 0.09 ? 0.35 : 1) : 0
+          if (on !== k.on) {
+            set(k, on)
+            change = true
+            for (let j = 0; j < k.n; j++) size.setX(first[i] + j, on ? 3.1 * (on === 1 ? 1 : 0.7 + on) : 0)
+          }
+          if (on && (!run || (d > -60 && d < 310))) {
+            if (a < 0) a = i
+            b = i
+          }
+        })
+        if (change) size.needsUpdate = true
+        if (a < 0) G.setDrawRange(0, 0)
+        else G.setDrawRange(before[a], before[b + 1] - before[a])
+      },
     }
   },
 

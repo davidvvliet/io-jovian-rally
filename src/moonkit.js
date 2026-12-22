@@ -540,7 +540,12 @@ export function craters() {
 const RELIEF = 'uniform sampler2D uPock;varying vec3 vOn;\n'
 const NEAR = `vec3 mean=texture2D(map,vMapUv,12.).rgb,wide=texture2D(map,vMapUv*.31+.2).rgb,fine=texture2D(map,vMapUv*2.7).rgb;`
 export function rock(c, name, uniforms, { options, head = '', body, cut }) {
-  const m = new T.MeshBasicMaterial({ map: surface(c.id, 'ground'), vertexColors: true, name, ...options })
+  const m = new T.MeshBasicMaterial({
+    map: options?.map ?? surface(c.id, 'ground'),
+    vertexColors: true,
+    name,
+    ...options,
+  })
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, { uPock: { value: craters() }, ...uniforms })
     s.vertexShader =
