@@ -127,7 +127,7 @@ function lampMap(c) {
     for (let o = -26; o <= 26; o += 1.7)
       put(c.at(s, o), 2, 255 * ease((s - 1934) / 12) * ease((2030 - s) / 12))
   for (let s = 0; s < c.len; s += 1.9)
-    for (const q of [-1, 1]) for (let o = 5; o < c.road.limit(s, q) + 5; o += 1.6) put(c.at(s, q * o), 3, 255)
+    for (const q of [-1, 1]) for (let o = 0; o < c.road.limit(s, q) + 5; o += 1.6) put(c.at(s, q * o), 3, 255)
   const t = new T.DataTexture(px, M, M)
   t.minFilter = t.magFilter = T.LinearFilter
   t.needsUpdate = true
@@ -404,13 +404,15 @@ if(stormPower>0.){
   a*=a*a;vWave=vec4(a,b*b*b*(1.-.85*a),stormPeak*exp(-dot(p-stormMe.xz,p-stormMe.xz)/900.),sin(p.x*.030+p.y*.041+stormT*.5));}`
 const GRADE = `uniform sampler2D stormMap;uniform vec3 stormBox;uniform float stormPower,stormAt,stormT,stormPeak,stormLen;varying vec3 vStorm;varying vec4 vWave;float road_;
   // Near black. What light there is comes from a lamp that still burns, or from the curtains that drift overhead.
-  vec3 storm(vec3 c,vec3 at,float paint){
+  vec3 storm(vec3 c,vec3 at,float paint,float amber){
     float y=dot(c,vec3(.32,.52,.16));vec4 m=texture2D(stormMap,(at.xz-stormBox.xy)/stormBox.z);road_=m.a;
     float left=m.r*stormLen-stormAt,on=smoothstep(-2.,5.,left)*m.g;
     float low=m.b*stormPeak;
     vec3 light=vec3(.115,.112,.142)+${GREEN}*(vWave.x*.30+low*.34)+${VIOLET}*(vWave.y*(.34+.26*low)+low*.06)+vWave.z*vec3(.03,.10,.05)+vec3(1.25,.70,.27)*on*1.05;
     float grey=mix(y,y*y*1.1,max(low,m.b*.7));                    // the lamp light painted on the canyon goes out with the lamps
+    light+=road_*vec3(.085,.088,.112)*(1.-.6*low);            // never so dark that the road itself is lost
     vec3 d=mix(vec3(grey),c,.05+.73*paint)*light*mix(1.55,2.6,paint);
+    d=mix(d,c*.80,amber);                                     // brake marks, pads and arrows mean something: they keep their colour
     return mix(c,d,stormPower);}
   // Kerbs, rails and boards hold a charge: a glow of their own, green here and violet there, after the haze
   vec3 edge(vec3 c,vec3 at,float far){
@@ -532,12 +534,13 @@ export class Aurora {
                 GRADE +
                 s.fragmentShader.replace(
                   '#include <fog_fragment>',
-                  `vec3 raw_=gl_FragColor.rgb;if(stormPower>0.){
+                  `vec3 raw_=gl_FragColor.rgb;float amber_=0.;if(stormPower>0.){
               vec3 k=gl_FragColor.rgb;float hi=max(k.r,max(k.g,k.b)),paint=smoothstep(.35,.7,(hi-min(k.r,min(k.g,k.b)))/max(hi,.02))${plain ? '' : '*.6'};
-              gl_FragColor.rgb=storm(k,vStorm,paint);
+              amber_=${plain ? 'step(k.g,k.r)*step(k.b,k.g)*smoothstep(.55,.75,(hi-k.b)/max(hi,.02))*smoothstep(.25,.45,hi)' : '0.'};
+              gl_FragColor.rgb=storm(k,vStorm,paint,amber_);
             }
             #include <fog_fragment>
-            ${plain ? 'if(stormPower>0.&&road_>0.)gl_FragColor.rgb=max(gl_FragColor.rgb,edge(raw_,vStorm,vFogDepth));' : ''}`
+            ${plain ? 'if(stormPower>0.&&road_>0.)gl_FragColor.rgb=max(gl_FragColor.rgb,edge(raw_,vStorm,vFogDepth)*(1.-amber_));' : ''}`
                 )
             }
             b.customProgramCacheKey = () => 'storm' + plain + key

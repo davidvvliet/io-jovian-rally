@@ -24,14 +24,14 @@ const {
   unit,
 } = M
 
-// One batch of ballistic ice grains. Slow grains near the mouth make
-// a luminous mist, faster grains break into distinct parabolic sprays.
+// One batch of soft points. The vents breathe steam that rises, spreads and thins out;
+// the two jets at each ramp throw glowing grains on ballistic paths.
 function spray(sources, time, rand) {
   const pos = [],
     flow = [],
     jet = []
   for (const [x, y, z, h, r, key] of sources) {
-    const count = key ? 405 : h > 40 ? 725 : 305
+    const count = key ? 405 : h > 70 ? 72 : 50
     for (let i = 0; i < count; i++) {
       const a = rand() * TAU,
         spread = rand() ** 0.8,
@@ -39,7 +39,9 @@ function spray(sources, time, rand) {
       const d = r * spread * (key ? 1 : 0.68)
       pos.push(x + Math.sin(a) * d * 0.13, y, z + Math.cos(a) * d * 0.13)
       flow.push(d * Math.sin(a), d * Math.cos(a), h * (0.32 + 0.68 * rand()) * (1 - 0.36 * spread), rand())
-      jet.push((k ? 0.086 : 0.71) * (0.5 + rand()) * Math.sqrt(h), key, k ? 1 : 0, rand() * 0.25 + 0.8)
+      if (key)
+        jet.push((k ? 0.086 : 0.71) * (0.5 + rand()) * Math.sqrt(h), key, k ? 1 : 0, rand() * 0.25 + 0.8)
+      else jet.push(r * (0.17 + 0.1 * rand()), 0, 0, rand() * 0.25 + 0.8)
     }
   }
   const g = new T.BufferGeometry()
@@ -53,16 +55,27 @@ function spray(sources, time, rand) {
     depthWrite: false,
     transparent: true,
     blending: T.AdditiveBlending,
-    uniforms: { t: time, beat: { value: 0 }, burst: { value: new T.Vector4(0, 0, 0, 2) } },
+    uniforms: {
+      t: time,
+      beat: { value: 0 },
+      burst: { value: new T.Vector4(0, 0, 0, 2) },
+      tall: { value: 720 },
+      puff: { value: puffMap() },
+    },
     vertexShader: `attribute vec4 flow,jet;
-      uniform float t,beat;uniform vec4 burst; varying vec4 ink;
+      uniform float t,beat;uniform vec4 burst;uniform float tall;varying vec4 ink;varying vec2 spin;
       void main(){
-        float mark=min(1.,abs(jet.y));
+        float mark=min(1.,abs(jet.y)),turn_=flow.w*40.+t*.12;
         float force=smoothstep(.12,.24,beat*jet.y);
         float a=fract(t*jet.w*.72*sqrt(6./flow.z)+flow.w);
         float f=sin(position.x+t*1.57-3.5*a)*.22+.78;
         float high=mix(f,.05+.95*force,mark);
         vec3 p=position+vec3(flow.x*a,4.*a*(1.-a)*flow.z,flow.y*a)*high;
+        if(jet.y==0.){                               // steam: fast out of the mouth, then slow, wide and drifting
+          a=fract(t*jet.w*.22*sqrt(20./flow.z)+flow.w);
+          float up=1.-(1.-a)*(1.-a),turn=flow.w*40.+a*5.;
+          p=position+vec3(flow.x,0.,flow.y)*(.2+.75*a)+vec3(.20*a*a,up,.09*a*a)*flow.z+vec3(sin(turn),0.,cos(turn))*a*jet.x*.6;
+        }
         float age=burst.w;
         if(jet.y==2.){
           float angle=flow.w*6.2831853;
@@ -73,6 +86,7 @@ function spray(sources, time, rand) {
         gl_Position=projectionMatrix*mvPosition;
         float sz=jet.x*590./max(3.,-mvPosition.z);
         gl_PointSize=clamp(sz,1.,mix(53.,36.,mark));
+        if(jet.y==0.)gl_PointSize=min(.14*tall,sz*tall/720.*(1.+4.6*a));
         float alpha=(1.-smoothstep(.2,.94,a))*min(1.,sz)*smoothstep(2.,9.,-mvPosition.z);
         alpha*=mix(.115,.92,jet.z)*mix(1.,force,mark);
         if(jet.y==2.){
@@ -80,9 +94,12 @@ function spray(sources, time, rand) {
           alpha=step(0.,age)*(1.-smoothstep(.25,.91,age))*.84;
         }
         ink=vec4(mix(vec3(.39,.84,1.),vec3(1.,.53,.068),mark)*(.65+.7*a),alpha);
+        if(jet.y==0.)ink=vec4(mix(vec3(.62,.66,.68),vec3(.36,.42,.48),smoothstep(0.,.6,a)),.52*smoothstep(0.,.06,a)*pow(1.-a,1.3)*smoothstep(6.,26.,-mvPosition.z));
+        spin=jet.y==0.?vec2(cos(turn_),sin(turn_)):vec2(0.);
       }`,
-    fragmentShader: `varying vec4 ink;void main(){
+    fragmentShader: `uniform sampler2D puff;varying vec4 ink;varying vec2 spin;void main(){
       vec2 q=gl_PointCoord*2.-1.;float r=max(0.,1.-dot(q,q));
+      if(dot(spin,spin)>.5)r*=texture2D(puff,mat2(spin,-spin.y,spin.x)*q*.35+.5).r;   // steam has billows, each turned its own way
       gl_FragColor=vec4(ink.rgb,r*r*ink.a);
     }`,
   })
@@ -90,7 +107,24 @@ function spray(sources, time, rand) {
   p.frustumCulled = false
   p.userData.raw = true
   p.renderOrder = 6
+  p.onBeforeRender = (gl) => {
+    m.uniforms.tall.value = gl.getRenderTarget()?.height ?? gl.domElement.height
+  } // steam is as large on every screen
   return p
+}
+// Billows for the steam: soft lumps, one channel
+function puffMap() {
+  const w = 64,
+    d = new Uint8Array(w * w)
+  for (let i = 0; i < w * w; i++) {
+    const x = i % w,
+      y = i >> 6
+    d[i] = 255 * smooth(-0.62, 0.46, fbm(x * 0.085 + 3, y * 0.085) + 0.4 * fbm(x * 0.21, y * 0.21 + 7))
+  }
+  const m = new T.DataTexture(d, w, w, T.RedFormat)
+  m.magFilter = m.minFilter = T.LinearFilter
+  m.needsUpdate = true
+  return m
 }
 
 function crustMap() {
@@ -101,8 +135,12 @@ function crustMap() {
     const x = i % w,
       y = i >> 7,
       f = fbm(x * 0.31, y * 0.056)
-    const k = 93 + f * 58 + 31 * rand() + 21 * fbm(x * 0.6, y * 0.52)
-    texels.set([k, k, k, 255], i * 4)
+    // Pitted sinter: grain, small dark holes and a few long runnels
+    const pit = smooth(0.16, 0.42, fbm(x * 0.47 + 9, y * 0.47)),
+      run = smooth(0.12, 0.5, fbm(x * 0.52, y * 0.035 + 4))
+    const k =
+      (112 + f * 40 + 44 * (rand() - 0.5) + 52 * fbm(x * 0.75, y * 0.7)) * (1 - 0.5 * pit) * (1 - 0.3 * run)
+    texels.set([k, k * 0.985, k * 0.955, 255], i * 4)
   }
   const t = new T.DataTexture(texels, w, w)
   t.colorSpace = T.SRGBColorSpace
@@ -194,7 +232,10 @@ function jets(scene, c, time) {
           r *
             (0.035 * Math.sin(6 * a - spin + i * 0.33) +
               0.078 * Math.sin(a + spin) +
-              0.032 * Math.sin(a * 14 + spin))
+              0.032 * Math.sin(a * 14 + spin) +
+              (i > 1
+                ? 0.17 * fbm((X * 2.6) / r + spin, (Z * 2.6) / r) + 0.1 * fbm((X * 7) / r, (Z * 7) / r + spin)
+                : 0))
         return [X, i < 2 ? base - (i ? 0.38 : 0.94) : H, Z, j * 0.0625, i * 0.19]
       },
       (p, n, i) => {
@@ -202,26 +243,33 @@ function jets(scene, c, time) {
         const u = Math.cos(a) * 6,
           v = Math.sin(a) * 6
         // Mineral deposits follow the fall line, with broken crust near the lip.
-        const runoff = fbm(u + i * 0.16, v) + 0.24 * fbm(u * 3, v * 3 + i * 0.2)
-        const crust = smooth(0.04, 0.55, runoff + 0.34 * fbm(p[0] * 0.43, p[2] * 0.43) + 0.038 * (i - 4))
-        const rust = smooth(0.05, 0.54, -runoff),
-          k = lit(n, 1, 0.88 + 0.24 * fbm(u * 2, v + i * 0.7))
-        const s = 1 - 0.51 * rust
-        const m = smooth(0.4, 3.4, i + 0.71 * runoff)
-        const rock = [
-          k[0] * (0.08 + m * (1.19 - 0.32 * rust + 0.06 * crust)),
-          k[1] * (0.22 + m * (0.46 * s + 0.39 * crust - 0.23 * rust)),
-          k[2] * (0.42 + m * (-0.18 - 0.13 * rust + 0.51 * crust)),
-        ]
-        const vent = smooth(8.3, 11, i + 0.72 * runoff)
-        return rock.map((v, j) => v + (k[j] * [0.24, 0.72, 0.72][j] - v) * vent)
+        // Dull grey-brown sinter. Each stain starts at its own height below the lip and runs down, some wide, some a thread.
+        const k = lit(n, 1, 0.8 + 0.42 * fbm(p[0] * 0.21, p[2] * 0.21 + i)),
+          patch = fbm(p[0] * 0.13 + spin, p[2] * 0.13 + i * 0.4)
+        const wide = fbm(u * 0.9 + i * 0.05, v * 0.9),
+          thin = fbm(u * 3.1 + i * 0.07, v * 3.1 + 9),
+          reach = 8.6 + 4.5 * fbm(u * 1.7 + 30, v * 1.7) - i
+        const rust =
+            smooth(-0.1, 0.22, wide + 0.5 * thin) *
+            smooth(-1, 2.6, reach) *
+            (0.6 + 0.8 * Math.max(0, patch + 0.4)),
+          wet = smooth(0.1, 0.32, thin - 0.35 * wide) * smooth(-1.4, 1.2, reach)
+        const pale = smooth(0.16, 0.46, patch + 0.3 * thin) * smooth(6.4, 9.4, i)
+        const mix = (a, b, f) => a.map((v, j) => v + (b[j] - v) * Math.min(1, Math.max(0, f)))
+        let rock = mix([0.6, 0.53, 0.45], [0.4, 0.375, 0.365], smooth(-0.3, 0.35, patch))
+        rock = mix(rock, [0.56, 0.29, 0.125], 0.9 * rust)
+        rock = mix(rock, [0.17, 0.145, 0.14], 0.75 * wet)
+        rock = mix(rock, [0.8, 0.76, 0.67], 0.6 * pale)
+        rock = mix([0.15, 0.2, 0.26], rock, smooth(0.2, 3.2, i + 1.6 * patch)) // blue ground dust climbs the foot
+        rock = mix(rock, [0.12, 0.13, 0.14], smooth(9.6, 11, i)) // dark throat
+        return rock.map((v, j) => v * k[j])
       },
       { wrap: true, out: (p) => [x, Math.min(y, p[1] - 1), z] }
     )
     ground.stamp(x, z, 0.7 * r, h)
     ground.lamp(x, z, r * 0.23)
     src.push([x, y + h * 0.96, z, reach, r * 1.62, 0])
-    dots.push([x, y + h * 1.02, z, r * 0.42, 0.04, 0.53, 0.88])
+    dots.push([x, y + h * 0.9, z, 0.02, 0.02, 0.03, 0.04]) // the throat is dark, the steam does the talking
   }
   for (const [s, side, r, h, f] of [
     [82, 24, 9, 8, 37],

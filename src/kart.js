@@ -2697,9 +2697,7 @@ const bodyShader = {
       sky+=side*3.4*smoothstep(.945-.35*r,.957+.02*r,d)*(1.-.6*r)*mix(.72+.28*sin(R.y*62.+fold*4.),.85,r);
       return mix(low,sky,smoothstep(ridge-soft,ridge+soft,R.y));
     }
-    float noise1(vec2 p){return fract(52.98*fract(dot(p,vec2(.0671,.00584))));}
     void main(){
-      if(fade<.995&&noise1(gl_FragCoord.xy)>=fade)discard;
       vec3 N=normalize(vN),E=normalize(cameraPosition-vW);
       vec3 base=vRgb.rgb*vRgb.rgb;
       float ao=vRgb.a,gloss=vSurf.x,metal=vSurf.y,kind=floor(vSurf.z*10.+.5),paint=vSurf.w;
@@ -2857,7 +2855,7 @@ const bodyShader = {
       float top=kind>.5?1.2:.76;
       color=min(color,top-.18*exp(-max(color-top+.18,0.)/.18));
       if(kind<.5||kind>3.5)color=1.-(1.-min(color,vec3(1.)))*exp(-gleam);   // reflections screen over the paint and may reach white
-      gl_FragColor=vec4(color,1.);
+      gl_FragColor=vec4(color,fade);
       #include <colorspace_fragment>
       #include <fog_fragment>
     }`,
@@ -2943,7 +2941,7 @@ const jetShader = {
           *mix(.42,.95*boost+.04,core)*diamond*power;
         c+=vec3(1.,.30,.05)*exp(-s*9.)*.3*power*(1.-boost)*vFace*smoothstep(0.,.1,s);
       }
-      c*=fade;
+      c*=fade*fade*fade;                                        // flames are far brighter than white: they must dim faster to go with the kart
       #ifdef USE_FOG
         c*=1.-smoothstep(fogNear,fogFar,vFogDepth);
       #endif
@@ -3281,7 +3279,24 @@ export function makeKart(parent, id = 0, { empty = false } = {}) {
   sunShadow.onBeforeRender = (gl) => gl.getDrawingBufferSize(own.size.value)
   sunShadow.renderOrder = -1
   jet.renderOrder = 1
-  body.add(mesh, sunShadow, jet)
+  // Before a see-through kart is painted, its shape goes into the depth buffer alone: one sees through the kart, never into it.
+  // The transparent flag only picks the draw list, so nothing is compiled when a kart starts to fade.
+  const mask = new T.Mesh(
+    g,
+    make(
+      { vertexShader: bodyShader.vertexShader, fragmentShader: 'void main(){gl_FragColor=vec4(0.);}' },
+      {
+        transparent: true,
+        colorWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 2,
+      }
+    )
+  )
+  mask.renderOrder = 0.4
+  let warm = 3
+  body.add(mesh, sunShadow, jet, mask)
   const shade = shadow(parent, 4.3, 5.9, 0.92)
   shade.material.map = foot
   shade.material.color.set(0x030304)
@@ -3411,6 +3426,13 @@ export function makeKart(parent, id = 0, { empty = false } = {}) {
     own.power.value = title ? 0 : (boost ? 0.62 : 0.5 * fire) * (0.92 + 0.08 * sin(t * 71))
     own.reach.value = (boost ? 1.15 : 0.22 + 0.55 * fire) * (0.93 + 0.07 * sin(t * 69 + id))
     // Shade follows the heading; its normal is the road's
+    if (mesh.material.uniforms.fade === own.fade) {
+      // a ghost has a finish of its own
+      const thin = own.fade.value < 0.995
+      mesh.material.transparent = thin
+      mesh.renderOrder = thin ? 0.5 : 0
+      mask.visible = thin || warm-- > 0
+    }
     shade.material.color.set(0x030304)
     if (!title) shade.material.opacity *= own.fade.value // view.js sets it afresh every frame
     up.set(0, 0, 1).applyQuaternion(shade.quaternion)

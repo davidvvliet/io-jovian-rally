@@ -181,6 +181,31 @@ function lip(c, state, u) {
     })
   )
 }
+// Height of the ground over the whole course, for dust that thins out before it touches anything
+function reliefMap(c) {
+  const N = 128
+  let a = 1e9,
+    b = 1e9,
+    d = -1e9,
+    e = -1e9
+  for (const n of c.nodes) {
+    a = Math.min(a, n.x)
+    b = Math.min(b, n.z)
+    d = Math.max(d, n.x)
+    e = Math.max(e, n.z)
+  }
+  const span = Math.max(d - a, e - b) + 80,
+    at = new T.Vector3(a - 40, b - 40, span),
+    h = new Uint16Array(N * N)
+  for (let i = 0; i < N * N; i++)
+    h[i] = T.DataUtils.toHalfFloat(
+      c.ground(at.x + (((i % N) + 0.5) * span) / N, at.y + ((((i / N) | 0) + 0.5) * span) / N)
+    )
+  const m = new T.DataTexture(h, N, N, T.RedFormat, T.HalfFloatType)
+  m.minFilter = m.magFilter = T.LinearFilter
+  m.needsUpdate = true
+  return [m, at]
+}
 // Bake one irregular dust cloud and its sun-facing relief into a small map.
 // Every particle turns a different patch of the edge into the light.
 function dustMap() {
@@ -440,7 +465,7 @@ function shower(c, u) {
     uniforms: u,
     vertexShader: `attribute vec4 info;attribute vec3 velocity;
     uniform float t,age,calm,lean;
-    varying vec2 q;varying vec4 h;
+    varying vec2 q;varying vec4 h;varying vec3 place;
     void main(){
       q=uv;
       float a=info.x<0.?age:t-info.x,k=info.z,r=info.w,s=info.y,opacity=1.;
@@ -498,9 +523,10 @@ function shower(c, u) {
       vec4 v=modelViewMatrix*vec4(center,1.);
       v.xy+=xy;
       if(k>4.5)h.y*=smoothstep(5.,23.,-v.z);
+      place=v.xyz*mat3(viewMatrix)+cameraPosition;
       gl_Position=opacity<=0.||v.z>-4.?vec4(2.,2.,2.,1.):projectionMatrix*v;
     }`,
-    fragmentShader: `uniform sampler2D dust;varying vec2 q;varying vec4 h;
+    fragmentShader: `uniform sampler2D dust,relief;uniform vec3 reliefAt;varying vec2 q;varying vec4 h;varying vec3 place;
     void main(){
       float r=length(q),k=h.x,fade=h.y;
       float a=h.z*6.28;
@@ -520,6 +546,7 @@ function shower(c, u) {
       }else if(k<1.5){
         col=mix(col,vec3(1.,.99,.82),exp(-r*r*12.));
         fade*=1.-smoothstep(.12,1.,r);
+        fade*=smoothstep(0.,9.,place.y-texture2D(relief,(place.xz-reliefAt.xy)/reliefAt.z).r);
       }else if(k>4.5||k<2.5){
 
         vec4 puff=texture2D(dust,rot*.5+.5);
@@ -528,6 +555,8 @@ function shower(c, u) {
         col=mix(vec3(.265,.245,.34),vec3(1.,.96,.86),sun);
         col+=vec3(.25,.18,.07)*hot*puff.g;
         fade*=puff.a*(k>4.5?.86:.72)*(1.-smoothstep(.78,1.,r));
+        float lift=place.y-texture2D(relief,(place.xz-reliefAt.xy)/reliefAt.z).r;
+        fade*=smoothstep(.1,k>5.5?6.:k>4.5?1.6:3.5,lift+.8*(puff.g-.5));
       }else if(k>3.5){
         float x=abs(q.x),y=clamp(.5+.5*q.y,0.,1.);
         fade*=pow(1.-y,.56)*exp(-x*x*2.2)*(1.-smoothstep(.68,1.,x));
@@ -601,8 +630,11 @@ export class Shower {
   constructor(scene, c, state) {
     this.state = state
     this.scene = scene
+    const [relief, reliefAt] = reliefMap(c)
     this.u = {
       dust: { value: dustMap() },
+      relief: { value: relief },
+      reliefAt: { value: reliefAt },
       t: { value: -1 },
       age: { value: -3 },
       calm: { value: 0 },
@@ -633,6 +665,7 @@ export class Shower {
   }
   dispose() {
     this.u.dust.value.dispose()
+    this.u.relief.value.dispose()
     for (const o of [this.ramp, this.sky, this.pits, this.fans, this.chips]) {
       this.scene.remove(o)
       o.geometry.dispose()

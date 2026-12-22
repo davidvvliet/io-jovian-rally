@@ -240,7 +240,7 @@ export class View {
       // Use the same skinning shader so the projection steers and leans
       // exactly like the kart. Only the solid mesh gets a holographic finish.
       for (const obj of m.body.children) {
-        if (!obj.geometry?.attributes.rgb) {
+        if (!obj.geometry?.attributes.rgb || !obj.material.colorWrite) {
           obj.visible = false
           continue
         }
@@ -609,11 +609,14 @@ export class View {
           const ahead = -dx * sin(look) + dz * cos(look),
             cross = dx * cos(look) + dz * sin(look)
           const height = r.y - p.y - ((y - p.y - 1.15) * ahead) / range
-          const near = clamp((ahead - range + 8.7 + 7 * wide) / 2.25) // the camera steps back in the leap, the fade does not
+          const near = clamp((ahead - range + 8.7 + 7 * wide) / 1.5) // the camera steps back in the leap, the fade does not
           const overlap = clamp((4.4 - Math.abs(cross)) / 2.6) * clamp((4.5 - Math.abs(height)) / 2.4)
           const eye = clamp((5 - Math.hypot(cross, ahead - range)) / 2)
-          m.uniforms.fade.value = this.shot ? 1 : 1 - near * Math.max(0.86 * overlap, eye)
+          const fade = (m.uniforms.fade.value = this.shot
+            ? 1
+            : 1 - near * Math.max(clamp(overlap * 1.15), eye))
           this.position(t, m, r, false)
+          if (fade < 0.02) m.root.visible = m.shade.visible = false // right in the way: not drawn at all
         }
       }
       if (this.ghost && !this.shot) {
