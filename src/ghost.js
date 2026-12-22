@@ -19,6 +19,7 @@ for (const id of [104, 108]) versions[id] = 7 // small moons with a new route or
 for (const id of [23]) versions[id] = 7 // small moons with a new route or road
 for (const id of [24, 45]) versions[id] = 7 // small moons with a new route or road
 for (const id of [110]) versions[id] = 7 // small moons with a new route or road
+for (const id of [49]) versions[id] = 7 // small moons with a new route or road
 export const recordVersion = (id) => versions[id] ?? 6
 export const recordId = (c) => 'io-trace-' + recordVersion(c.id) + '-' + c.id
 const cache = new Map()

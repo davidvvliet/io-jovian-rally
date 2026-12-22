@@ -81,6 +81,20 @@ const bowlRoad = () => {
   for (const [x, z] of [...home.slice(from), ...home.slice(0, 3)]) if (!(x < 1 && z < 14)) put(x, z)
   return P
 }
+// Ananke: a run down between banks of frost through linked corners, across the basin where the stones come down, and up again through the
+// field of fragments. `falls` are those stones: [distance along the road, metres to the right, radius].
+const whiteRun = () =>
+  route([
+    [0, 190, 54],
+    [0, -285, 48],
+    [148, -352, 46],
+    [206, -206, 42],
+    [352, -232, 46],
+    [402, -62, 44],
+    [290, 28, 42],
+    [330, 164, 48],
+    [158, 232, 44],
+  ])
 export const places = {
   // Metis goes round once in seven hours and crosses Jupiter's shadow every time. The ring it rides in shines on beyond the shadow.
   Metis: {
@@ -650,6 +664,59 @@ export const places = {
       ],
       eye: [0.15, 0.17, 0.2],
       veil: [0.03, 0.035, 0.045],
+    },
+  },
+
+  // Ananke's group is thought to be the debris of one parent body, with some doubt. That the parent still hangs there in pieces is ours.
+  Ananke: {
+    track: 'The White Run',
+    place: 'shards',
+    pull: 1.0,
+    accent: 0x9fd0ee,
+    floor: false,
+    look: { family: 'charcoal', style: 3, base: 0x7d8790 },
+    line: whiteRun(),
+    chute: [196, 700],
+    falls: [
+      [770, -31, 7],
+      [826, -33, 9],
+      [872, 36, 6],
+      [942, -34, 8],
+      [1008, -35, 10],
+    ],
+    jumps: [118, 1230],
+    jumpSide: [0, 0],
+    pads: [40, 230, 430, 640, 860, 1090, 1380],
+    padSide: [0, 2, -2, 2, 0, -2, 0],
+    road: {
+      width: [
+        [60, 8.7],
+        [250, 9.4],
+        [1300, 9.4],
+        [1400, 8.7],
+      ],
+      edges: [],
+      turns: [290, 450, 590, 740, 900, 1030, 1160, 1330],
+    },
+    shape: (x, z, b) => b * 1.12 + swell(x, z) * 0.5 - 34 * ease((x + 6) / 330),
+    mood: { dim: 0.05, size: 7 },
+    aim: [-1, 0.22, 0.12],
+    view: 60,
+    light: {
+      sun: [0.27, 0.165, -0.95],
+      key: [3.0, 2.55, 1.95],
+      high: [0.1, 0.16, 0.28],
+      bounce: [0.42, 0.48, 0.6],
+      side: [1.2, 0.95, 0.62],
+      from: [0.27, 0.165, -0.95],
+      line: [0.55, 0.64, 0.8],
+      zenith: [0.004, 0.007, 0.014],
+      edge: [
+        [1.6, 1.3, 0.9],
+        [0.6, 0.9, 1.4],
+      ],
+      eye: [0.18, 0.21, 0.26],
+      veil: [0.06, 0.066, 0.08],
     },
   },
 

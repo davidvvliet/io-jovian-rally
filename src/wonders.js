@@ -612,6 +612,202 @@ function afterglow(sun, mist) {
 }
 
 // A comet that has come apart: eleven heads in a row, every tail blown straight away from the sun, the dust in a slow curve, the gas in a line.
+const round = Math.round
+// One body broken into pieces: seeds in a unit ball, each piece what lies nearest to its seed. A piece is [seed, r(direction)], where r gives
+// the distance to its surface, the way that surface faces, and whether it is old crust or a fresh break.
+function broken(rnd, n, squash = 0.86) {
+  const seeds = []
+  while (seeds.length < n) {
+    const p = [rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1]
+    if (dot(p, p) < 0.8 && seeds.every((q) => hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 0.4))
+      seeds.push(p)
+  }
+  return seeds.map((s, k) => {
+    const walls = seeds
+      .filter((q) => q !== s)
+      .map((q) => {
+        const d = [q[0] - s[0], q[1] - s[1], q[2] - s[2]],
+          l = hypot(...d)
+        return [d.map((v) => v / l), l / 2]
+      })
+    // The faces are blended where they meet, so that an edge is a worn bevel and not a row of teeth
+    // The faces are blended where they meet, so that an edge is a worn bevel and not a row of teeth
+    const [x, y, z] = s,
+      ss = dot(s, s),
+      R = new Float64Array(walls.length)
+    return [
+      s,
+      ([a, b, c]) => {
+        const e = x * a + y * b + z * c,
+          out = sqrt(e * e - ss + 1) - e
+        let r0 = out
+        for (let i = 0; i < walls.length; i++) {
+          const [d, l] = walls[i],
+            f = a * d[0] + b * d[1] + c * d[2],
+            r = (R[i] = f > 0.05 ? l / f : 9)
+          if (r < r0) r0 = r
+        }
+        let w = 0,
+          crust = 0,
+          nx = 0,
+          ny = 0,
+          nz = 0
+        for (let i = 0; i <= walls.length; i++) {
+          const own = i === walls.length,
+            r = (own ? out : R[i]) - r0
+          if (r > 0.2) continue
+          const f = exp(-r * 26),
+            d = own ? [x + a * out, y + b * out, z + c * out] : walls[i][0]
+          w += f
+          if (own) crust = f
+          nx += d[0] * f
+          ny += d[1] * f
+          nz += d[2] * f
+        }
+        const r = r0 - Math.log(w) / 26,
+          l = 1 / hypot(nx, ny, nz)
+        return {
+          r,
+          n: [nx * l, ny * l, nz * l],
+          crust: crust / w > 0.5,
+          deep: hypot(x + a * r, y + b * r, z + c * r),
+        }
+      },
+    ]
+  })
+}
+// Puts a piece into a skin. at: where its middle goes, size: metres per unit, turn: a rotation of a vector. shade(p,n,crust,deep)
+function chip(skin, [s, reach], at, size, turn, shade, U = 20, V = 30) {
+  const nor = [],
+    k = s[0] * 9
+  skin.sheet(
+    U + 1,
+    V + 1,
+    (i, j) => {
+      const t = (i / U) * PI,
+        f = (-(j % V) / V) * TAU,
+        u = [sin(t) * cos(f), cos(t), sin(t) * sin(f)],
+        h = reach(u),
+        r =
+          h.r *
+          (1 +
+            0.05 * noise(u[0] * 4 + k, u[1] * 4 + u[2] * 3) +
+            0.02 * noise(u[0] * 13, u[1] * 13 + u[2] * 9)),
+        q = turn(u),
+        n = turn(h.n)
+      return [
+        at[0] + q[0] * r * size,
+        at[1] + q[1] * r * size,
+        at[2] + q[2] * r * size,
+        (j / V) * max(1, Math.round(size * 0.35)),
+        (i / U) * size * 0.2,
+        n,
+        h.crust,
+        h.deep,
+      ]
+    },
+    (p, n) =>
+      shade(
+        p,
+        [0, 1, 2].map((i) => n[i] * 0.35 + p[5][i] * 0.65),
+        p[6],
+        p[7]
+      ),
+    { wrap: true, out: () => at }
+  )
+}
+const turned = (a, b) => {
+  const c = cos(a),
+    s = sin(a),
+    d = cos(b),
+    e = sin(b)
+  return ([x, y, z]) => {
+    const X = c * x + s * z,
+      Z = c * z - s * x
+    return [X, d * y - e * Z, e * y + d * Z]
+  }
+}
+// The curtain that an impact throws up where there is no air: a cone of grains, every one on its own arc. at: [x,y,z,age]
+function curtains(at, sun, lit, shade) {
+  const N = 1500,
+    g = new T.BufferGeometry(),
+    rnd = random(77),
+    p = []
+  for (let i = 0; i < at.length * N; i++) p.push((i / N) | 0, rnd() * TAU, rnd())
+  g.setAttribute('position', new T.Float32BufferAttribute(p, 3))
+  const m = new T.Points(
+    g,
+    new T.ShaderMaterial({
+      ...premixed,
+      name: 'curtain',
+      uniforms: { uHit: { value: at }, sun: vec(sun), A: vec(shade), B: vec(lit) },
+      vertexShader: `uniform vec4 uHit[${at.length}];uniform vec3 sun,A,B;varying vec4 tint;
+      void main(){vec4 e=uHit[int(position.x+.5)];float a=e.w,f=position.y,r=position.z,q=fract(r*37.7),up=.78+.22*fract(r*91.3)+.06*sin(f*7.),v=(5.+17.*r)*(.85+.25*sin(f*11.+e.x));
+        vec3 d=vec3(cos(f)*cos(up),sin(up),sin(f)*cos(up)),w=e.xyz+d*(1.5+v*a)-vec3(0.,1.55*a*a,0.);float low=smoothstep(e.y-1.,e.y+1.2,w.y);
+        vec4 mvPosition=viewMatrix*vec4(w,1.);gl_Position=projectionMatrix*mvPosition;
+        tint=vec4(mix(A,B,.35+.65*smoothstep(-.6,.7,dot(vec3(cos(f),.3,sin(f)),sun))),(q>.93?.075:.30+.55*q)*smoothstep(0.,.08,a)*smoothstep(7.,2.5,a)*low*smoothstep(3.,14.,length(w-cameraPosition)));
+        gl_PointSize=a>7.?0.:min(q>.93?150.:16.,(q>.93?1.6+a*1.3:.10+.22*q*q+a*.035)*620.*projectionMatrix[1][1]/gl_Position.w);if(a>7.)gl_Position=vec4(2.,2.,2.,1.);}`,
+      fragmentShader:
+        'varying vec4 tint;void main(){vec2 c=gl_PointCoord*2.-1.;float r=dot(c,c);if(r>1.)discard;float k=tint.a*(1.-r)*(1.-r);gl_FragColor=vec4(pow(tint.rgb*(1.-.3*c.y),vec3(.4545))*k,k);}',
+    })
+  )
+  m.frustumCulled = false
+  m.name = 'puffs'
+  m.renderOrder = 7
+  m.userData.raw = true
+  return m
+}
+// Sunlight in floating ice crystals: the ring of 22 degrees around the sun, the two mock suns beside it, a pillar, and a glow along the horizon
+function halo(sun, power = 1) {
+  const h = unit(sun),
+    x = unit([-h[2], 0, h[0]]),
+    y = [-x[2] * h[1], x[2] * h[0] - x[0] * h[2], x[0] * h[1]],
+    g = new T.BufferGeometry(),
+    n = 12,
+    p = [],
+    u = [],
+    ix = []
+  for (let j = 0; j <= n; j++)
+    for (let i = 0; i <= n; i++) {
+      const a = ((i / n) * 2 - 1) * 1.05,
+        b = lerp(-0.35, 0.95, j / n)
+      p.push(...h.map((v, o) => v + x[o] * Math.tan(a * 0.9) + y[o] * Math.tan(b * 0.9)))
+      u.push(a, b)
+      if (i < n && j < n) {
+        const o = j * (n + 1) + i
+        ix.push(o, o + 1, o + n + 2, o, o + n + 2, o + n + 1)
+      }
+    }
+  g.setAttribute('position', new T.Float32BufferAttribute(p, 3))
+  g.setIndex(ix)
+  const m = new T.Mesh(
+    g,
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+      blending: T.AdditiveBlending,
+      uniforms: { h: vec(h), power: { value: power } },
+      vertexShader:
+        'varying vec3 d;void main(){d=position;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p.xyww;gl_Position.z*=.99998;}',
+      fragmentShader: `uniform vec3 h;uniform float power;varying vec3 d;void main(){vec3 v=normalize(d);float a=acos(clamp(dot(v,h),-1.,1.)),up=asin(v.y)-asin(h.y),side=abs(atan(v.x*h.z-v.z*h.x,v.x*h.x+v.z*h.z));
+      vec3 e=(vec3(a)-vec3(.379,.384,.390))/vec3(.022,.026,.031),ring=exp(-max(e,0.)*1.0)*smoothstep(-1.1,.1,e);
+      vec3 c=ring*(.20+.16*smoothstep(.1,.38,up))*vec3(1.,.93,.86);                                                                  // brighter at the top
+      vec3 q=(vec3(side)-vec3(.388,.394,.402))/vec3(.018,.024,.036);c+=exp(-max(q,0.)*1.1)*smoothstep(-1.3,.1,q)*exp(-up*up/.0011)*vec3(1.1,.92,.74)*.85;   // mock suns
+      c+=vec3(1.,.90,.74)*(.0045/(a*a+.0045)*.62+.13*exp(-a*3.4));                                                                   // glow
+      c+=vec3(1.,.84,.62)*exp(-side*side/.0009)*exp(-abs(up)*5.5)*.42;                                                               // pillar
+      c+=vec3(.95,.97,1.)*.10*exp(-up*up/.0005)*smoothstep(1.0,.3,side)*smoothstep(.02,.1,side);                                     // the band through both
+      c+=vec3(.60,.72,.92)*.10*exp(-max(v.y,0.)*7.)*smoothstep(1.1,.3,side);
+      gl_FragColor=vec4(pow(c*power*smoothstep(1.02,.6,side)*smoothstep(.93,.6,a),vec3(.7)),1.);}`,
+    })
+  )
+  m.frustumCulled = false
+  m.renderOrder = -1
+  m.name = 'halo'
+  m.userData.far = true
+  m.userData.raw = true
+  return m
+}
 function comet(sun, at) {
   const h = unit(at),
     k = dot(sun, h),
@@ -2501,6 +2697,343 @@ const worlds = {
       from,
       beam: 1.6,
       bend: 1 / 4200,
+    }
+  },
+
+  // Ananke: white frost under a very low sun, ice crystals in the sky around it, blue shadows as long as the hills allow.
+  // The parent body hangs in pieces over the basin, and stones from it come down beside the road.
+  shards(scene, c, time) {
+    const sun = unit(c.data.light.sun),
+      rnd = random(49),
+      [C0, C1] = c.data.chute,
+      tilt = [sun[0] * 0.9, sun[2] * 0.9]
+    const lit = (n, open = 1, k = 1) => {
+      const e = max(0, dot(n, sun)) ** 0.45,
+        l = ((19 * e) / (1 + 0.62 * e)) * open * k,
+        s = (0.55 + 0.45 * n[1]) * k
+      return [1.1 * l + 0.5 * s, 0.96 * l + 1.05 * s, 0.76 * l + 2.15 * s]
+    }
+    const pieces = broken(random(12), 15),
+      FROST = [1.0, 1.06, 1.14],
+      ROCK = [0.6, 0.43, 0.31]
+    // Frost lies on what faces up; breaks show the inside: pale stone outside, darker and browner towards the core
+    const inner = (p, deep) => {
+      const b = 0.75 + 0.35 * smooth(-0.3, 0.3, noise(deep * 9, p[0] * 0.02 + p[2] * 0.02))
+      return [0.78, 0.68, 0.57].map((v, i) => lerp([0.52, 0.3, 0.18][i], v, smooth(0.25, 0.85, deep)) * b)
+    }
+    // Banks of frost on both sides of the run: high outside the bends, low inside. Their heights go on a grid first, for the shadows
+    const step = 3.4,
+      count = Math.ceil((C1 - C0) / step),
+      turning = Array.from({ length: count + 1 }, (_, j) => {
+        const s = C0 + j * step,
+          a = c.at(s - 9),
+          b = c.at(s + 9)
+        return Math.atan2(sin(b.a - a.a), cos(b.a - a.a)) / 18
+      })
+    const bank = (j, q, t) => {
+      const s = C0 + j * step,
+        k = turning[j] * q,
+        H =
+          (7.0 + 300 * max(-0.01, -k) + 2.2 * noise(s * 0.05, q * 3) + 0.8 * noise(s * 0.21, q)) *
+          smooth(C0, C0 + 40, s) *
+          smooth(C1, C1 - 55, s),
+        foot = c.road.limit(s, q) + 2.2
+      return [
+        s,
+        q *
+          (foot +
+            7.6 * t ** 0.62 * (1 - 0.25 * smooth(0, 0.03, k)) +
+            0.8 * noise(s * 0.09, t * 2 + q * 5) * t),
+        c.at(s, q * foot).y - 0.7 + H * t ** 1.9,
+        H,
+      ]
+    }
+    const W = 300,
+      cell = 3,
+      gx = c.center.x - (W * cell) / 2,
+      gz = c.center.z - (W * cell) / 2,
+      top = new Float32Array(W * W).fill(-999),
+      box = [9e9, -9e9, 9e9, -9e9]
+    for (let j = 0; j <= count; j++)
+      for (const q of [-1, 1])
+        for (const t of [0.7, 1]) {
+          const [s, o, y] = bank(j, q, t),
+            p = c.at(s, o),
+            u = round((p.x - gx) / cell),
+            v = round((p.z - gz) / cell)
+          for (let a = -1; a < 2; a++)
+            for (let b = -1; b < 2; b++) {
+              const i = (v + a) * W + u + b
+              top[i] = max(top[i], y - (a || b ? 0.8 : 0))
+            }
+          box[0] = min(box[0], p.x - 5)
+          box[1] = max(box[1], p.x + 5)
+          box[2] = min(box[2], p.z - 5)
+          box[3] = max(box[3], p.z + 5)
+        }
+    const flat = hypot(sun[0], sun[2]),
+      far = [(sun[0] / flat) * 105, (sun[2] / flat) * 105],
+      shade = (x, y, z) => {
+        let k = 1
+        if (
+          max(x, x + far[0]) < box[0] ||
+          min(x, x + far[0]) > box[1] ||
+          max(z, z + far[1]) < box[2] ||
+          min(z, z + far[1]) > box[3]
+        )
+          return 1
+        for (let d = 5; d < 105 && k > 0; d += 3) {
+          const u = round((x + (sun[0] / flat) * d - gx) / cell),
+            v = round((z + (sun[2] / flat) * d - gz) / cell)
+          if (u < 0 || v < 0 || u >= W || v >= W) break
+          k = min(k, smooth(1.6, -0.6, top[v * W + u] - y - (d * sun[1]) / flat))
+        }
+        return k
+      }
+    const ground = land(c, {
+      sun,
+      sharp: 12,
+      n: 190,
+      material: stone(c, { tilt, rough: 0.6 }),
+      cover: (x, y, z) => shade(x, y, z),
+      rise: (x, z, d) => {
+        const r = fbm(x * 0.011 + 3, z * 0.011)
+        return (
+          15 * r +
+          smooth(60, 90, d) * 10 * max(0, r) +
+          1.5 * (1 - abs(noise(x * 0.05 + z * 0.03, z * 0.05 - x * 0.02)))
+        )
+      },
+      // Wind has never blown here: the frost is thin on the hills and thick in the hollows
+      paint: (x, y, z, n) => {
+        const bare = smooth(
+            0.12,
+            0.5,
+            fbm(x * 0.014 + 9, z * 0.014) + 0.35 * noise(x * 0.09, z * 0.09) + (1 - n[1]) * 2.4 + 0.02
+          ),
+          k = 0.92 + 0.14 * fbm(x * 0.06, z * 0.06)
+        return lit(n, 1, k).map((v, i) => v * lerp(FROST[i], ROCK[i] * 1.25, bare * 0.85))
+      },
+    })
+    const banks = new Skin()
+    for (const q of [-1, 1])
+      banks.sheet(
+        count + 1,
+        14,
+        (j, i_) => {
+          const i = q > 0 ? i_ : 13 - i_,
+            t = min(1, i / 9),
+            back = max(0, i - 9),
+            [s, o, y0, H] = bank(j, q, t),
+            p = c.at(s, o + q * back * back * 0.95),
+            low = ground.height(p.x, p.z) - 1
+          return [
+            p.x,
+            back ? lerp(max(y0 + H * (0.02 - 0.06 * back * back), low), low, back / 4) : y0,
+            p.z,
+            s / 9,
+            abs(o) / 9 + i * 0.05,
+            t,
+            back,
+            H,
+          ]
+        },
+        (p, n) => {
+          const ice = smooth(0.75, 0.2, p[5] + 0.35 * noise(p[3] * 2.3, p[1] * 0.3)) * (p[6] ? 0 : 1)
+          return lit(n, shade(p[0], p[1] + 0.6, p[2]), 1).map(
+            (v, i) => v * lerp(FROST[i], [0.7, 0.9, 1.08][i], ice) + [0.1, 0.24, 0.46][i] * ice * 0.7
+          )
+        },
+        { out: (p) => [p[0], p[1] - 50, p[2]] }
+      )
+    // Fragments: great ones along the way up, small ones everywhere
+    const rubble = new Skin(),
+      place = (x, z, r, sink = 0.25) => {
+        const at = [x, ground.height(x, z) + r * (0.62 - sink), z],
+          a = rnd() * TAU,
+          b = (rnd() - 0.5) * 2.4
+        chip(
+          rubble,
+          pieces[(rnd() * pieces.length) | 0],
+          at,
+          r * 2.0,
+          turned(a, b),
+          (p, n, crust, deep) => {
+            const f = smooth(0.35, 0.75, n[1] + 0.25 * noise(p[0] * 0.5, p[2] * 0.5))
+            return lit(n, 0.55 + 0.45 * smooth(-0.2, 0.6, (p[1] - at[1]) / r + 0.4), 1).map(
+              (v, i) => v * lerp(crust ? ROCK[i] : inner(p, deep)[i], FROST[i], f)
+            )
+          },
+          r > 5 ? 22 : r > 2 ? 12 : 8,
+          r > 5 ? 32 : r > 2 ? 16 : 11
+        )
+        ground.stamp(x, z, r * 0.95, r * 1.5)
+      }
+    for (const [s, o, r] of [
+      [1085, -28, 11],
+      [1120, 30, 14],
+      [1178, -33, 16],
+      [1290, 31, 13],
+      [1335, -30, 12],
+      [1392, 32, 17],
+      [1440, -34, 14],
+      [150, -46, 15],
+      [60, 44, 12],
+      [30, -60, 18],
+    ]) {
+      const p = c.at(s, o)
+      if (c.project(p.x, p.z).d > r + 12) place(p.x, p.z, r)
+    }
+    for (let k = 0; k < 95; k++) {
+      const s = rnd() * c.len,
+        p = c.at(s, (rnd() < 0.5 ? -1 : 1) * (19 + rnd() ** 1.7 * 85)),
+        r = 0.8 + rnd() ** 4 * 6
+      if (c.project(p.x, p.z).d > 14 + r * 1.6) place(p.x, p.z, r)
+    }
+    // The stones that come down
+    const from = unit([0.6, 0.52, 0.6]),
+      SPEED = 46,
+      LEAD = 4.2,
+      stones = c.data.falls.map(([s, o, r], k) => {
+        const p = c.at(s, o),
+          spin = { value: 0 },
+          sk = new Skin()
+        chip(
+          sk,
+          pieces[(k * 4 + 2) % pieces.length],
+          [0, 0, 0],
+          1.75,
+          (v) => v,
+          (q, n) => normal(n),
+          18,
+          28
+        )
+        const m = sk.mesh(
+          rock(c, 'body', faced(sun, [13, 10.4, 7.6], [0.45, 0.8, 1.5], 2, spin), {
+            options: { fog: false },
+            head: FACE,
+            body: [PALE, FACED],
+          }),
+          'moonlet'
+        )
+        m.matrixAutoUpdate = true
+        m.scale.setScalar(r)
+        m.userData.raw = true
+        scene.add(m)
+        return { m, spin, r, s, k, x: p.x, z: p.z, y: ground.height(p.x, p.z) + r * 0.35, born: -99 }
+      })
+    const hits = stones.map((o) => new T.Vector4(o.x, o.y, o.z, 99)),
+      moons = Array.from({ length: 6 }, () => new T.Vector4())
+    let last = 0
+    // The parent: its pieces a little apart, and what came loose drawn out on both sides
+    const sky = new Skin(),
+      mid = unit([0.66, 0.2, 0.72]),
+      FAR = 560,
+      R = 128,
+      side = unit([mid[2], 0, -mid[0]]),
+      up = [
+        mid[1] * side[2] - mid[2] * side[1],
+        mid[2] * side[0] - mid[0] * side[2],
+        mid[0] * side[1] - mid[1] * side[0],
+      ],
+      air = [0.01, 0.016, 0.03]
+    const tone = (p, n, crust, deep) => {
+      const l = max(0, dot(n, sun)) ** 0.8,
+        b = crust
+          ? [0.92, 0.84, 0.73]
+          : [0.8, 0.6, 0.42].map((v, i) => lerp([0.5, 0.2, 0.09][i], v, smooth(0.2, 0.8, deep)))
+      return b.map((v, i) => v * l * 1.15 + air[i])
+    }
+    for (const P of pieces) {
+      const s = P[0],
+        open = 1.2 + 0.75 * max(0, s[0] * side[0] + s[1] * side[1] + s[2] * side[2]),
+        at = mid.map((v, i) => v * FAR + s[i] * R * open + side[i] * R * 0.1 * s[0])
+      chip(sky, P, at, R * 0.965, turned(s[1] * 0.16, s[2] * 0.16), tone, 24, 36)
+    }
+    for (let k = 0; k < 150; k++) {
+      const f = (rnd() < 0.62 ? 1 : -1) * (0.55 + rnd() ** 1.6 * 3.1),
+        w = 0.1 + 0.07 * abs(f),
+        at = mid.map(
+          (v, i) =>
+            v * FAR +
+            side[i] * R * f +
+            up[i] * R * (0.42 * f * (f > 0 ? 0.5 : 0.35) + (rnd() + rnd() - 1) * w) +
+            v * (rnd() - 0.5) * 90
+        )
+      chip(
+        sky,
+        pieces[k % pieces.length],
+        at,
+        1.6 + rnd() ** 4 * 17,
+        turned(rnd() * 6, rnd() * 6),
+        tone,
+        5,
+        7
+      )
+    }
+    const parent = sky.mesh(
+      new T.ShaderMaterial({
+        vertexColors: true,
+        name: 'parent',
+        uniforms: { mid: vec(mid.map((v) => v * FAR)), sun: vec(sun.map((v) => v * 0.035)), R: { value: R } },
+        vertexShader: `uniform vec3 mid;uniform float R;varying vec3 k,q;void main(){k=color;q=(position-mid)/R;vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);gl_Position=p;gl_Position.z=p.w*(.9997+.00028*clamp((length(position)-300.)/500.,0.,1.));}`,
+        // Relief from the difference in height towards the sun: broad swells, craters, grain
+        fragmentShader: `uniform vec3 sun;varying vec3 k,q;
+        float h3(vec3 p){p=fract(p*.3183+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+        float n3(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}
+        float pit(vec3 p,float s){vec3 i=floor(p*s),f=fract(p*s)-.5;float d=length(f-.35*(vec3(h3(i),h3(i+7.),h3(i+13.))-.5))/(.16+.24*h3(i+3.));return d<1.?-(1.-d*d)+.35*smoothstep(.6,1.,d):.35*exp(-(d-1.)*6.);}
+        float up(vec3 p){return .9*n3(p*3.1)+.45*n3(p*7.3)+.22*n3(p*17.)+.11*n3(p*39.)+.20*pit(p,3.2)+.13*pit(p+3.,6.7);}
+        void main(){float a=up(q),d=a-up(q+sun);gl_FragColor=vec4(pow(max(k*clamp(1.+4.2*d,.05,2.4)*(.72+.34*a),0.),vec3(.4545)),1.);}`,
+      }),
+      'comet'
+    )
+    parent.frustumCulled = false
+    parent.userData.far = true
+    parent.userData.raw = true
+    const wall = banks.mesh(stone(c, { tilt, rough: 0.35 }), 'banks')
+    wall.userData.own = true
+    scene.add(
+      ground.mesh,
+      wall,
+      rubble.mesh(stone(c, { tilt: [0, 0], rough: 0.8 }), 'rock'),
+      parent,
+      curtains(hits, sun, [1.15, 0.98, 0.76], [0.22, 0.34, 0.58]),
+      halo(sun),
+      star(sun)
+    )
+    return {
+      ground,
+      day: [1.28, 1.1, 0.86],
+      dark: [0.115, 0.185, 0.325],
+      sun,
+      moons,
+      rim: [1.3, 1.0, 0.66, 1.2],
+      from: sun,
+      beam: 0.9,
+      bend: 1 / 3000,
+      tick(t, race) {
+        if (t < last) for (const o of stones) o.born = -99
+        last = t
+        for (const o of stones) {
+          // In a race each stone sets out when the player comes near; in the menu they simply follow one another
+          const go = race
+            ? race.player.s > o.s - 88 - LEAD * 40 && race.player.s < o.s + 200
+            : t % 26 > o.k * 2.2 && t % 26 < o.k * 2.2 + 1
+          if (go && o.born < 0) o.born = t
+          else if (!race && t % 26 < 0.5) o.born = -99
+          const a = o.born < 0 ? -1 : t - o.born,
+            b = o.born < 0 ? LEAD : max(0, LEAD - a),
+            d = b * SPEED,
+            h = hits[o.k]
+          o.m.visible = o.born >= 0
+          o.spin.value = o.k + (LEAD - b) * (0.5 + 0.1 * o.k)
+          o.m.rotation.y = o.spin.value
+          o.m.position.set(o.x + from[0] * d, o.y + from[1] * d, o.z + from[2] * d)
+          h.w = o.born < 0 || a < LEAD ? 99 : a - LEAD
+          if (o.m.visible) moons[o.k].set(o.m.position.x, o.m.position.y, o.m.position.z, o.r * 1.15)
+          else moons[o.k].set(0, -9999, 0, 0.001)
+        }
+      },
     }
   },
 
