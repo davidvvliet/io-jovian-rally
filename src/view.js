@@ -1,4 +1,3 @@
-import { survey } from './survey.js'
 import { Landmarks } from './landmarks.js'
 import * as T from 'three'
 import { angle, STEP } from './course.js'
@@ -11,7 +10,7 @@ import { volcanoes, buildVolcanoes } from './io.js'
 import { buildTrack, layTrack, glow, titleTrack } from './road.js'
 import { launcher } from './launch.js'
 import { Effects } from './effects.js'
-import { surfaceMaterial, scroll, release, variant, family } from './surface.js'
+import { surfaceMaterial, scroll } from './surface.js'
 import { bonusWorld } from './bonus.js'
 import { wonder, warm } from './wonders.js'
 
@@ -21,6 +20,7 @@ import { Shower } from './shower.js'
 import { Fracture } from './fracture.js'
 import { Blast } from './blast.js'
 import { Graphics } from './graphics.js'
+import { Looks } from './looks.js'
 import { KitView, JETS } from './kitview.js'
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -71,6 +71,7 @@ export class View {
     this.sky = new Sky(gl)
     this.post = new Post(gl)
     this.pixelCap = 3200000
+    this.looks = new Looks(this)
     this.graphics = new Graphics(this)
     this.cam = new T.PerspectiveCamera(54, 1, 0.126, 690)
     this.cam.rotation.order = 'YXZ'
@@ -138,8 +139,6 @@ export class View {
     this.landmarks?.dispose()
     this.landmarks = null
     drop(this.scene)
-    if (this.c?.id > 6 && this.c.id !== c.id) release(this.c.id)
-    if (c.id > 6 && this.c?.id !== c.id) variant(c.id, { seed: c.data.seed, ...c.data.look })
     const job = preview && this.readyIo?.course === c ? this.readyIo : null
     this.readyIo = null
     const scene = (this.scene = job?.scene ?? new T.Scene()),
@@ -150,24 +149,12 @@ export class View {
     this.cam.clearViewOffset()
     const id = c.id,
       s = c.surface
-    const fog = [0x813e30, 0x567e9f, 0x346676, 0x574355, 0x503f47, 0x655767, 0x3c4353, 0x744848]
-    const theme = [0x71372f, 0x628abe, 0x356778, 0x725066, 0x052034, 0x582113, 0x2e2338][s]
-    scene.fog = new T.Fog(
-      c.id > 6 ? fog[(c.data.seed >>> 18) % 8] : theme,
-      s === 4 ? 19 : 94,
-      s === 4 ? 167 : 474
-    )
-    if (id > 6) scene.fog.color.lerp(new T.Color(family(id).base), 0.44)
+    const theme = [0x71372f, 0x628abe, 0x356778, 0x725066, 0x052034, 0x582113, 0x2e2338][id] ?? 0x6f4c4e
+    scene.fog = new T.Fog(theme, s === 4 ? 19 : 94, s === 4 ? 167 : 474)
     this.noSky = !!stage?.scenery || id === 4 || c.data.sky === 'own'
     if (this.noSky) scene.background = scene.fog.color
     this.sky.planet.position.set(title ? 0.211 : 0.344, title ? 0.147 : 0.136, -1)
-    if (id >= 7 && id <= 10) {
-      // Keep the bright limb and storm clear of the start arch and station.
-      const a = c.at(-20).a + [0.36, 0.28, 0.26, 0.22][id - 7]
-      this.sky.planet.position.set(sin(a), [0.256, 0.249, 0.209, 0.197][id - 7], -cos(a))
-    }
-    if (c.data.aim && !title) this.sky.planet.position.set(...c.data.aim)
-    this.sky.setMoon([0, 1, 2, 3, 1, 0, 0][s], c.data.sat?.km ?? 0, title ? undefined : c.data.mood)
+    this.sky.setMoon([0, 1, 2, 3, 1, 0, 0][s])
     if (job) {
       this.cars = []
       scene.userData.course = c
@@ -653,6 +640,7 @@ export class View {
     }
     if (this.scenery.busy?.()) return // shaders still compiling: the menu keeps its last picture
     gl.info.reset()
+    this.looks.begin()
     gl.clear()
     scroll(dt)
     this.scenery(t)
@@ -668,27 +656,17 @@ export class View {
       // A slow trackside dolly. The selected route is the menu backdrop.
       const c = this.c
       this.panTime += dt
-      const s =
-        (c.data.view ?? [43, 129, 262, 92, 319, 13, 35][c.id] ?? 0.17 * c.len) + 17 * sin(this.panTime * 0.17)
+      const s = (c.data.view ?? [43, 129, 262, 92, 319, 13, 35][c.id]) + 17 * sin(this.panTime * 0.17)
       const p = c.at(s, -3),
         target = c.at(s + 26, 1.5)
       cam.position.set(p.x, p.y + 4.86, p.z)
       cam.fov = 58
       cam.lookAt(target.x, target.y + 1.3, target.z)
       cam.clearViewOffset()
-      if (c.id > 6 && !c.data.place) {
-        // The preview dolly stays on the road just before the station.
-        const q = survey(c),
-          eye = c.at(q.s - 29 + 5 * sin(this.panTime * 0.21), -q.side * 3)
-        cam.position.set(eye.x, Math.max(eye.y + 4.9, q.eyeFloor), eye.z)
-        cam.lookAt(q.x, q.y + 4.35, q.z)
-        cam.fov = 42
-        cam.setViewOffset(w, h, -0.17 * w, 0, w, h)
-      }
       cam.updateProjectionMatrix()
       this.scenery.before?.(this, t)
       if (!this.noSky) this.sky.draw(cam, t)
-      if (c.id < 7 || c.data.place) cam.setViewOffset(w, h, -0.145 * w, 0, w, h)
+      cam.setViewOffset(w, h, -0.145 * w, 0, w, h)
       this.track(t, null)
       this.landmarks?.update(t, cam)
     } else if (!race && this.shot) {
@@ -789,10 +767,14 @@ export class View {
       this.blast?.draw(cam, this.cars, [p, ...race.cars])
     }
     gl.render(scene, cam)
-    this.post.draw({
-      glow: race || this.preview ? ([0.75, 0.4, 1, 0.6, 1.1, 1.1, 1][this.c.id] ?? 0.8) : 1,
-      rush: race && !motion.matches ? this.boost : 0,
-    })
+    this.post.draw(
+      {
+        glow: race || this.preview ? ([0.75, 0.4, 1, 0.6, 1.1, 1.1, 1][this.c.id] ?? 0.8) : 1,
+        rush: race && !motion.matches ? this.boost : 0,
+      },
+      this.looks.flat
+    )
     this.kit?.seven.over()
+    this.looks.end()
   }
 }

@@ -3,7 +3,7 @@
 // draws lit spheres. Nothing here knows the rules.
 //   const v=new Voyage(gl,stars)   v.scenery is what view.load(...,stage) wants as stage.scenery: it draws nothing and frees the maps
 //   v.build(scene)                 v.mark(states)   0 shut, 1 next, 2 done, per stop
-//   v.fly(u)                       where on the line, 0 to 10; v.update(dt)   v.aim(cam,w,h,t)
+//   v.fly(u)                       where on the line, 0 to 8; v.update(dt)   v.aim(cam,w,h,t)
 import * as T from 'three'
 import { clamp, lerp, random, PI, TAU } from './mesh.js'
 import { belts } from './sky.js'
@@ -61,8 +61,8 @@ void main(){
   c=mix(c,vec3(.45,.43,.42),smoothstep(.80,.99,abs(lat))*.55);c=mix(vec3(dot(c,vec3(.3,.59,.11))),c,.86);
   gl_FragColor=vec4(clamp(c,0.,1.),1.);
 }`
-// kind: 0 captured rock, 1 Io, 2 Europa, 3 Ganymede, 4 Callisto. r() is the surface as a distance from the centre
-const GROUND = `varying vec2 vUv;uniform int kind,seed,pass_;uniform vec3 a,b;uniform float lump;${NOISE}
+// kind: 0 loose rock, 1 Io, 2 Europa, 3 Ganymede, 4 Callisto. r() is the surface as a distance from the centre
+export const GROUND = `varying vec2 vUv;uniform int kind,seed,pass_;uniform vec3 a,b;uniform float lump;${NOISE}
 vec2 pits(vec3 p,float f,int s,float many){
   vec3 q=p*f;ivec3 c=ivec3(floor(q));vec2 o=vec2(0.);
   for(int x=-1;x<2;x++)for(int y=-1;y<2;y++)for(int z=-1;z<2;z++){
@@ -179,7 +179,7 @@ const SPACE = {
     gl_FragColor=vec4(c,1.);
   }`,
 }
-// A line of light in the world, drawn with a width in pixels. along runs from 0 to 10 with the stops
+// A line of light in the world, drawn with a width in pixels. along runs from 0 to 8 with the stops
 const TRAIL = {
   vertexShader: `
   attribute vec3 ahead;attribute vec2 edge;varying vec2 vE;varying float vD;uniform vec2 view;uniform float px;
@@ -200,50 +200,14 @@ const GOLD = V(1, 0.66, 0.2),
   ICE = V(0.52, 0.74, 0.95)
 
 // What stands at each stop: [kind or map, radius, x, y, z from the hero, turn]
-const ROCKS = {
-  outer: [0.38, 0.33, 0.29, 0.55, 0.49, 0.43, 3],
-  red: [0.42, 0.28, 0.21, 0.58, 0.42, 0.32, 8],
-  grey: [0.42, 0.41, 0.4, 0.62, 0.6, 0.57, 14],
-  shard: [0.47, 0.41, 0.34, 0.67, 0.6, 0.5, 21],
-  tan: [0.5, 0.42, 0.33, 0.7, 0.62, 0.5, 33],
-  rust: [0.5, 0.27, 0.17, 0.69, 0.44, 0.3, 41],
-}
+const ROCKS = { rust: [0.5, 0.27, 0.17, 0.69, 0.44, 0.3, 41] }
 const BODIES = {
-  edge: [
-    ['outer', 1.32, 0, 0, 0, 0.4],
-    ['outer', 0.34, -3.1, 1.75, -5, 2],
-    ['grey', 0.24, 2.7, 1.9, -4, 1],
-    ['outer', 0.42, 2.9, -1.9, -9, 4],
-  ],
-  carme: [
-    ['red', 1.34, 0, 0, 0, 2.2],
-    ['red', 0.3, -3.0, -1.55, -4, 0.5],
-    ['red', 0.22, 2.5, 1.75, -3, 3],
-    ['outer', 0.36, -2.6, 2.1, -10, 1],
-  ],
+  callisto: [[4, 1.42, 0, 0, 0, 1.0]],
+  ganymede: [[3, 1.55, 0, 0, 0, 0.3]],
   europa: [[2, 1.5, 0, 0, 0, 0.9]],
-  ananke: [
-    ['grey', 1.28, 0, 0, 0, 5],
-    ['grey', 0.42, -3.0, 1.5, -6, 2],
-    ['outer', 0.26, 2.5, -1.6, -2.5, 1],
-    ['grey', 0.33, 3.1, 1.7, -9, 3],
-  ],
-  himalia: [
-    ['shard', 1.3, 0, 0, 0, 1.1],
-    ['shard', 0.55, 2.75, 1.35, -4, 4],
-    ['shard', 0.42, -2.9, -1.35, -5, 2.6],
-    ['shard', 0.3, -2.4, 1.95, -3, 0.4],
-    ['shard', 0.14, 1.2, 2.1, -1, 2],
-    ['shard', 0.11, -1.6, -2.0, 0.5, 3],
-    ['shard', 0.09, 2.1, -1.5, 1, 1],
-  ],
+  under: [],
   io: [[1, 1.5, 0, 0, 0, 2.25]],
-  wanderer: [
-    ['tan', 1.26, 0, 0, 0, 3.3],
-    ['grey', 0.4, -3.3, 1.2, -9, 2],
-    ['red', 0.34, 3.2, 1.8, -12, 1],
-    ['shard', 0.32, -2.7, -1.8, -7, 0.2],
-  ],
+  tube: [],
   galilean: [
     [3, 1.35, 0, 0, 0, 0.3],
     [1, 0.86, -3.15, 1.25, -5.5, 2.25],
@@ -251,48 +215,36 @@ const BODIES = {
     [4, 1.32, 3.6, -2.0, -8, 1.0],
   ],
   ring: [['rust', 0.95, 0.2, 0.1, 0, 1]],
-  inner: [
-    ['rust', 1.28, 0, 0, 0, 3.5],
-    ['tan', 0.55, -2.95, 1.5, -5, 1],
-    ['rust', 0.28, 2.6, 1.6, -3, 2],
-    ['rust', 0.36, 2.8, -1.7, -6, 4],
-  ],
   station: [],
 }
-export const ORDER = [
-  'edge',
-  'carme',
-  'europa',
-  'ananke',
-  'himalia',
-  'io',
-  'wanderer',
-  'galilean',
-  'ring',
-  'inner',
-  'station',
-]
+// A duel is fought over the moon of the stop before it: the same globe, closer and from its other side
+const CLOSER = { under: 2.7, tube: 2.15 },
+  IN = V(0.38, -0.48, 3.68)
+export const ORDER = ['callisto', 'ganymede', 'europa', 'under', 'io', 'tube', 'galilean', 'ring', 'station']
 const LAST = ORDER.length - 1,
+  RING = ORDER.indexOf('ring'),
+  CUP = ORDER.indexOf('galilean'),
   STEP = 50,
   HERO = V(0.45, -0.62, -8.9)
-//          Jupiter: half its angle in degrees, then where its centre stands, degrees right and up
+// Jupiter: half its angle in degrees, as wide as it really stands over each of the four, then where its centre stands, degrees right and up
 const JOVE = [
-  [1.6, 11.5, 7.4],
-  [2.1, 11.7, 7.4],
-  [2.8, 12, 7.3],
+  [2.2, 11.7, 7.4],
   [3.8, 12.3, 7.1],
-  [5.1, 12.6, 6.8],
+  [6.1, 12.8, 6.5],
   [6.8, 13, 6.3],
-  [8.9, 13.4, 5.6],
-  [11.6, 14, 4.6],
-  [15, 15, 3.2],
+  [9.8, 13.5, 5.3],
+  [11, 13.9, 4.8],
+  [14, 14.8, 3.6],
   [19, 16.5, 1],
   [24, 18.5, -3],
 ]
 // The way leads up and to the right, winding a little, so the next stops always stand clear above the one in front
-const PLACE = ORDER.map((_, j) =>
-  V(j * 7.2 + 4.6 * sin(j * 2.1 + 0.3), j * 10.2 + 2.2 * cos(j * 1.7), -j * STEP)
-)
+const PLACE = ORDER.map((name, i) => {
+  const near = CLOSER[name],
+    j = i - (near ? 1 : 0) - ORDER.slice(0, i - (near ? 1 : 0)).filter((n) => CLOSER[n]).length,
+    p = V(j * 7.2 + 4.6 * sin(j * 2.1 + 0.3), j * 10.2 + 2.2 * cos(j * 1.7), -j * STEP)
+  return near ? p.sub(IN) : p
+})
 const path = new T.CatmullRomCurve3(
   PLACE.map((p) => p.clone()),
   false,
@@ -303,6 +255,16 @@ const table = (list, u, k) => {
     f = clamp(u - i)
   return lerp(list[i][k], list[i + 1][k], f * f * (3 - 2 * f))
 }
+// Draws one map over the whole of a render target
+export const painter = (fragmentShader, uniforms) =>
+  new T.ShaderMaterial({
+    vertexShader: BAKE,
+    fragmentShader,
+    uniforms,
+    depthTest: false,
+    depthWrite: false,
+    blending: T.NoBlending,
+  })
 
 export class Voyage {
   constructor(gl, stars) {
@@ -328,14 +290,7 @@ export class Voyage {
         anisotropy: 4,
       })
     const quad = (this.quad ??= new T.Mesh(new T.PlaneGeometry(2, 2))),
-      mat = new T.ShaderMaterial({
-        vertexShader: BAKE,
-        fragmentShader,
-        uniforms,
-        depthTest: false,
-        depthWrite: false,
-        blending: T.NoBlending,
-      })
+      mat = painter(fragmentShader, uniforms)
     const s = new T.Scene(),
       was = gl.getRenderTarget()
     quad.material = mat
@@ -368,19 +323,34 @@ export class Voyage {
     strip.dispose()
     return this.clouds
   }
-  // Two maps a body. A rock map serves several moons, turned and tinted differently by its place in the light
+  // Two maps a body: the colours, with the height in alpha, and the slopes
+  dress(id, pass) {
+    const q = ROCKS[id]
+    return {
+      kind: { value: q ? 0 : id },
+      seed: { value: q ? q[6] : 1 },
+      pass_: { value: pass },
+      a: { value: V(...(q || [1, 1, 1])) },
+      b: { value: V(...(q ? q.slice(3) : [1, 1, 1])) },
+      lump: { value: 1 },
+    }
+  }
   ground(id) {
-    if (this.maps[id]) return this.maps[id]
-    const q = ROCKS[id],
-      u = (pass) => ({
-        kind: { value: q ? 0 : id },
-        seed: { value: q ? q[6] : 1 },
-        pass_: { value: pass },
-        a: { value: V(...(q || [1, 1, 1])) },
-        b: { value: V(...(q ? q.slice(3) : [1, 1, 1])) },
-        lump: { value: 1 },
+    return (this.maps[id] ??= [0, 1].map((p) => this.bake(GROUND, this.dress(id, p), 1024, 512)))
+  }
+  giant(sun) {
+    return new T.Mesh(
+      new T.SphereGeometry(1, 160, 96),
+      new T.ShaderMaterial({
+        ...PLANET,
+        uniforms: {
+          map: { value: this.jupiter() },
+          sun: { value: sun },
+          drift: { value: 0 },
+          gain: { value: 1 },
+        },
       })
-    return (this.maps[id] = [0, 1].map((p) => this.bake(GROUND, u(p), 1024, 512)))
+    )
   }
   body(parent, id, r) {
     const sphere = (this.sphere ??= new T.SphereGeometry(1, 144, 72))
@@ -405,7 +375,7 @@ export class Voyage {
     m.visible = false
     m.frustumCulled = false
     parent.add(m)
-    m.userData = { id, ready: false }
+    m.userData = { id, r, ready: false }
     return m
   }
   line(points, along, ring) {
@@ -483,18 +453,12 @@ export class Voyage {
     this.sky.renderOrder = -10
     this.sky.frustumCulled = false
     scene.add(this.sky)
-    this.planet = new T.Mesh(
-      new T.SphereGeometry(1, 160, 96),
-      new T.ShaderMaterial({
-        ...PLANET,
-        uniforms: { map: { value: null }, sun: { value: SUN }, drift: { value: 0 }, gain: { value: 1 } },
-      })
-    )
+    this.planet = this.giant(SUN)
     this.planet.renderOrder = -9
     this.planet.frustumCulled = false
     this.planet.material.depthWrite = false
     scene.add(this.planet)
-    const curve = path.getPoints(660)
+    const curve = path.getPoints(66 * LAST)
     this.trail = this.line(
       curve.map((p, i) => {
         const f = (i / 66) % 1
@@ -515,15 +479,18 @@ export class Voyage {
           })
           return m
         })
-      const R = name === 'ring' ? 1.75 : name === 'station' ? 0 : BODIES[name][0][1] * 1.42,
+      const near = CLOSER[name],
+        hero = BODIES[ORDER[j - (near ? 1 : 0)]][0],
+        R = name === 'ring' ? 1.75 : name === 'station' ? 0 : hero[1] * (near ? 1.17 : 1.42),
         loop = []
+      const heart = near ? PLACE[j - 1] : at
       for (let i = 0; i <= 96; i++) {
         const a = (i / 96) * TAU,
           p = V(cos(a) * R, sin(a) * R * 0.22, sin(a) * R).applyAxisAngle(
             V(0, 0, 1),
             -0.32 + 0.2 * sin(j * 2.3)
           )
-        loop.push(p.add(at))
+        loop.push(p.add(heart))
       }
       return { at, moons, ring: R ? this.line(loop, (i) => 0, true) : null }
     })
@@ -533,7 +500,6 @@ export class Voyage {
     this.station.set({ night: 0.42 })
     // Loose stones along the ring of Jupiter
     this.stones(scene)
-    this.rest = [this.jupiterNow()]
   }
   stones(scene) {
     const r = random(77),
@@ -541,7 +507,7 @@ export class Voyage {
       geo = new T.IcosahedronGeometry(1, 4),
       p = geo.attributes.position,
       N = geo.attributes.normal,
-      c = PLACE[8]
+      c = PLACE[RING]
     const dent = (v) => {
       const k =
         1 +
@@ -597,9 +563,6 @@ export class Voyage {
     scene.add(m)
     this.belt = m
   }
-  jupiterNow() {
-    this.planet.material.uniforms.map.value = this.jupiter()
-  }
   // state per stop: 0 shut, 1 next, 2 done
   mark(states) {
     this.states = states
@@ -607,7 +570,7 @@ export class Voyage {
       if (s.ring) {
         const u = s.ring.material.uniforms
         u.past.value.copy(states[i] === 2 ? GOLD : ICE)
-        u.dim.value = [0.1, 0.62, 0.75][states[i]]
+        s.dim = [0.1, 0.62, 0.75][states[i]]
       }
     })
     const n = states.findIndex((s) => s !== 2)
@@ -681,13 +644,25 @@ export class Voyage {
           d.ready = m.visible = true
         }
         if (!d.ready) continue
-        m.visible =
-          cam.position.z + 8 > m.position.z && (m === this.stops[i].moons[0] || Math.abs(i - u) < 1.7)
-        m.rotation.set(d.tilt, d.yaw + d.rate * this.time * sway, 0)
+        // The four of the cup are the moons one has just been to: they come up on the way there, so nobody ever sees a moon twice
+        const here = i === CUP ? smooth(1 - Math.abs(i - u), 0.05, 0.6) : 1
+        m.visible = here > 0 && cam.position.z + 8 > m.position.z
+        m.scale.setScalar(d.r * here)
+        m.rotation.set(
+          d.tilt,
+          d.yaw + (CLOSER[ORDER[i + 1]] ?? 0) * smooth(u, i, i + 1) + d.rate * this.time * sway,
+          0
+        )
         m.updateMatrix()
         m.material.uniforms.spin.value.getNormalMatrix(m.matrix)
       }
-    this.belt.visible = Math.abs(u - 8) < 2.2
+    this.stops.forEach((s, i) => {
+      if (s.ring)
+        s.ring.material.uniforms.dim.value =
+          s.dim *
+          (CLOSER[ORDER[i]] || CLOSER[ORDER[i + 1]] || i === CUP ? smooth(1 - Math.abs(i - u), 0, 0.7) : 1)
+    })
+    this.belt.visible = Math.abs(u - RING) < 2.2
     this.station.root.visible = u > LAST - 3
     if (this.station.root.visible) this.station.update(this.time, sway * 0.11)
   }

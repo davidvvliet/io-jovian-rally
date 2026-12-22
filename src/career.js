@@ -1,14 +1,16 @@
-// The career: eleven stops on the way in from the dark outer edge to Jupiter. No story, no lives. First the rules, the save and
+// The career: nine stops on the way in from the outermost moon to Jupiter. No story, no lives. First the rules, the save and
 // the numbers, which node can test; then the screen, class Career, which flies through voyage.js.
-//   STOPS[i]              {id, name, cup | duel | final, body}; body names the view in voyage.js
-//   passed(prefs,i)       has this stop been won. here(prefs): the next one to win, 11 when all are
+//   STOPS[i]              {id, name, course | cup, duel | final}. voyage.js knows the view by the same id
+//   passed(prefs,i)       has this stop been won. here(prefs): the next one to win, 9 when all are
+//   opens(id)             the duel that opens a bonus run, or -1. unlocked(prefs,id): may this course be raced outside the career
 //   spec(prefs,i,...)     what host.play() needs to run it
 //   settle(prefs,i,res)   writes a result down, true when it counted
-//   complete(prefs)       {all,career,cups,medals} in per cent
+//   complete(prefs)       {all,career,cup,medals} in per cent
 //   slide(race), tally(prefs,race,kart)   the few numbers the credits are made of
-// Cups already on the shelf count. Only a won duel and the final are new in the save: prefs.career={won:[ids]}
-import { CUPS, cupPlace, trophy } from './cups.js'
-import { Course, moons, STEP } from './course.js'
+// A cup already on the shelf counts. The other stops are in the save as prefs.career={won:[ids]}
+import { CUP, trophy } from './cups.js'
+import { globe } from './globes.js'
+import { Course, moons, COURSES, JUNIPER, STEP, title, sub } from './course.js'
 import { DRIVERS } from './rivals.js'
 import { KARTS, player } from './karts.js'
 import { diagram, el, icon, key, place } from './ui.js'
@@ -21,19 +23,8 @@ import { career as cue, ending } from './score.js'
 import { liveries, mix, worn } from './liveries.js'
 export { meet } from './karts.js'
 
-const cup = (id, body, line) => ({
-  id,
-  get cup() {
-    return CUPS.find((c) => c.id === id)
-  },
-  get name() {
-    return this.cup.name
-  },
-  need: 3,
-  body,
-  line,
-})
-const duel = (id, course, rival, body, line) => ({
+const race = (id, course, kart, line) => ({ id, course, kart, name: moons[course].name, need: 3, line })
+const duel = (id, course, rival, line) => ({
   id,
   duel: true,
   course,
@@ -48,37 +39,42 @@ const duel = (id, course, rival, body, line) => ({
     return this.driver.name
   },
   need: 1,
-  body,
   line,
 })
 export const STOPS = [
-  cup('pasiphae', 'edge', 'Nothing past here but the dark. Everybody starts somewhere.'),
-  cup('carme', 'carme', 'Dark red rock, caught and never let go.'),
-  duel('under', 4, 0, 'europa', 'Clean lines, no mistakes. Waits for yours.'),
-  cup('ananke', 'ananke', 'They run the wrong way round. So will you.'),
-  cup('himalia', 'himalia', 'One asteroid, broken up long ago. These are the pieces.'),
-  duel('tube', 5, 1, 'io', 'All throttle. Never lifts, not even for lava.'),
-  cup('wanderer', 'wanderer', 'Four loners, each on an orbit of its own.'),
-  cup('galilean', 'galilean', 'The great moons. Three laps each, and everyone is watching.'),
-  duel('ring', 6, 3, 'ring', 'Drives sideways where there is nothing to fall on.'),
-  cup('inner', 'inner', 'So close that Jupiter fills the sky.'),
+  race('callisto', 3, 1, 'The oldest ground there is. Everybody starts somewhere.'),
+  race('ganymede', 2, 2, 'Bigger than Mercury, with lights of its own in the sky.'),
+  race('europa', 1, 3, 'Bright ice, and a whole ocean under it.'),
+  duel('under', 4, 0, 'Clean lines, no mistakes. Waits for yours.'),
+  race('io', 0, 4, 'Four hundred volcanoes, and Jupiter never lets go.'),
+  duel('tube', 5, 1, 'All throttle. Never lifts, not even for lava.'),
+  {
+    id: 'galilean',
+    cup: CUP,
+    name: CUP.name,
+    kart: 5,
+    need: 3,
+    line: 'All four moons in a row, and everyone is watching.',
+  },
+  duel('ring', 6, 3, 'Drives sideways where there is nothing to fall on.'),
   {
     id: 'final',
     final: true,
+    course: JUNIPER,
     name: 'Juniper Heights',
     need: 1,
-    body: 'station',
     line: 'Three laps through quiet streets. Night falls on the last.',
-    get course() {
-      const k = moons.findIndex((m) => m.place === 'juniper')
-      return k < 0 ? 6 : k
-    },
   },
 ]
 const book = (prefs) => (prefs.career ??= { won: [] })
 export function passed(prefs, i) {
   const s = STOPS[i]
-  return s.cup ? trophy(prefs, s.cup) > 0 : !!prefs.career?.won.includes(s.id)
+  return s.cup ? trophy(prefs) > 0 : !!prefs.career?.won.includes(s.id)
+}
+export const opens = (id) => STOPS.findIndex((s) => s.duel && s.course === id)
+export const unlocked = (prefs, id) => {
+  const i = opens(id)
+  return i < 0 || !!prefs.open?.includes(id) || won(prefs, id) > 0 || passed(prefs, i)
 }
 export function here(prefs) {
   let i = 0
@@ -97,26 +93,26 @@ export function settle(prefs, i, result) {
     c = book(prefs)
   if (!s.cup && result?.won && !c.won.includes(s.id)) {
     c.won.push(s.id)
-    for (let k = 0; k < KARTS.length; k++) (prefs.seen ??= []).push(k + '-' + s.id) // the career screen says so itself, news() need not
+    // The career screen says what it brings, so news() need not
+    prefs.seen = [
+      ...(prefs.seen ?? []),
+      ...(s.kart ? [s.kart + '-heritage'] : KARTS.map((_, k) => k + '-' + s.id)),
+    ]
   }
   return passed(prefs, i)
 }
 // A cup won on a hard level counts for the easier ones too. Gold is all a medal has to be
 export function complete(prefs) {
   const career = STOPS.filter((_, i) => passed(prefs, i)).length / STOPS.length
-  let cups = 0
-  for (const c of CUPS) {
-    let top = 0
-    for (let l = 0; l < 4; l++) if (cupPlace(prefs, c, l) === 1) top = l + 1
-    cups += top / 4 / CUPS.length
-  }
+  let cup = 0
+  for (let l = 0; l < 4; l++) if (prefs.cups?.[l] === 1) cup = (l + 1) / 4
   let medals = 0
-  moons.forEach((_, i) => (medals += Math.min(3, prefs.medals?.[i] || 0) / 3 / moons.length))
-  const all = 40 * career + 30 * cups + 30 * medals
+  for (const i of COURSES) medals += Math.min(3, won(prefs, i)) / 3 / COURSES.length
+  const all = 40 * career + 20 * cup + 40 * medals
   return {
     all: all >= 99.999 ? 100 : Math.min(99, Math.floor(all + 1e-6)),
     career: Math.round(career * 100),
-    cups: Math.round(cups * 100),
+    cup: Math.round(cup * 100),
     medals: Math.round(medals * 100),
   }
 }
@@ -212,14 +208,14 @@ const CSS = `
 .cLegs{display:grid;grid-template-columns:repeat(4,1fr);gap:.55rem;width:100%}
 .cLegs div,.cMap,.career .choice button,.cArrow,.career .action.shut{background:linear-gradient(170deg,#ffffff2e,#ffffff08 30%,#0000 55%,#00000070),var(--steel),#454b55;border:.14rem solid;border-color:#a9b2be #6c7580 #23272e #7f8893;box-shadow:inset 0 .1rem #ffffff3d,inset 0 -.12rem .2rem #0008,0 .45rem 1.1rem #000a}
 .cLegs div,.cFace,.cMap{position:relative;border-radius:.45rem}.cFace{border:.14rem solid;border-color:#a9b2be #6c7580 #23272e #7f8893;box-shadow:0 .45rem 1.1rem #000a}
-.cLegs div:before,.cMap:before{content:"";position:absolute;inset:.42rem .42rem auto;height:7.9rem;border-radius:.3rem;background:linear-gradient(#0a0d13,#1a2029);box-shadow:inset 0 .22rem .5rem #000d,0 1px #ffffff38}.cMap:before{height:auto;bottom:.42rem}.cLegs svg,.cMap svg{position:relative}
+.cLegs div:before,.cMap:before{content:"";position:absolute;inset:.42rem .42rem auto;height:7.9rem;border-radius:.3rem;background:linear-gradient(#0a0d13,#1a2029);box-shadow:inset 0 .22rem .5rem #000d,0 1px #ffffff38}.cMap:before{height:auto;bottom:.42rem}.cLegs .globe,.cMap svg{position:relative}
 #menu:has(.reel){background:none}.reel{position:absolute;inset:0;pointer-events:none}.reel:before{content:"";position:absolute;inset:0;background:linear-gradient(92deg,#04081adb 0%,#090b2080 27%,transparent 49%),linear-gradient(0deg,#050817a6,transparent 19%);opacity:0;transition:opacity 2.5s}.reel:has(.logo):before,.reel:has(.count):before{opacity:1}
 .reel .count{position:absolute;left:max(7.6vw,(100vw - 152rem)/2);top:50%;transform:translateY(-50%);animation:cUp .5s cubic-bezier(.2,.8,.2,1)}.reel .count .head{font-size:2.5rem;margin:0 0 .4rem .4rem}.reel .count h1{margin:0;line-height:.95;white-space:nowrap;text-shadow:0 .5rem .1rem #0009,0 0 5rem #000b}
 .reel .logo{animation:cIn 1.6s ease-out both}.home.after .menuList,#menu:has(.home.after) .footer{animation:cIn 1.8s .3s ease-out both}@keyframes cUp{from{opacity:0;transform:translate(-3rem,-50%)}}@keyframes cIn{from{opacity:0}}
 @media(max-aspect-ratio:1.15){.reel .count{top:auto;bottom:12%}}
 .career .choice button:hover,.cArrow:hover{color:var(--gold);border-top-color:#ffdf8c}.career .action.shut{color:#0f1216;text-shadow:0 1px #ffffff59;filter:none;background:linear-gradient(170deg,#ffffff66,#ffffff1f 40%,#0000 55%,#0005),var(--steel),#8b929c}
 .cLegs div{padding:1rem .3rem .7rem;text-align:center;font:1.16rem Rally;letter-spacing:.03em;white-space:nowrap}
-.cLegs svg:first-child{display:block;width:6.4rem;height:6.4rem;margin:0 auto 1.15rem}
+.cLegs .globe{display:block;width:6.4rem;height:6.4rem;margin:0 auto 1.15rem}
 .cLegs .coin{position:absolute;right:.4rem;top:.4rem;width:1.9rem;height:1.9rem}
 .cFace{width:12.6rem;flex:none;overflow:hidden;background:radial-gradient(circle at 34% 24%,var(--team),#0b1020 74%)}
 .cFace img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
@@ -233,8 +229,8 @@ const CSS = `
 .cGoal small{font:1.18rem Rally;letter-spacing:.1em;text-transform:uppercase;color:var(--gold);width:8.2rem;flex:none}
 .cGoal .got{color:#ffd45e}.cGoal svg{width:1.7rem;height:1.7rem;margin-right:.5rem;color:#ffd45e}
 .career .choice{padding:.5rem 0 .8rem}.career .choice button{height:3.3rem}.career .action{width:30rem}.cActs{display:flex;gap:1.4rem}.cActs .action+.action{width:16rem;font-size:1.5rem}
-.cRail{position:absolute;left:max(6.9vw,calc(env(safe-area-inset-left) + 2rem));right:29rem;bottom:8.3rem;height:6rem;display:grid;grid-template-columns:repeat(11,1fr);align-items:center;justify-items:center}
-.cBar{position:absolute;left:calc(100%/22);right:calc(100%/22);top:calc(50% - .42rem);height:.84rem;border-radius:.42rem;background:linear-gradient(#f2f6fa,#97a3b2 34%,#2d3541 52%,#6c7886 80%,#aeb9c6);box-shadow:0 .3rem .7rem #000a}
+.cRail{position:absolute;left:max(6.9vw,calc(env(safe-area-inset-left) + 2rem));right:29rem;bottom:8.3rem;height:6rem;display:grid;grid-template-columns:repeat(9,1fr);align-items:center;justify-items:center}
+.cBar{position:absolute;left:calc(100%/18);right:calc(100%/18);top:calc(50% - .42rem);height:.84rem;border-radius:.42rem;background:linear-gradient(#f2f6fa,#97a3b2 34%,#2d3541 52%,#6c7886 80%,#aeb9c6);box-shadow:0 .3rem .7rem #000a}
 .cBar i{position:absolute;left:0;top:0;bottom:0;border-radius:inherit;background:linear-gradient(#fffbe0,#ffd65c 34%,#a35a08 52%,#ef9d1c 80%,#ffdc7d);box-shadow:0 0 1rem #ffab2a8c;transition:width 1.2s cubic-bezier(.3,.1,.2,1)}
 .cRail button{position:relative;width:5.1rem;height:5.1rem;border-radius:50%;background:conic-gradient(from 215deg,#fdfeff,#8b96a6 9%,#2b3340 21%,#a5b0bf 33%,#fff 42%,#67727f 54%,#1c222c 66%,#b9c4d1 80%,#fdfeff);box-shadow:0 .5rem 1rem #000a;transition:transform .22s cubic-bezier(.2,1.5,.4,1),filter .2s}
 .cRail button:before{content:"";position:absolute;inset:.48rem;border-radius:50%;background:radial-gradient(circle at 36% 26%,#34415f,#0a1020 72%);box-shadow:inset 0 .3rem .6rem #000c,0 0 0 1px #05080f}
@@ -270,7 +266,7 @@ const CSS = `
  .cCheer{left:50%;top:12%}
 }
 @media(max-height:520px) and (min-aspect-ratio:1.151){
- .cPane{top:40%;width:46rem}.cPane h1,.cPane h1.long{font-size:4.1rem;margin-bottom:.6rem}.cLine{display:none}.cCard{min-height:8.4rem;margin-bottom:.8rem}.cLegs svg:first-child{width:4.6rem;height:4.6rem;margin-bottom:.8rem}.cLegs div:before{height:5.5rem;inset:.3rem .3rem auto}.cLegs div{padding:.6rem .4rem .5rem}.cFace{width:9rem}.cMap{padding:.4rem}.cMap svg{width:8rem;height:7rem}
+ .cPane{top:40%;width:46rem}.cPane h1,.cPane h1.long{font-size:4.1rem;margin-bottom:.6rem}.cLine{display:none}.cCard{min-height:8.4rem;margin-bottom:.8rem}.cLegs .globe{width:4.6rem;height:4.6rem;margin-bottom:.8rem}.cLegs div:before{height:5.5rem;inset:.3rem .3rem auto}.cLegs div{padding:.6rem .4rem .5rem}.cFace{width:9rem}.cMap{padding:.4rem}.cMap svg{width:8rem;height:7rem}
  .cGoal{padding:.5rem 0}.cGoal.prize{display:none}.career .choice{padding:.3rem 0 .5rem}.career .action{min-height:max(44px,4.6rem)}
  .cRail{bottom:5.6rem;height:5rem}.cSum{bottom:5rem}.career .footer{bottom:1.6rem}
 }
@@ -299,13 +295,13 @@ const faces = new Map(),
   METALS = ['', 'bronze', 'silver', 'gold']
 const sketches = new Map(),
   sketch = (id) => sketches.get(id) ?? sketches.set(id, diagram(new Course(id))).get(id)
-const span = (s) => (s.final ? 'Three laps' : 'One lap')
+const span = (s) => (s.duel ? 'One lap' : 'Three laps')
 const prize = (s) =>
-  s.cup
-    ? 'A trophy for the shelf'
-    : s.duel
-      ? s.driver.name.split(' ')[1] + "'s helmet, for any kart"
-      : 'The night paint, and the way home'
+  s.duel
+    ? title(s.course) + ', and ' + s.driver.name.split(' ')[1] + "'s helmet"
+    : s.final
+      ? 'The night paint, and the way home'
+      : (s.cup ? 'The trophy, and ' : '') + KARTS[s.kart].name + ' in heritage paint'
 
 export class Career {
   constructor(host) {
@@ -333,7 +329,7 @@ export class Career {
       n = here(prefs)
     return STOPS.map((_, i) => (i < n ? 2 : i === n ? 1 : 0))
   }
-  open(cheer) {
+  open(cheer, at) {
     const { view, prefs } = this.host
     if (!this.styled) {
       this.styled = document.createElement('style')
@@ -346,7 +342,9 @@ export class Career {
     this.clock = 0
     const next = Math.min(here(prefs), STOPS.length - 1)
     this.at =
-      cheer ?? (this.at !== null && passed(prefs, this.at) && this.at < next && this.replay ? this.at : next)
+      cheer ??
+      at ??
+      (this.at !== null && passed(prefs, this.at) && this.at < next && this.replay ? this.at : next)
     this.replay = false
     const v = (this.voyage = new Voyage(view.gl, view.sky.dome.material.uniforms.stars.value)),
       stage = (scene) => v.build(scene)
@@ -416,16 +414,17 @@ export class Career {
       { prefs } = this.host
     this.cheer = { until: this.clock + (calm() ? 1.8 : 3), next: Math.min(here(prefs), STOPS.length - 1) }
     const pic = s.cup
-      ? this.face(METALS[trophy(prefs, s.cup)])
+      ? this.face(METALS[trophy(prefs)])
       : s.duel
         ? this.face(this.rider(s))
-        : this.face('gold')
+        : s.final
+          ? this.face('gold')
+          : ''
     const box = document.createElement('div')
     box.className = 'cCheer'
     box.innerHTML =
-      '<img src="' +
-      pic +
-      '" alt=""><h2>' +
+      (pic ? '<img src="' + pic + '" alt="">' : globe(s.course)) +
+      '<h2>' +
       (s.duel ? s.driver.name + ' beaten' : s.name + ' cleared') +
       '</h2><p>' +
       prize(s) +
@@ -491,7 +490,7 @@ export class Career {
     if (!row.length) return
     STOPS.forEach((s, i) => {
       const b = row[i],
-        p = s.cup ? trophy(prefs, s.cup) : 0,
+        p = s.cup ? trophy(prefs) : 0,
         f = s.duel && faces.get(this.rider(s))
       b.className =
         ['shut', 'next', 'done'][state[i]] +
@@ -505,9 +504,9 @@ export class Career {
           ? f
             ? '<img src="' + f + '" alt="">'
             : icon('flag')
-          : icon('home')
+          : globe(s.course)
     })
-    el('menu').querySelector('.cBar i').style.width = (n < 0 ? 100 : n * 10) + '%'
+    el('menu').querySelector('.cBar i').style.width = (n < 0 ? 100 : (n / (STOPS.length - 1)) * 100) + '%'
   }
   fill(swap) {
     const root = el('menu').querySelector('.career'),
@@ -518,14 +517,13 @@ export class Career {
       done = states[i] === 2,
       q = complete(prefs)
     if (!root) return
-    const best = s.cup && cupPlace(prefs, s.cup, prefs.level),
+    const best = s.cup && prefs.cups?.[prefs.level],
       kart = s.duel && KARTS[this.rider(s)]
     const card = s.cup
       ? '<div class="cLegs">' +
         s.cup.courses
           .map(
-            (id) =>
-              '<div>' + sketch(id) + moons[id].name + (won(prefs, id) ? coin(won(prefs, id)) : '') + '</div>'
+            (id) => '<div>' + globe(id) + title(id) + (won(prefs, id) ? coin(won(prefs, id)) : '') + '</div>'
           )
           .join('') +
         '</div>'
@@ -541,15 +539,19 @@ export class Career {
           ' ' +
           kart.name +
           '</span><b>' +
-          moons[s.course].track +
+          title(s.course) +
           '</b><span>Just the two of you. ' +
           span(s) +
           '</span></div>'
         : '<div class="cMap">' +
           sketch(s.course) +
-          '</div><div class="cWho" style="--team:#ffbd23"><span class="cTag">The final</span><b>' +
-          span(s) +
-          '</b><span>All five rivals</span></div>'
+          '</div><div class="cWho" style="--team:#ffbd23"><span class="cTag">' +
+          (s.final ? 'The final' : 'Circuit') +
+          '</span><b>' +
+          (s.final ? span(s) : sub(s.course)) +
+          '</b><span>' +
+          (s.final ? 'All five rivals' : span(s) + ', all five rivals') +
+          '</span></div>'
     const goal = s.duel ? 'Beat ' + s.driver.name : s.final ? 'Win the race' : 'Finish in the top three'
     root.querySelector('.cPane').innerHTML =
       '<div class="head">' +
@@ -598,7 +600,7 @@ export class Career {
       '<small>%</small></b><div>' +
       [
         ['Career', q.career],
-        ['Cups', q.cups],
+        ['Cup', q.cup],
         ['Medals', q.medals],
       ]
         .map(([n, k]) => '<p>' + n + '<i style="--k:' + k + '%"></i></p>')
@@ -653,7 +655,7 @@ export class Career {
     this.reel = new Ending(this.host, () => {
       this.reel = null
       this.after = document.querySelector('.reel .logo')?.getBoundingClientRect() ?? 1
-      this.host.home(0, true)
+      this.host.home('career', true)
     })
   }
   // Called when the title is written. Right after the film it comes up slowly over the film's last picture
@@ -696,7 +698,7 @@ export class Career {
     if (k === 'back') {
       this.close()
       this.host.sound('select')
-      this.host.home(0)
+      this.host.home('career')
     } else if (k === 'go') this.start()
     else if (k === 'film') this.film()
     else this.go(k === 'next' ? this.at + 1 : k === 'prev' ? this.at - 1 : +k)

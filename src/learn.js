@@ -1,10 +1,10 @@
 // What the game shows a new player, and when: one short line in the race at the moment it matters, never a box that stops it.
 //   learn=new Learn({prefs,save,controls,touch})   once. Sorts the save: who has raced before knows the basics, an empty save starts on Rookie
-//   learn.kit()                power-ups on or off for the next race. Off in the first two races of an empty save, unless switched on by hand
+//   learn.kit()                power-ups on or off for the next race. On, unless he has switched them off
 //   learn.begin(race)          before the lights. learn.step(back) after every tick, learn.event(name,label,kart), learn.end() at the flag
 //   learn.plate(count,armed)   what stands on the plate now. learn.strip() the keys for the first race. learn.speaks(name) may a move be named yet
 // Rules: one line at a time, 2.5 s at most. Gone for good once he has done it, three times at most if he does not, twice in one race. One new thing a race, and from
-// stop 2 on one answer to a power-up besides; the answer goes first. In the save: prefs.learn={known,shown,paid,new}, prefs.hints===false is off.
+// stop 2 on one answer to a power-up besides; the answer goes first. In the save: prefs.learn={known,shown,paid}, prefs.hints===false is off.
 // It only reads the race. Nothing here changes how anybody drives.
 import { angle } from './course.js'
 import { crossing } from './slot.js'
@@ -43,9 +43,9 @@ const TEXT = {
 }
 // The order in which they come. The first four are the basics of stop 1
 const TOPICS = [
+    ['core', 'fire', 'slug'],
     ['boost'],
     ['slide', 'pay'],
-    ['core', 'fire', 'slug'],
     ['ramp', 'trick'],
     ['launch'],
     ['snap'],
@@ -74,7 +74,6 @@ const raced = (p) =>
     Object.keys(p.records || {}).length ||
     Object.keys(p.medals || {}).length ||
     Object.keys(p.cups || {}).length ||
-    Object.keys(p.moonCups || {}).length ||
     p.tally?.races ||
     p.career?.won?.length
   )
@@ -85,7 +84,7 @@ export class Learn {
     const p = host.prefs
     if (!Array.isArray(p.learn?.known)) {
       const old = raced(p)
-      p.learn = { known: old ? [...BEFORE] : [], shown: {}, paid: 0, ...(!old && { new: 1 }) }
+      p.learn = { known: old ? [...BEFORE] : [], shown: {}, paid: 0 }
       if (!old && p.level === 1) p.level = 0 // 1 was only ever the standard
     }
     this.race = null
@@ -99,8 +98,7 @@ export class Learn {
     return this.host.prefs.learn
   }
   kit() {
-    const p = this.host.prefs
-    return p.kit ?? !(p.learn.new && (p.tally?.races || 0) < 2)
+    return this.host.prefs.kit ?? true
   }
   knows(n) {
     return this.book.known.includes(n)
@@ -146,9 +144,9 @@ export class Learn {
     this.rows = race.kit?.rows || []
     // What is new today: the first thing on the list that he has not met and that can happen here
     const can = [
+      !!race.kit,
       c.stars.length >= 5,
       this.bends.length > 0,
-      !!race.kit,
       c.jumps.length > 0,
       true,
       this.book.paid >= 3 && this.bends.length > 0,

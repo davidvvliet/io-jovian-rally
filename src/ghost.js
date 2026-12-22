@@ -5,23 +5,7 @@ import { lerp, clamp } from './mesh.js'
 const STRIDE = 8,
   FPS = 10
 // A time and its replay must always describe the same course rules.
-const versions = [8, 8, 8, 8]
-for (const id of [7, 11, 25, 33, 37, 61, 111]) versions[id] = 7 // small moons with a new route or road
-for (const id of [8, 13]) versions[id] = 7 // small moons with a new route or road
-for (const id of [22, 113]) versions[id] = 7 // small moons with a new route or road
-for (const id of [10, 35]) versions[id] = 7 // small moons with a new route or road
-for (const id of [70, 81, 96]) versions[id] = 7 // small moons with a new route or road
-for (const id of [9, 16]) versions[id] = 7 // small moons with a new route or road
-for (const id of [14]) versions[id] = 7 // small moons with a new route or road
-for (const id of [50]) versions[id] = 7 // small moons with a new route or road
-for (const id of [85]) versions[id] = 7 // small moons with a new route or road
-for (const id of [104, 108]) versions[id] = 7 // small moons with a new route or road
-for (const id of [23]) versions[id] = 7 // small moons with a new route or road
-for (const id of [24, 45]) versions[id] = 7 // small moons with a new route or road
-for (const id of [110]) versions[id] = 7 // small moons with a new route or road
-for (const id of [49]) versions[id] = 7 // small moons with a new route or road
-for (const id of [4]) versions[id] = 7 // small moons with a new route or road
-export const recordVersion = (id) => versions[id] ?? 6
+export const recordVersion = (id) => [8, 8, 8, 8, 7][id] ?? 6
 export const recordId = (c) => 'io-trace-' + recordVersion(c.id) + '-' + c.id
 const cache = new Map()
 export class Tape {

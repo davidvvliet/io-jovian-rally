@@ -4,24 +4,31 @@
 //   wear(prefs)                     dresses the player's kart for the next scene. Rivals keep their team paint
 //   news(prefs)                     what was earned since the last call, as a line for the results
 // mode: 1 heritage (twin stripes), 2 endurance (slashed split), 3 works (bare carbon, trim that has seen heat)
-import { CUPS, trophy } from './cups.js'
+import { CUP, trophy } from './cups.js'
 import { KARTS, player } from './karts.js'
 import { dress } from './kart.js'
-import { moons } from './course.js'
-import { LIDS, PAINTS } from './career.js'
-export const count = (p, r) => Object.values(p.medals || {}).filter((x) => x >= r).length
+import { title } from './course.js'
+import { count } from './medals.js'
+import { LIDS, PAINTS, STOPS, passed } from './career.js'
 const step = (how, n, have) => ({
   how,
   done: (p) => have(p) >= n,
   part: (p) => (n > 1 ? Math.min(n, have(p)) + ' / ' + n : ''),
 })
-const cup = (k) => step('Win the ' + CUPS[k].name, 1, (p) => +(trophy(p, CUPS[k]) === 3))
-const anyCup = step('Win any cup', 1, (p) => CUPS.filter((c) => trophy(p, c) === 3).length)
+const prix = step('Win the ' + CUP.name, 1, (p) => +(trophy(p) === 3))
+const stop = (id) => {
+  const i = STOPS.findIndex((s) => s.id === id)
+  return step(
+    'Career: top three ' + (STOPS[i].cup ? 'in the ' : 'on ') + STOPS[i].name,
+    1,
+    (p) => +passed(p, i)
+  )
+}
 const medals = (n) => step('Earn ' + n + ' medals of any kind', n, (p) => count(p, 1))
-const golds = (n) => step('Earn ' + n + ' gold medals', n, (p) => count(p, 3))
+const golds = (n) => step('Earn ' + (n > 1 ? n + ' gold medals' : 'a gold medal'), n, (p) => count(p, 3))
 const iridium = (n) => step('Earn ' + n + ' iridium medals', n, (p) => count(p, 4))
 const beat = (id) => ({
-  how: 'Beat the works ghost on ' + (id < 4 ? moons[id].name : (moons[id].track ?? moons[id].name)),
+  how: 'Beat the works ghost on ' + title(id),
   done: (p) => (p.medals?.[id] || 0) >= 4,
   part: (p) => ((p.medals?.[id] || 0) >= 3 ? 'Ghost unlocked' : 'Win gold first'),
 })
@@ -42,57 +49,59 @@ function build() {
   made = {
     LIVERIES: [
       set(
-        { a: 0xe9e2d0, b: 0x9c1f14, c: 0x1c2a44, ...anyCup },
-        { a: 0x23272d, b: 0xf5460c, c: 0xe8e4da, ...golds(5) },
+        { a: 0xe9e2d0, b: 0x9c1f14, c: 0x1c2a44, ...prix },
+        { a: 0x23272d, b: 0xf5460c, c: 0xe8e4da, ...golds(1) },
         0xff6a2a,
         0
       ),
       set(
-        { a: 0x12315c, b: 0xe6e1d2, c: 0xc23b22, ...cup(2) },
-        { a: 0xe4e7ea, b: 0x0c70c8, c: 0x0f1418, ...golds(10) },
+        { a: 0x12315c, b: 0xe6e1d2, c: 0xc23b22, ...stop('callisto') },
+        { a: 0xe4e7ea, b: 0x0c70c8, c: 0x0f1418, ...golds(2) },
         0x4aa8ff,
         1
       ),
       set(
-        { a: 0x24402f, b: 0xd9b23c, c: 0xefe8d6, ...cup(3) },
-        { a: 0xd9dadb, b: 0xe2a010, c: 0x17191b, ...golds(20) },
+        { a: 0x24402f, b: 0xd9b23c, c: 0xefe8d6, ...stop('ganymede') },
+        { a: 0xd9dadb, b: 0xe2a010, c: 0x17191b, ...golds(3) },
         0xffc53a,
         2
       ),
       set(
-        { a: 0xbcc4c6, b: 0x0d4a37, c: 0xd8892a, ...cup(4) },
-        { a: 0x17211e, b: 0x0fbf86, c: 0xe6ebe8, ...golds(35) },
+        { a: 0xbcc4c6, b: 0x0d4a37, c: 0xd8892a, ...stop('europa') },
+        { a: 0x17211e, b: 0x0fbf86, c: 0xe6ebe8, ...golds(4) },
         0x35e0a4,
         3
       ),
       set(
-        { a: 0x4a0d18, b: 0xd7b25c, c: 0xefe6d2, ...cup(5) },
-        { a: 0xe8e5df, b: 0xb01230, c: 0x121315, ...golds(50) },
+        { a: 0x4a0d18, b: 0xd7b25c, c: 0xefe6d2, ...stop('io') },
+        { a: 0xe8e5df, b: 0xb01230, c: 0x121315, ...golds(6) },
         0xff4a63,
         5
       ),
       set(
-        { a: 0xd8d4c8, b: 0x3a2a63, c: 0xb7552a, ...cup(6) },
-        { a: 0x1f1b2c, b: 0x8a55e0, c: 0xe9e7ef, ...golds(75) },
+        { a: 0xd8d4c8, b: 0x3a2a63, c: 0xb7552a, ...stop('galilean') },
+        { a: 0x1f1b2c, b: 0x8a55e0, c: 0xe9e7ef, ...golds(8) },
         0xb388ff,
         6
       ),
     ],
     HELMETS: [
-      lid('Talon', 1, 0x16181c, 0xf5460c, 0xf6f0e2, medals(5)),
-      lid('Meridian', 2, 0xe9ecee, 0x0c4f9c, 0xd8432a, medals(15)),
-      lid('Orebreaker', 3, 0x1b1c1e, 0xe2a010, 0xefe8d6, medals(30)),
-      lid('Compound', 4, 0x0c1613, 0x12c98d, 0xe9f2ee, medals(60)),
+      lid('Talon', 1, 0x16181c, 0xf5460c, 0xf6f0e2, medals(2)),
+      lid('Meridian', 2, 0xe9ecee, 0x0c4f9c, 0xd8432a, medals(4)),
+      lid('Orebreaker', 3, 0x1b1c1e, 0xe2a010, 0xefe8d6, medals(6)),
+      lid('Compound', 4, 0x0c1613, 0x12c98d, 0xe9f2ee, medals(8)),
       lid('Broadside', 5, 0xece7dc, 0x16171a, 0xc4142f, iridium(3)),
-      lid('Contrail', 6, 0x1d1436, 0xbfa2ff, 0xff8a3c, iridium(10)),
+      lid('Contrail', 6, 0x1d1436, 0xbfa2ff, 0xff8a3c, iridium(6)),
     ],
   }
+  // The prizes of the career go on every shelf. And what has been earned stays earned: prefs.seen remembers it
   for (let k = 0; k < KARTS.length; k++) {
-    made.LIVERIES[k].push(...PAINTS)
-    made.HELMETS[k].push(...LIDS)
-  } // from the career
+    const keep = (x) => ({ ...x, done: (p) => x.done(p) || !!p.seen?.includes(k + '-' + x.id) })
+    made.LIVERIES[k] = [...made.LIVERIES[k], ...PAINTS].map(keep)
+    made.HELMETS[k] = [...made.HELMETS[k], ...LIDS].map(keep)
+  }
 }
-// Built on first use: the cups and the bonus runs have to be there first
+// Built on first use: the bonus runs have to be there first
 const all = (k) => {
   if (!made) build()
   return made[k]
@@ -121,13 +130,15 @@ export function news(prefs) {
   const seen = new Set((prefs.seen ??= [])),
     got = []
   KARTS.forEach((q, k) =>
-    [...liveries(k), ...helmets(k)].forEach((x) => {
-      const key = k + '-' + x.id
-      if (x.id !== 'team' && !seen.has(key) && x.done(prefs)) {
-        prefs.seen.push(key)
-        got.push(q.name + ' ' + x.name + (LIDS.includes(x) || x.id === 'special' ? ' helmet' : ''))
-      }
-    })
+    [liveries(k), helmets(k)].forEach((list, lid) =>
+      list.forEach((x) => {
+        const key = k + '-' + x.id
+        if (x.id !== 'team' && !seen.has(key) && x.done(prefs)) {
+          prefs.seen.push(key)
+          got.push(q.name + ' ' + x.name + (lid ? ' helmet' : ''))
+        }
+      })
+    )
   )
   if (!got.length) return ''
   return (

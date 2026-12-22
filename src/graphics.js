@@ -26,6 +26,8 @@ export class Graphics {
   ratio(w, h, dpr, level = this.level) {
     const area = w * h,
       full = Math.min(dpr, Math.sqrt(this.view.pixelCap / area))
+    const lines = this.view.looks.ratio(w, h, full)
+    if (lines) return lines // the look has fixed lines: the modes only thin out decoration then
     if (!level) return full
     const native = area * full * full
     const target =

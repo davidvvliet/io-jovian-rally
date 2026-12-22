@@ -15,7 +15,6 @@
 // kart and kept, so a second race costs nothing.
 import * as T from 'three'
 import { Batch, PI, TAU, shadow, group, makeCanvas, random, clamp, lerp } from './mesh.js'
-import { family } from './surface.js'
 const sides = [-1, 1],
   sin = Math.sin,
   cos = Math.cos,
@@ -3094,38 +3093,7 @@ const worlds = [
     veil: [0.17, 0.13, 0.1],
   },
 ]
-// Small moons, by surface. The ground comes from the family that paints their terrain.
-const minor = [
-  { key: [1.82, 1.57, 1.32], line: [0.5, 0.34, 0.22] },
-  { key: [1.65, 1.66, 1.66], high: [0.18, 0.23, 0.31], line: [0.42, 0.47, 0.54] },
-  {
-    high: [0.12, 0.22, 0.24],
-    edge: [
-      [0.7, 1.6, 1.4],
-      [1.4, 0.9, 1.7],
-    ],
-  },
-  { key: [1.85, 1.45, 1.32], high: [0.14, 0.17, 0.29], line: [0.47, 0.34, 0.33] },
-]
-function lightOf(c) {
-  if (!c) return studio
-  if (c.id < 7) return { ...studio, ...worlds[c.id], ...c.data.light }
-  if (c.data.light) return { ...studio, ...c.data.light }
-  const q = new T.Color(family(c.id)?.base ?? 0x808080)
-  // The same hue at even brightness tints whatever the ground would light: skyline, rim and fill
-  const m = q.r * 0.3 + q.g * 0.6 + q.b * 0.1,
-    hue = [q.r, q.g, q.b].map((x) => clamp(x / m, 0.4, 2.2)),
-    tint = (a, k) => a.map((x, i) => x * lerp(1, hue[i], k))
-  const row = { ...studio, ...minor[c.surface] }
-  return {
-    ...row,
-    bounce: [q.r, q.g, q.b].map((x) => 0.07 + 1.1 * x),
-    line: tint(row.line, 0.6),
-    edge: row.edge.map((e) => tint(e, 0.7)),
-    eye: tint(row.eye, 0.45),
-    high: tint(row.high, 0.25),
-  }
-}
+const lightOf = (c) => (c ? { ...studio, ...worlds[c.id], ...c.data.light } : studio)
 // Lava tube: [metres, lava on the left, on the right, open sky], after FLOW and TRENCH in bonus.js
 const TUBE = [
   [0, 0, 1, 0],

@@ -143,18 +143,8 @@ export const belts = [
   [0.95, 0x695a50],
   [1.1, 0x605449],
 ]
-// The same disc for the orbital map: 640 px wide, radius 256
-export const jupiterCanvas = () => paintJupiter(noiseTable()).image
-function paintJupiter(noise, size) {
-  return finish(jupiterRows(noise, size))
-}
-function finish(job) {
-  let r
-  do r = job.next()
-  while (!r.done)
-  return r.value
-}
-function* jupiterRows(noise, size = 640) {
+function paintJupiter(noise) {
+  const size = 640
   const ctx = makeCanvas(size, size),
     img = ctx.createImageData(size, size)
   // Precompute a smooth latitude gradient, then distort it in longitude.
@@ -169,7 +159,6 @@ function* jupiterRows(noise, size = 640) {
   let p = 0
   for (let j = 0; j < size; j++)
     for (let i = 0; i < size; i++) {
-      if (!i && j % 4 === 3) yield
       const u = (i + 0.5 - size / 2) / (0.4 * size),
         v = (j + 0.5 - size / 2) / (0.4 * size)
       const d = Math.hypot(u, v)
@@ -278,14 +267,6 @@ function makeDome() {
   g.setIndex(ix)
   const mat = new T.ShaderMaterial({
     uniforms: {
-      dim: { value: 1 },
-      eclipse: { value: 0 },
-      tilt: { value: 0 },
-      disc: { value: null },
-      east: { value: new T.Vector3() },
-      north: { value: new T.Vector3() },
-      axis: { value: new T.Vector3() },
-      radius: { value: 0 },
       dawn: { value: 0 },
       stars: { value: null },
       timer: { value: 0 },
@@ -297,22 +278,18 @@ function makeDome() {
     side: T.DoubleSide,
     vertexColors: true,
     vertexShader: `
-      varying vec3 sight;
       varying vec2 vUv;
       varying vec3 vSky;
       varying float fade;
       void main(){
-        sight=position;vUv=uv;
+        vUv=uv;
         vSky=color;
         fade=smoothstep(.01,.11,position.y)*(1.-smoothstep(.55,.74,position.y));
         vec4 screen=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
         gl_Position=screen.xyww;
       }`,
     fragmentShader: `
-      uniform sampler2D stars,disc;
-      varying vec3 sight;
-      uniform vec3 axis,east,north;
-      uniform float radius,dim,eclipse,tilt;
+      uniform sampler2D stars;
       uniform vec3 dust,tint;
       uniform float timer,dawn;
       varying vec2 vUv;
@@ -322,46 +299,12 @@ function makeDome() {
         vec3 field=texture2D(stars,vUv).rgb;
         float pulse=.95+.05*sin(timer*1.4+dot(vUv,vec2(134.,21.)));
         vec3 light=field.r*dust*.42+(tint*field.g+vec3(1.,.86,.71)*field.b)*pulse;
-        // Without air the stars burn down to the horizon and nothing glows above it.
-        float thin=dim<.99?1.-smoothstep(.55,.74,normalize(sight).y):fade;
-        vec3 sky=vSky*dim+thin*light;
+        vec3 sky=vSky+fade*light;
         if(dawn>.5){
           vec2 d=(vUv-vec2(.452,.475))*vec2(5.333,1.);
           float r=length(d);
           sky+=fade*field.r*dust*.61+vec3(1.,.47,.18)*(.018/(.018+r*r*15.));
           sky+=vec3(1.,.82,.41)*(1.-smoothstep(.008,.010,r));
-        }
-        // The near Jovian disc spans up to 68 degrees. Sample it in
-        // world directions so the limb stays in place at the edge of a turn.
-        if(eclipse>.5){
-          // The night side of Jupiter with the Sun behind it: the air at the limb bends a full ring of sunset around the disc.
-          // The rings, seen edge on and lit from behind, run on where they leave the shadow.
-          vec3 ray=normalize(sight);
-          vec2 q=vec2(dot(ray,east),dot(ray,north))/radius;
-          float r=length(q),side=.62+.38*dot(q/max(r,.001),vec2(cos(tilt+.35),sin(tilt+.35)));
-          if(dot(ray,axis)>0.){
-            float e=r-1.,line=dot(q,vec2(-sin(tilt),cos(tilt))),along=abs(dot(q,vec2(cos(tilt),sin(tilt))));
-            sky*=smoothstep(-.004,.03,e)*.75+.25*step(0.,e);
-            sky+=(vec3(1.7,1.30,.95)*exp(-abs(e)*330.)+vec3(.85,.30,.09)*exp(-abs(e-.003)*95.)+vec3(.30,.085,.022)*exp(-max(e,-e*3.)*12.))*side;
-            float lit=smoothstep(1.,1.09,along)*exp(-(along-1.)*1.5);
-            sky+=lit*(vec3(1.,.80,.56)*exp(-line*line*52000.)+vec3(.30,.19,.10)*exp(-line*line*1500.));
-            // Lightning far down in the clouds: two or three storms, each a flicker every few seconds.
-            if(e<0.&&timer>0.)for(int i=0;i<4;i++){
-              float f=float(i),t=timer*.43+f*3.7,k=fract(sin(floor(t)*91.7+f*37.)*4375.5);
-              vec2 at=vec2(cos(.55+f*.42+k*.3),sin(.55+f*.42+k*.3))*(.80+.13*fract(k*7.));
-              float flash=step(.45,k)*exp(-fract(t)*9.)*(.6+.4*sin(fract(t)*70.));
-              sky+=vec3(.45,.6,1.)*max(0.,flash)*exp(-dot(q-at,q-at)*(900.+1500.*k));
-            }
-          }
-        }else if(radius>0.){
-          vec3 ray=normalize(sight);
-          if(dot(ray,axis)>0.){
-            vec2 coord=vec2(dot(ray,east),dot(ray,north))/radius;
-            if(dot(coord,coord)<1.52){
-              vec4 planet=texture2D(disc,.5+.4*coord);
-              sky=mix(sky,planet.rgb,planet.a*step(dot(coord,coord),1.4));
-            }
-          }
         }
         gl_FragColor=vec4(sky,1.);
       }`,
@@ -375,71 +318,27 @@ export class Sky {
     this.renderer = renderer
     this.scene = new T.Scene()
     this.dome = makeDome()
-    const noise = (this.noise = noiseTable())
+    const noise = noiseTable()
     this.dome.material.uniforms.stars.value = paintStars(noise)
     this.planet = billboard(paintJupiter(noise))
     this.planet.position.set(0.22, 0.153, -1)
     this.scene.add(this.dome, this.planet)
     this.setMoon(0)
   }
-  // mood, for moons without air: {dim: how much of the painted glow stays, eclipse: 1 = Jupiter before the Sun, tilt: of its rings}
-  setMoon(index, km, mood) {
+  setMoon(index) {
     const palette = palettes[index]
     const shades = [4, 4, 4, 3, 2, 1, 0, 0, 0, 0, 0].map((i) => rgb(palette[i]))
     const colors = this.dome.geometry.attributes.color
     for (let i = 0; i < colors.count; i++) colors.setXYZ(i, ...shades[i % shades.length])
     colors.needsUpdate = true
     const u = this.dome.material.uniforms
-    u.dawn.value = index === 3 && !km ? 1 : 0
-    u.dim.value = mood?.dim ?? 1
-    u.eclipse.value = mood?.eclipse ?? 0
-    u.tilt.value = mood?.tilt ?? 0
+    u.dawn.value = index === 3 ? 1 : 0
     u.dust.value.fromArray(rgb(palette[5]))
     u.tint.value.fromArray(rgb(palette[6]))
     // The visible disc is 512 pixels across in its 640-pixel halo texture.
-    const diameter = mood?.size
-      ? (mood.size * TAU) / 360
-      : km
-        ? 2 * Math.asin(71492 / km)
-        : ([19.5, 12.2, 7.65, 4.35][index] * TAU) / 360
-    this.planet.visible = diameter < 0.55
-    u.radius.value = 0
-    if (!this.planet.visible) {
-      if (!u.disc.value && !mood?.eclipse) {
-        u.disc.value = finish((this.large ??= jupiterRows(this.noise, 1280)))
-        this.large = null
-      }
-      const axis = u.axis.value.copy(this.planet.position).normalize()
-      u.east.value.set(-axis.z, 0, axis.x).normalize()
-      u.north.value.crossVectors(u.east.value, axis)
-      u.radius.value = Math.sin(diameter * 0.5)
-    }
+    const diameter = ([19.5, 12.2, 7.65, 4.35][index] * TAU) / 360
     const distance = this.planet.position.length()
     this.planet.scale.setScalar((2 * distance * Math.tan(diameter / 2) * 640) / 512)
-  }
-  // The large Jupiter over the innermost moons, painted in idle moments of the menu. A moon that needs it earlier finishes it.
-  warm(inMenu) {
-    const u = this.dome.material.uniforms.disc
-    if (u.value || this.queued || !globalThis.requestIdleCallback) return
-    this.queued = true
-    const batch = (deadline) => {
-      if (u.value || !inMenu()) {
-        this.queued = false
-        return
-      }
-      this.large ??= jupiterRows(this.noise, 1280)
-      const end = performance.now() + Math.min(4, deadline.timeRemaining())
-      while (performance.now() < end) {
-        const r = this.large.next()
-        if (r.done) {
-          u.value = r.value
-          this.large = null
-          break
-        }
-      }
-      requestIdleCallback(batch)
-    }
-    requestIdleCallback(batch)
   }
   draw(camera, timeInSeconds) {
     this.dome.material.uniforms.timer.value = motion?.matches ? 0 : timeInSeconds
@@ -447,7 +346,6 @@ export class Sky {
     this.renderer.render(this.scene, camera)
   }
   dispose() {
-    this.dome.material.uniforms.disc.value?.dispose()
     this.dome.material.uniforms.stars.value.dispose()
     this.dome.geometry.dispose()
     this.dome.material.dispose()

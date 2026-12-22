@@ -538,7 +538,7 @@ export function town(scene, c) {
     u.uDusk.value.w = L.dark
     u.uDusk.value.z = min(1, L.hour * 2) * (1 - L.dark)
   }
-  tick.set = 4
+  tick.set = 'town'
   tick.lens = (s) => lens(s, own)
   tick.build = (limit) => {
     const t0 = performance.now()

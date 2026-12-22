@@ -92,7 +92,7 @@ export class Finale {
     const q = c.at(p.s, p.side)
     this.gap = [p.x - q.x, p.z - q.z, angle(p.a - q.a)]
     this.card = card(
-      c.data.sat ? c.data.name : c.data.track,
+      c.data.name + ' • ' + c.data.track,
       trial ? 'Finish' : ordinal(race.place),
       format(race.time)
     )

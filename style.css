@@ -78,6 +78,34 @@ canvas#display,
 #menu:empty {
   display: none;
 }
+/* Console and Tube TV: HUD and menus are as soft as the lines of the picture are high, and the scan lines lie over everything */
+#tube {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  display: none;
+}
+[data-look='tube'] #tube {
+  display: block;
+  background: repeating-linear-gradient(
+    var(--edge) 0,
+    #0000 var(--zero),
+    var(--dark) var(--peak),
+    var(--edge) var(--pair)
+  );
+}
+[data-look='console'] #hud {
+  filter: blur(var(--soft));
+}
+[data-look='tube'] #hud {
+  filter: blur(var(--soft)) saturate(1.2) contrast(1.05);
+}
+[data-look='console'] #menu > *,
+[data-look='tube'] #menu > *,
+[data-look='console'] #utility,
+[data-look='tube'] #utility {
+  filter: blur(calc(var(--soft) * 0.7));
+}
 #menu {
   background:
     linear-gradient(92deg, #04081adb 0%, #090b2080 27%, transparent 49%),
@@ -353,7 +381,7 @@ strong {
 .tabs {
   display: flex;
   gap: 0.2rem;
-  margin: 2rem 0 1.6rem;
+  margin: 1.1rem 0;
   font: 1.28rem Rally;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -373,20 +401,35 @@ strong {
   color: var(--gold);
   background: #374363;
 }
+/* Course select: a world, its name, the track in small, the medal */
+.pick {
+  width: 41rem;
+  top: 47.4%;
+  min-height: 57.75rem;
+}
+.pick .head {
+  display: flex;
+  justify-content: space-between;
+}
+.pick .head span {
+  color: #c6d3ea;
+  letter-spacing: 0.05em;
+}
 .tabItems {
   display: grid;
-  gap: 0.7rem;
+  gap: 0.65rem;
+  margin-bottom: 0.9rem;
 }
 .tabItems button {
   display: flex;
-  gap: 1.35rem;
+  gap: 1.5rem;
   align-items: center;
   text-align: left;
-  min-height: 5.49rem;
+  min-height: 7.1rem;
   background: #15203ada;
   border: 1px solid #a5bfd33d;
   border-radius: 0.44rem;
-  padding: 0.6rem 1.32rem;
+  padding: 0.5rem 1.7rem 0.5rem 1.2rem;
   transform: skew(-7deg);
 }
 .tabItems button:hover {
@@ -395,39 +438,39 @@ strong {
 .tabItems button > span {
   display: flex;
   flex-direction: column;
-  gap: 0.11rem;
+  gap: 0.25rem;
   flex: 1;
-  font: 1.9rem Rally;
+  font: 2.5rem/1.05 Rally;
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
 }
 .tabItems small {
-  font: 1.04rem Text;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font: 1.3rem/1.2 Text;
+  letter-spacing: 0.04em;
+  text-transform: none;
   opacity: 0.85;
 }
-.tabItems em {
-  font: 1.34rem Rally;
+.tabItems .globe {
+  width: 5.9rem;
+  height: 5.9rem;
+  transform: skew(7deg);
 }
 .tabItems svg {
-  width: 4rem;
-  height: 3.91rem;
+  width: 2.6rem;
+  height: 2.6rem;
+  margin-right: 0.3rem;
+  opacity: 0.8;
 }
-.tabItems select {
-  height: 4.27rem;
-  padding: 0 1.26rem;
-  background: #182644;
-  font: 1.76rem Rally;
-  border: 1px solid var(--line);
-  border-radius: 0.41rem;
-  max-width: 100%;
+.tabItems .shut:not(.on) :is(.globe, span) {
+  opacity: 0.55;
 }
-.details {
-  margin: 0.99rem 0 0.69rem;
-  color: #b5c6e6;
-  font-size: 1.39rem;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+.globe {
+  flex: none;
+  border-radius: 50%;
+  object-fit: contain;
+}
+.globe.wait {
+  background: radial-gradient(circle at 34% 28%, #42506c, #0b1122 72%);
 }
 .route {
   position: absolute;
@@ -438,9 +481,6 @@ strong {
   gap: 0.6rem;
   text-shadow: 0 0.2rem 0.5rem #000;
 }
-.route .head {
-  color: white;
-}
 .route svg {
   width: 16rem;
   height: 16rem;
@@ -448,6 +488,23 @@ strong {
 }
 .route h2 {
   font-size: 3.31rem;
+}
+.route p {
+  font-size: 1.5rem;
+  color: #d3def2;
+}
+.route p i {
+  display: inline-block;
+  width: 0.34rem;
+  height: 0.34rem;
+  border-radius: 50%;
+  background: var(--gold);
+  margin: 0 0.9rem;
+  vertical-align: middle;
+}
+.route .medals {
+  gap: 2rem;
+  margin: 0.5rem 0 0;
 }
 .dim {
   color: var(--muted);
@@ -740,8 +797,20 @@ strong {
     left: 10%;
     top: 55%;
   }
+  .pick {
+    top: 59%;
+    min-height: 67rem;
+  }
   .route {
-    display: none;
+    top: 6%;
+    bottom: auto;
+    left: 10%;
+    right: auto;
+    justify-items: start;
+  }
+  .route svg {
+    width: 11rem;
+    height: 11rem;
   }
   #menu:has(.courses) {
     background: #071021a8;
@@ -955,17 +1024,12 @@ strong {
   }
   .tabs button,
   .footer,
-  .details,
   .choice,
-  .trialtip,
-  .tabItems em {
+  .trialtip {
     font-size: 1.75rem;
   }
   .tabItems small {
-    font-size: 1.28rem;
-  }
-  .tabItems button > span {
-    font-size: 2.1rem;
+    font-size: 1.5rem;
   }
   .panel.wide {
     width: 70rem;
@@ -1007,10 +1071,13 @@ strong {
     height: 5.7rem;
   }
   .tabItems button {
-    min-height: 7.75rem;
+    min-height: 8.4rem;
   }
-  .tabItems button > span {
-    font-size: 2.19rem;
+  .tabItems small {
+    font-size: 1.6rem;
+  }
+  .route p {
+    font-size: 1.8rem;
   }
   .tabs button {
     font-size: 1.65rem;
@@ -1406,11 +1473,12 @@ strong {
 
 /* Leave room for the footer below the medal targets on short screens. */
 @media (max-height: 520px) and (orientation: landscape) {
-  .courses:not(.cups) {
+  .pick {
     top: 46%;
     width: 45rem;
+    min-height: 59.96rem;
   }
-  .courses:not(.cups) .tabs button {
+  .pick .tabs button {
     font-size: 1.6rem;
   }
 }
@@ -2072,15 +2140,15 @@ strong {
   .choices .choice button {
     min-width: 38px;
   }
-  #menu .mCard {
-    width: 264px;
+  .pick .tabs {
+    margin: 0.9rem 0;
   }
-  .courses:not(.cups) .tabs {
-    margin: 1.1rem 0 1rem;
+  .tabItems button {
+    min-height: 6.8rem;
   }
 }
 @media (pointer: coarse) and (min-aspect-ratio: 1.151) and (max-height: 380px) {
-  .courses:not(.cups) .tabs {
+  .pick .tabs {
     margin: 0.6rem 0 0.7rem;
   }
   .courses .choices {
@@ -2178,10 +2246,10 @@ strong {
   right: calc(3.5rem + var(--nr));
   top: calc(2.8rem + var(--nt));
 }
-#menu :is(.courses, .home, .footer, .mTop, .mCard, .gInfo) {
+#menu :is(.courses, .home, .footer, .gInfo) {
   margin-left: var(--in-l);
 }
-#menu :is(.route, .legs, .mFam, .mPlan, .mNote, .gPaint) {
+#menu :is(.route, .legs, .gPaint) {
   margin-right: var(--in-r);
 }
 #menu .footer {
@@ -2192,23 +2260,26 @@ strong {
   max-height: calc(96dvh - var(--nt) - var(--nb) * 0.6);
 }
 @media (max-aspect-ratio: 1.15) {
-  #menu :is(.mTop, .courses, .gInfo) {
+  #menu :is(.route, .courses, .gInfo) {
     margin-top: var(--nt);
   }
 }
 /* ---- end of controls ---- */
 
 /* Pause. One graphics setting, reachable with the same controls as Resume. */
-.panel [data-cmd='graphics'] {
+.panel .mix + .menuList {
+  margin-top: 1.8rem;
+}
+.panel > :is([data-cmd='graphics'], [data-cmd='look']) {
   margin-top: 1rem;
 }
-[data-cmd='graphics'] b {
+:is([data-cmd='graphics'], [data-cmd='look']) b {
   margin: 0 1.65rem 0 auto;
   color: var(--ice);
   font: 1.42rem Rally;
   letter-spacing: 0.03em;
 }
-[data-cmd='graphics']:is(.on, :hover) b {
+:is([data-cmd='graphics'], [data-cmd='look']):is(.on, :hover) b {
   color: inherit;
 }
 @media (max-height: 450px) and (orientation: landscape) {
@@ -2225,9 +2296,9 @@ strong {
     font-size: 3.8rem;
   }
   .panel:has([data-cmd='graphics']) .menuList {
-    grid-area: 1 / 1 / 5 / 2;
+    grid-area: 1 / 1 / 6 / 2;
   }
-  .panel:has([data-cmd='graphics']) :is(.mix, [data-cmd='graphics']) {
+  .panel:has([data-cmd='graphics']) :is(.mix, .mix + .menuList, [data-cmd='graphics'], [data-cmd='look']) {
     margin: 0;
   }
 }
@@ -2238,7 +2309,7 @@ strong {
   .panel:has([data-cmd='graphics']) .menuList {
     align-self: center;
   }
-  [data-cmd='graphics'] b {
+  :is([data-cmd='graphics'], [data-cmd='look']) b {
     font-size: max(11px, 1.42rem);
   }
 }

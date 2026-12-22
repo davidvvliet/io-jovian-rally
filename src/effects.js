@@ -8,7 +8,7 @@
 //
 // SETUP
 //   const fx=new Effects(scene)
-//   fx.moon=course.id           // 0 to 6, or a name; 7 and up look like Callisto (3)
+//   fx.moon=course.id           // 0 to 6, or a name; Juniper Heights looks like Callisto (3)
 //   fx.gravity=course.gravity   // real m/s2. Setting moon already picks the right one
 //   fx.gravityScale=5           // particles only, separate from the karts' own scale
 //   fx.sun=[-.78,.62]          // x and z of the direction to the sun, unit length

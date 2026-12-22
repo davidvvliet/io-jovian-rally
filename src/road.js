@@ -1,4 +1,3 @@
-import { survey, outpost, sight } from './survey.js'
 import { landmarkSites } from './landmarks.js'
 // The textured strips share a station table with the simulation. Dense seams
 // are confined to the playable ribbon. The hinterland uses a coarse grid.
@@ -209,7 +208,6 @@ function roadObjects(scene, c, b) {
       yard.visible =
         !scene.userData.lean ||
         (yard.position.x - race.player.x) ** 2 + (yard.position.z - race.player.z) ** 2 < 300 ** 2
-    scene.userData.animateSight?.(t)
     const n = Math.ceil(race?.count || 0)
     for (const { lamp, light, step } of lamps) {
       const col = n > step ? 0x32161a : n ? 0xff1001 : 0x16ff72
@@ -352,16 +350,10 @@ export function* layTrack(scene, c) {
     N = c.count,
     L = c.len,
     h = c.size
-  const accent =
-      (c.data.accent ?? c.id < 7)
-        ? (c.data.accent ?? accents[id])
-        : [0x31cdff, 0xff6524, 0xffbd12, 0x24e39b, 0xc176fc][Math.abs(c.data.seed) % 5],
+  const accent = c.data.accent ?? accents[id],
     center = c.center,
     rocks = new Batch(),
     sites = [...landmarkSites(c).filter((q) => !q.late), ...(c.id < 4 ? [{ ...c.at(-12, 22), r: 17 }] : [])]
-  const station = c.id > 6 && !c.data.place ? survey(c) : null
-  const mid = station ? sight(c) : null
-  if (station) sites.push(station, mid)
   const point = (s, x, y = 0) => {
     const p = c.at(s, x)
     return [p.x, p.y + y, p.z]
@@ -408,13 +400,7 @@ export function* layTrack(scene, c) {
           const band = 0.5 + 0.5 * Math.sin(x * 0.046 + z * 0.024)
           return [x, y - 0.21, z, x / 14, z / 14, l * (1.12 - 0.59 * band), l * (1.1 + 1.05 * band), l * 2.26]
         }
-        // Bake soft contact shadows into the ground vertices.
-        const shade = station
-          ? 1 -
-            0.72 * clamp(1 - ((x - mid.x - 3) ** 2 + (z - mid.z + 3) ** 2) / 576) -
-            0.61 * clamp(1 - ((x - station.x) ** 2 + (z - station.z) ** 2) / 205)
-          : 1
-        return [x, y - 0.21 - (hole?.(x, z, y - 0.21) ?? 0), z, x / 14, z / 14, l * shade]
+        return [x, y - 0.21 - (hole?.(x, z, y - 0.21) ?? 0), z, x / 14, z / 14, l]
       },
       'ground'
     )
@@ -423,6 +409,7 @@ export function* layTrack(scene, c) {
   const open = (s) => c.data.open?.some(([a, b]) => s > a && s < b) // stretches where the tarmac is missing
   function strip(l, r, n, type, offset = 0) {
     // l and r: offsets as functions of s
+    if (c.turn) return // the town lays its own street
     const m = groundSheet(
       scene,
       c.id,
@@ -513,8 +500,6 @@ export function* layTrack(scene, c) {
             : x * side
         const q = c.at(s, side * (far + 0.78))
         b.at([q.x, q.y, q.z], [0, -q.a - side * 0.889, 0], () => turnSign(b, -side, c.id))
-        if (station && station.side === side && s > station.s - 35 && s < station.s + 6)
-          station.eyeFloor = Math.max(station.eyeFloor, 18 + q.y)
       }
     }
     yield
@@ -565,7 +550,6 @@ export function* layTrack(scene, c) {
   yield
   stones(scene, rocks, c.id, id)
   yield
-  if (station) outpost(scene, c, accent)
   if (c.id > 0 && c.id < 4) yard(scene, c)
   yield
   const tick = roadObjects(scene, c, b)

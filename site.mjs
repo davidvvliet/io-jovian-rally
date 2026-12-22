@@ -2,7 +2,7 @@
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 const url = 'https://davidvvliet.github.io/io-jovian-rally/'
 const about =
-  'A free kart racer on the moons of Jupiter, in your browser. Six karts, seven cups, 119 courses.'
+  'A free kart racer on the moons of Jupiter, in your browser. Volcanoes on Io, the ocean of Europa, a suburb inside a space station. Six karts, eight tracks, seven power-ups.'
 const tags = `
 <meta name="description" content="${about}">
 <meta property="og:title" content="Io: Jovian Rally">

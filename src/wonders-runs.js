@@ -1044,7 +1044,6 @@ export const worlds = {
       glow: [3.6, 1.2, 0.3],
       beam: 5.6,
       reach: 1.5,
-      bend: 0,
       dust: 620,
       mist: {
         sea: [-90, 1e5, 0.0002, 0],

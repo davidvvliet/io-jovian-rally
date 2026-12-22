@@ -1,7 +1,7 @@
 // The end of the game: a parade through Juniper Heights at night, up through the fireworks, out of the great window, and the whole
 // station before Jupiter with the player's own numbers. One view.shot over two scenes; lengths in bars of its music.
 import * as T from 'three'
-import { Course, moons } from './course.js'
+import { Course, COURSES, JUNIPER } from './course.js'
 import { makeKart } from './kart.js'
 import { buildTrack } from './road.js'
 import { KARTS, player, kartOf } from './karts.js'
@@ -294,7 +294,7 @@ export function numbers(prefs) {
   return [
     [t.races, 'Races'],
     [t.wins, 'Wins'],
-    [medalCount(prefs) + ' / ' + moons.length, 'Medals'],
+    [medalCount(prefs) + ' / ' + COURSES.length, 'Medals'],
     [km(t.drift), 'Sideways'],
     [KARTS[k < 0 ? player() : k].name, 'Kart of choice'],
     [span(t.time), 'On the road'],
@@ -367,7 +367,7 @@ export class Ending {
     this.shown = -1
     this.frames = 0
     const { view } = host,
-      c = (this.c = new Course(moons.findIndex((m) => m.place === 'juniper')))
+      c = (this.c = new Course(JUNIPER))
     this.out = new Voyage(view.gl, view.sky.dome.material.uniforms.stars.value)
     this.space = new T.Scene()
     this.out.build(this.space)
@@ -684,7 +684,6 @@ export class Ending {
     out.planet.position.copy(j).multiplyScalar(D).add(cam.position)
     out.planet.scale.setScalar(D * size)
     out.planet.rotation.set(0.05, 1.9 + 0.012 * time * slow, 0.09, 'ZXY')
-    out.jupiterNow()
     out.sky.material.uniforms.size.value = size
     out.shine.value = 0.9
     st.root.visible = !near

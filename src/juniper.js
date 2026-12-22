@@ -217,7 +217,7 @@ const swell = (x, z) =>
   0.35 * cos(x * k * 13 - z * 0.03)
 export const juniper = {
   name: 'Juniper Heights',
-  track: 'Juniper Heights',
+  track: "O'Neill cylinder",
   place: 'juniper',
   laps: 3,
   turn: TURN,
@@ -225,7 +225,6 @@ export const juniper = {
   accent: 0xd9a441,
   floor: false,
   sky: 'own',
-  seed: 1957,
   style: 3,
   light: {
     sun: [-0.82, 0.54, 0.45],
@@ -242,7 +241,6 @@ export const juniper = {
     eye: [0.3, 0.33, 0.34],
     veil: [0.12, 0.13, 0.13],
   },
-  look: { family: 'slate', style: 3, base: 0x6d6f72 },
   line: way(corners),
   // x and z of s are printed by plan.mjs. The first ramp faces west, against the turn: a long float. The second faces east.
   jumps: [805, 1290],
@@ -260,7 +258,6 @@ export const juniper = {
     fork: { from: 590, to: 765, side: 5, pull: 0.5, lo: 4.5, hi: 5.2, flare: [2, 0], rub: 0.2 },
   },
   shape: (x, z, b) => b + swell(x, z) * ease((shore(x) + 4) / 30),
-  mood: { dim: 0.05, size: 72 },
   open: [[-9, 1e5]],
   view: 40,
 }

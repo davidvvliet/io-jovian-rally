@@ -2,7 +2,7 @@
 // This exercises the same Race.step and held digital controls as the game.
 // The lap drivers have no DOM, playback clock, direct kart movement or access to the rivals' plan.
 import assert from 'node:assert/strict'
-import { Course, STEP, angle, moons, registerRuns, wrap } from './src/course.js'
+import { Course, COURSES, STEP, angle, registerRuns, wrap } from './src/course.js'
 import { Race } from './src/physics.js'
 import { recordId, recordVersion } from './src/ghost.js'
 import { worksLap } from './src/works.js'
@@ -10,11 +10,9 @@ import { seams, line as ventLine } from './src/shelf.js'
 import { arc } from './src/field.js'
 import { gapShape } from './src/clefts.js'
 import { bonusData } from './src/bonus.js'
-import { satellites } from './src/satellites.js'
 import { wrongWay } from './src/ui.js'
-import { survey, sight } from './src/survey.js'
 import { KARTS, choose, player, kartOf } from './src/karts.js'
-import { CUPS, recordCup, cupPlace, trophy } from './src/cups.js'
+import { CUP, recordCup, trophy } from './src/cups.js'
 import { TIMES } from './src/medaltimes.js'
 import { earn, won, medalCount } from './src/medals.js'
 
@@ -35,11 +33,6 @@ function separated(c, a, b) {
     (along - b.left * cross) * (along + b.right * cross) > 0
   )
 }
-function clearOfRoad(c, site) {
-  const p = c.project(site.x, site.z)
-  return p.d - site.r > c.road.limit(p.s, Math.sign(p.side))
-}
-
 // Check every course in both directions of the mapping used by physics.
 function geometry(c) {
   const { nodes, count, size, len, road } = c
@@ -685,18 +678,10 @@ function drivingSkills(courses) {
 // but replaying with another kart or difficulty must never erase either.
 function progression(courses) {
   const prefs = { cups: { 2: 2 } }
-  for (const { id } of courses) {
-    const version =
-      id < 4
-        ? 8
-        : [
-              4, 7, 8, 9, 10, 11, 13, 14, 16, 22, 23, 24, 25, 33, 35, 37, 45, 49, 50, 61, 70, 81, 85, 96, 104,
-              108, 110, 111, 113,
-            ].includes(id)
-          ? 7
-          : 6
-    assert.equal(recordVersion(id), version)
-    assert.equal(recordId(courses[id]), 'io-trace-' + version + '-' + id)
+  for (const c of courses) {
+    const version = c.id < 4 ? 8 : c.id === 4 ? 7 : 6
+    assert.equal(recordVersion(c.id), version)
+    assert.equal(recordId(c), 'io-trace-' + version + '-' + c.id)
   }
   const io = courses[0],
     live = new Race(io, 'trial', 1),
@@ -707,23 +692,16 @@ function progression(courses) {
   assert.equal(io.deck, deck, 'works lap left the final launcher raised')
   assert.equal(io.leap, leap, 'works lap changed the player replay path')
   assert(!live.eruption.on)
-  assert.equal(CUPS.length, 7)
-  assert.equal(cupPlace(prefs, CUPS[0], 2), 2)
-  assert.equal(trophy(prefs, CUPS[0]), 2)
-  const legs = CUPS.flatMap((cup) => cup.courses)
-  assert.equal(new Set(legs).size, 28)
-  assert.deepEqual(CUPS[0].courses, [0, 1, 2, 3])
-  for (const [i, cup] of CUPS.entries()) {
-    assert.equal(cup.courses.length, 4)
-    assert(cup.courses.every((id) => courses[id] && (!i || id >= 7)))
-    assert.equal(cupPlace(prefs, cup, 0), undefined)
-    recordCup(prefs, cup, 0, 1)
-    recordCup(prefs, cup, 0, 5)
-    assert.equal(cupPlace(prefs, cup, 0), 1)
-    assert.equal(trophy(prefs, cup), 3)
-  }
-  assert.equal(cupPlace(prefs, CUPS[0], 2), 2)
-  assert.equal(TIMES.length, courses.length)
+  assert.equal(trophy(prefs), 2)
+  assert.deepEqual(CUP.courses, [0, 1, 2, 3])
+  recordCup(prefs, 0, 1)
+  recordCup(prefs, 0, 5)
+  assert.deepEqual(prefs.cups, { 0: 1, 2: 2 })
+  assert.equal(trophy(prefs), 3)
+  assert.deepEqual(
+    Object.keys(TIMES).map(Number),
+    courses.map((c) => c.id)
+  )
   for (const { id } of courses) {
     const [bronze, silver, gold, iridium] = TIMES[id]
     assert(Number.isFinite(bronze) && bronze > silver && silver > gold && gold > iridium && iridium > 0)
@@ -749,22 +727,18 @@ function progression(courses) {
     assert(r.player.speed > 0 && Number.isFinite(r.player.s))
   }
   choose(0)
-  console.log('Checked six kart swaps, seven cups and every medal boundary.')
+  console.log('Checked six kart swaps, the cup and every medal boundary.')
 }
 
-registerRuns([{}, {}])
-const routes = moons.slice(7).map((m) => [m.name, m.seed, m.line])
 registerRuns(bonusData)
+const courses = [...COURSES].sort((a, b) => a - b).map((id) => new Course(id)) // the first seven stand at their own number, Juniper Heights last
 assert.deepEqual(
-  moons.slice(7).map((m) => [m.name, m.seed, m.line]),
-  routes
+  courses.map((c) => c.id),
+  [0, 1, 2, 3, 4, 5, 6, 118]
 )
-assert.equal(routes.length, satellites.length - 4 + moons.filter((m) => m.turn).length)
-assert.equal(new Set(routes.map((x) => x[1])).size, routes.length)
-const courses = moons.map((_, i) => new Course(i))
 progression(courses)
 const bounds = courses.map(geometry)
-console.log('Checked', courses.length, 'routes including', routes.length, 'generated sprints.')
+console.log('Checked', courses.length, 'routes.')
 console.log(
   'Smallest radius (m)',
   round(Math.min(...bounds.map((b) => b.radius))),
@@ -801,9 +775,7 @@ for (const c of courses.slice(0, 5)) {
   assert(pilot.offPct < 12 && pilot.rings >= pilot.gates * 0.5 && pilot.drift > 0, c.data.name + ' handling')
   assert(easy.firstCPU > hard.firstCPU, c.data.name + ' pacing reversed')
 }
-const places = courses.filter((c) => c.data.place),
-  sprints = courses.slice(7).filter((c) => !c.data.place)
-for (const c of places) {
+for (const c of courses.filter((c) => c.data.place)) {
   assert(c.pads.length >= 4 && c.jumps.length >= 2 && c.data.road, c.data.name)
   for (const p of c.pads)
     assert(
@@ -811,49 +783,7 @@ for (const c of places) {
       c.data.name + ' strip too close to a ramp'
     )
 }
-assert.equal(new Set(sprints.map((c) => c.data.kind)).size, 10)
-assert.equal(new Set(sprints.map((c) => JSON.stringify(c.data.line))).size, sprints.length)
-for (const c of sprints) {
-  assert.notEqual(c.data.kind, moons[c.id - 1].kind)
-  assert.equal(c.pads.length, 5, c.data.name)
-  assert.equal(c.jumps.length, 2, c.data.name)
-  assert(Math.abs(c.jumps[0].s - c.jumps[1].s) >= 0.17 * c.len)
-  for (const p of c.pads) assert(c.jumps.every((j) => p.s <= j.s - 30 || p.s >= j.s + 70))
-}
-// The site reserves a circular footprint outside the kart's full rail width.
-const instruments = new Set(),
-  sights = new Set()
-for (const c of sprints) {
-  const site = survey(c)
-  assert(clearOfRoad(c, site), c.data.name + ' outpost intersects road')
-  assert(Number.isFinite(site.y) && Number.isFinite(site.yaw))
-  assert.deepEqual(site, survey(new Course(c.id)), c.data.name + ' station moved')
-  instruments.add(site.kind)
-  const mid = sight(c)
-  assert(mid.s > 0.3 * c.len && mid.s < 0.7 * c.len)
-  assert(Number.isFinite(mid.y) && Number.isFinite(mid.yaw))
-  assert(clearOfRoad(c, mid), c.data.name + ' midpoint intersects road')
-  assert(Math.hypot(mid.x - site.x, mid.z - site.z) > mid.r + site.r)
-  assert.deepEqual(mid, sight(new Course(c.id)), c.data.name + ' midpoint moved')
-  sights.add(mid.kind)
-}
-assert.equal(instruments.size, 4)
-assert.equal(sights.size, 4)
-const tightest = sprints.reduce((a, b) => (bounds[a.id].radius < bounds[b.id].radius ? a : b))
-for (const c of new Set([
-  courses[5],
-  courses[6],
-  sprints[0],
-  tightest,
-  sprints.at(-1),
-  ...[0, 1, 2, 3].map((style) => sprints.find((c) => c.surface === style)),
-])) {
-  results.push(drive(c, 1, 'pilot'))
-}
-if (process.argv.includes('--all')) {
-  const seen = new Set(results.map((r) => r.id))
-  for (const c of courses) if (!seen.has(c.id)) results.push(drive(c, 1, 'pilot'))
-}
+for (const c of courses.slice(5)) results.push(drive(c, 1, 'pilot'))
 const summary = [
   'id',
   'level',

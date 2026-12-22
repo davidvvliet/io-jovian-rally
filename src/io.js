@@ -53,7 +53,7 @@ function heatMap() {
   flows.needsUpdate = true
   return flows
 }
-function lavaRock(time, cooled = false) {
+function lavaRock(time) {
   const material = new T.MeshBasicMaterial({
     map: surface(0, 'cliff'),
     vertexColors: true,
@@ -61,21 +61,17 @@ function lavaRock(time, cooled = false) {
   })
   material.onBeforeCompile = (s) => {
     s.uniforms.flow = { value: heatMap() }
-    s.uniforms.cooled = { value: cooled ? 1 : 0 }
     s.uniforms.clock = time
     s.vertexShader =
       'attribute vec2 river; varying vec2 vRiver;\n' +
       s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvRiver=river;')
     s.fragmentShader =
-      'uniform sampler2D flow; uniform float clock,cooled; varying vec2 vRiver;\n' +
+      'uniform sampler2D flow; uniform float clock; varying vec2 vRiver;\n' +
       s.fragmentShader.replace(
         '#include <color_fragment>',
         `
         vec3 rock=diffuseColor.rgb;
         float t=texture2D(flow,vRiver).r;
-        // Lower activity on the sprint routes leaves thin channels of
-        // molten rock beneath a mostly cooled crust.
-        t=mix(t,smoothstep(.38,.91,t),cooled);
         float eddy=sin(clock*2.8-81.*vRiver.y+cos(vRiver.x*238.));
         float heat=t*(.94+.09*eddy)+min(.19,rock.r*.54)*smoothstep(.2,.6,t);
         vec3 light=vec3(1.6*heat*heat, .56*pow(heat,4.), .062*pow(heat,7.));
@@ -562,13 +558,4 @@ export function* buildVolcanoes(scene, course, title = false) {
   return (t) => {
     time.value = t
   }
-}
-
-// Reuse Io's channels and fluted ridges in one draw for the whole sprint.
-export function fissures(scene, time, course, sites) {
-  const peaks = new Stone(),
-    rnd = random(course.data.seed ^ 19663)
-  const ground = (x, z) => course.ground(x, z)
-  for (const site of sites) cone(peaks, rnd, ...site, 2.2, ground)
-  peaks.build(scene, lavaRock(time, true))
 }

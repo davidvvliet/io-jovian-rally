@@ -1,6 +1,3 @@
-import { survey, sight } from './survey.js'
-import { fissures } from './io.js'
-import { surface, family } from './surface.js'
 import { landmarkSites } from './landmarks.js'
 import { europa } from './europa.js'
 import { basin } from './clefts.js'
@@ -157,27 +154,6 @@ class Strata {
     g.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2))
     g.setIndex(this.indices)
     const m = new T.MeshBasicMaterial({ map: relief(seed), vertexColors: true, side: T.DoubleSide })
-    if (this.minor) {
-      // Colour and chips at different resolutions break up tiling across
-      // large faces. Both textures are reused for an entire landscape.
-      const cliff = surface(this.minor, 'cliff')
-      m.onBeforeCompile = (shader) => {
-        shader.uniforms.cliffMap = { value: cliff }
-        shader.fragmentShader =
-          'uniform sampler2D cliffMap;\n' +
-          shader.fragmentShader.replace(
-            '#include <map_fragment>',
-            `
-          vec3 stone=texture2D(cliffMap,vMapUv*1.67).rgb;
-          vec3 chips=texture2D(map,vMapUv*2.71).rgb;
-          vec3 ridges=texture2D(map,vMapUv*vec2(.64,1.13)).rgb;
-          float amount=dot(stone,vec3(.26,.58,.16));
-          vec3 tint=stone/(amount+.085);
-          diffuseColor.rgb*=mix(vec3(.84),tint,.47)*(chips*.53+ridges*.55)*(.78+.95*amount);
-        `
-          )
-      }
-    }
     if (ceilingTime) {
       // Interfering caustic fronts on the underside of the glacier.
       m.onBeforeCompile = (shader) => {
@@ -737,188 +713,6 @@ function caldera(env, x, z, r, h) {
   for (let i = 0; i < n; i++) rock.face(prev[i], prev[(i + 1) % n], [x, top - 0.1 * h, z, 0xffb339, 4])
 }
 
-// Broken fault faces with real shelves. Each formation has a dominant
-// bedding direction and a second, finer scale of fractures around its lip.
-function massif(env, x, z, r, h, azimuth, far = false) {
-  const { rock, id, ground, rand } = env
-  const polar = id === 1,
-    large = far && r >= 31,
-    steps = large ? 21 : far ? 9 : 15
-  const teeth = 3 + floor(rand() * 4),
-    phase = rand() * TAU
-  const stretch = 0.54 + 0.34 * rand(),
-    slope = large ? 0.055 + rand() * 0.15 : 0.09 + rand() * 0.18
-  const shift = rand() * 0.26 - 0.13
-  const base = ground(x, z),
-    ca = cos(azimuth),
-    sa = sin(azimuth)
-  const cap = polar ? 0.62 + rand() * 0.17 : 0.32 + rand() * 0.31
-  const levels = large
-    ? [
-        [1, -0.25, 0.25],
-        [0.84, 0.19, 0.62],
-        [0.82, 0.28, 0.85],
-        [0.77, 0.31, 1.52],
-        [0.74, 0.34, 0.34],
-        [0.69, 0.49, 0.66],
-        [0.61, 0.57, 0.88],
-        [0.6, 0.6, 1.67],
-        [0.57, 0.61, 0.35],
-        [cap * 0.96, 0.79, 0.75],
-        [cap * 0.94, 0.83, 1.25],
-        [cap * 0.89, 0.845, 0.49],
-        [cap * 0.86, 0.96, 0.88],
-        [cap * 0.74, 1, 1.47],
-      ]
-    : far
-      ? [
-          [1, -0.14, 0.28],
-          [0.86, 0.29, 0.64],
-          [0.68, 0.61, 0.84],
-          [cap, 0.94, 0.87],
-          [cap * 0.86, 1, 1.37],
-        ]
-      : [
-          [1, -0.17, 0.27],
-          [0.92, 0.14, 0.61],
-          [0.83, 0.28, 0.88],
-          [0.77, 0.32, 1.21],
-          [0.76, 0.335, 0.47],
-          [0.69, 0.55, 0.74],
-          [0.66, 0.62, 1.32],
-          [0.63, 0.64, 0.48],
-          [cap * 0.94, 0.89, 0.89],
-          [cap * 0.93, 0.97, 1.14],
-          [cap * 0.76, 1, 1.51],
-        ]
-  const tones = env.tones
-  const face = Array.from({ length: steps }, (_, i) => {
-    const a = (TAU * (i + 0.28 * rand())) / steps
-    const prominence = sin(teeth * a + phase) * 0.12 + rand() * 0.12
-    const dx = sin(a) * (0.78 + prominence),
-      dz = cos(a) * stretch * (0.86 + 0.13 * rand())
-    return {
-      u: dx * ca + dz * sa,
-      v: dz * ca - dx * sa,
-      tilt: dx * slope + 0.18 * prominence + 0.13 * (rand() - 0.5),
-      rib: 0.67 + 0.5 * rand(),
-    }
-  })
-  let last
-  for (const [radius, tone, exposure] of levels) {
-    const k = exposure > 1.32 ? 3 : tone < 0.23 ? 0 : tone < 0.58 || exposure < 0.5 ? 1 : tone < 0.96 ? 2 : 3
-    const row = face.map(({ u, v, tilt, rib }) => {
-      const scale = r * radius * (0.943 + rand() * 0.057)
-      const xx = x + u * scale + shift * r * tone * ca,
-        zz = z + v * scale - shift * r * tone * sa
-      const lift = base + h * (tone + tilt * (0.5 + 0.5 * tone))
-      const yy = tone < 0 ? ground(xx, zz) - 1.75 : lift + h * 0.013 * rand()
-      return [xx, yy, zz, tones[k], exposure * rib]
-    })
-    if (last) rock.join(last, row)
-    last = row
-  }
-  const top = [x + shift * r * ca, base + h * 1.013, z - shift * r * sa, tones[3], 1.16]
-  for (let j = 0; j < last.length; j++) rock.face(last[j], last[(j + 1) % steps], top)
-}
-
-function satellite(env) {
-  const { course, id, rand, rock, ground } = env,
-    site = survey(course),
-    mid = sight(course)
-  // Keep colour continuous from the near shoulder to the skyline.
-  // Exposure distinguishes the scarp, weathered face and sunlit lip.
-  const layer = family(course.id),
-    white = new T.Color(0xffffff)
-  const sun = rand() * 0.13
-  const glint = layer.name === 'pack ice' ? 0xf3fbff : layer.pale
-  const lit = (hex, amount) => new T.Color(hex).lerp(white, amount).getHex()
-  env.tones =
-    layer.name === 'pack ice'
-      ? [0x21445d, 0x468eb4, 0x93ceea, glint]
-      : [layer.lo, lit(layer.base, 0.033), lit(layer.hi, 0.112 + sun), lit(glint, 0.19 + sun)]
-  rock.tint = new T.Color(layer.hi)
-  rock.tint.multiplyScalar(1 / Math.max(rock.tint.r, rock.tint.g, rock.tint.b)).lerp(white, 0.81)
-  rock.minor = course.id
-  const height = 0.71 + rand() * 0.59,
-    phase = TAU * rand(),
-    waves = 3 + floor(rand() * 6),
-    vents = []
-  const grid = course.at(-24),
-    inner = course.id < 11,
-    view = course.at(-20).a + 0.29
-  // Leave both the station and its approach clear. At the four inner
-  // moons a low saddle in the direction of Jupiter opens the start vista.
-  function clearance(x, z) {
-    const d = course.project(x, z).d - 17
-    const base = Math.hypot(x - site.x, z - site.z) - site.r
-    return min(d, base, Math.hypot(x - mid.x, z - mid.z) - mid.r)
-  }
-  function skyline(x, z) {
-    const a = Math.atan2(x - grid.x, grid.z - z)
-    return 1 - (inner ? 0.9 : 0.61) * clamp((cos(a - view) - 0.49) * 2.45)
-  }
-  // A broken chain along the outer envelope. Staggered, overlapping
-  // masses leave gaps for the sky instead of building an enclosing wall.
-  for (let i = 0; i < 46; i++) {
-    const a = (i * TAU) / 46,
-      u = sin(a),
-      v = cos(a),
-      cx = course.center.x,
-      cz = course.center.z
-    let span = 0
-    for (const p of course.nodes) span = max(span, (p.x - cx) * u + (p.z - cz) * v)
-    const r = 36 + rand() * 54,
-      d = span + r * 1.13 + 38 + rand() * 58
-    const x = cx + u * d,
-      z = cz + v * d
-    const h =
-      min(r * 0.88, (0.76 + 0.48 * cos(a * waves + phase)) * height * (19 + rand() * 40)) * skyline(x, z)
-    if (h > 5) massif(env, x, z, r, h, a, true)
-  }
-  const count = 33 + floor(rand() * 15),
-    balance = 0.31 + rand() * 0.36
-  for (let i = 0; i < count; i++) {
-    const side = rand() < balance ? 1 : -1
-    const s = (course.len * (i + 0.82 * rand())) / count
-    const { x, z, a } = course.at(s, side * (39 + rand() * 56))
-    const r = min(clearance(x, z) / 1.3, 18 + rand() * 42)
-    if (r < 8) continue
-    const h = min(r * 1.07, (12 + rand() * 28) * height) * skyline(x, z)
-    if (h < 2.5) continue
-    if (id === 0 && r > 16 && (i % 3 === 0 || !vents.length) && h > 8) {
-      vents.push([x, z, r * 1.12, min(r * 0.88, h * 1.21)])
-      continue
-    }
-    if (id === 3 && i % 5 === 0 && r > 18) {
-      crater(env, x, z, r, 36)
-      continue
-    }
-    if (id === 2 && i % 4 === 1) {
-      grooves(env, x, z, r * 0.94, a)
-      continue
-    }
-    if (id === 1 && i % 5 === 0) env.sites.push([x, ground(x, z), z, h * 1.15])
-    const direction = a + TAU * 0.25 + (rand() - 0.5) * 0.62
-    massif(env, x, z, r * 0.9, h, direction)
-    for (let j = 0; j < 3; j++) {
-      const az = direction + (TAU * (j + 0.65 * rand())) / 3
-      const dx = x + sin(az) * r * 0.69,
-        dz = z + cos(az) * r * 0.69
-      const width = r * (0.23 + 0.23 * rand())
-      massif(
-        env,
-        dx,
-        dz,
-        width,
-        min(width * 1.29, h * (0.25 + 0.57 * rand())),
-        direction + 0.38 * rand(),
-        true
-      )
-    }
-  }
-  if (vents.length) fissures(env.scene, env.time, course, vents)
-}
 // Race scenery uses conservative bounding discs checked against the entire
 // spline. Particularly important around switchbacks, where a point well
 // clear of one lane may sit on another.
@@ -1004,9 +798,8 @@ function landscape(env) {
 }
 
 export function ice(scene, course, title = false) {
-  const minor = course.id >= 7
-  const id = minor ? course.data.style : course.id
-  const seed = minor ? course.data.seed : 9741 + id * 733
+  const { id } = course,
+    seed = 9741 + id * 733
   const env = {
     scene,
     course,
@@ -1021,11 +814,10 @@ export function ice(scene, course, title = false) {
   }
   if (course.id === 3) env.rock.dawn = true
   if (course.id === 2) env.rock.auroral = true
-  if (minor) satellite(env)
-  else if (title) titleLandscape(env)
+  if (title) titleLandscape(env)
   else landscape(env)
-  if (id === 3 && !minor && !title) basin(env, outcrop)
-  if (id === 2 && (!minor || env.rand() > 0.45)) aurora(env)
+  if (id === 3 && !title) basin(env, outcrop)
+  if (id === 2) aurora(env)
   // the seabed of course 4: wonders-runs.js
   env.rock.finish(scene, seed)
   plumes(env)

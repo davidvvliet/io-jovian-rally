@@ -1,13 +1,14 @@
 // Bronze, silver and gold on every course, in single races, cups and time trials alike. Above gold, for experts, iridium.
 //   won(prefs,id)                 0 none, 1 bronze, 2 silver, 3 gold, 4 iridium. Kept in prefs.medals[id]
 //   earn(prefs,id,time,rookie,kit)  stores a better medal and returns it, or 0. A race on Rookie gives silver at best, one with power-ups gold
+//   medalCount(prefs), count(prefs,rank)   how many of the eight
 //   medalRow(prefs,id)            the three target times, for course select
 //   medalLine(prefs,id,time,got)  the medal and the next target, for the results
 //   present(view,course,rank,first,time,sound)   the award: a shot like those in finale.js, with .card and .done
 // The times come from lab/garage/medals.mjs, which drives every course with the real physics.
 import * as T from 'three'
 import { TIMES } from './medaltimes.js'
-import { moons } from './course.js'
+import { COURSES } from './course.js'
 import { chart } from './juniper.js'
 import { PI, clamp, makeCanvas } from './mesh.js'
 import { format } from './ui.js'
@@ -23,7 +24,8 @@ export function earn(prefs, id, time, rookie, kit) {
   ;(prefs.medals ??= {})[id] = r
   return r
 }
-export const medalCount = (prefs) => Object.values(prefs.medals || {}).length
+export const count = (prefs, r) => COURSES.filter((id) => won(prefs, id) >= r).length // medals of rank r or better
+export const medalCount = (prefs) => count(prefs, 1)
 export const coin = (r, todo) => '<i class="coin c' + r + (todo ? ' todo' : '') + '"></i>'
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 let styled

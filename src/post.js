@@ -20,6 +20,7 @@ export class Post {
     this.gl = gl
     this.on = true
     this.w = this.h = 0
+    this.fine = this.was = 1
     this.scene = new T.Scene()
     this.cam = new T.Camera()
     this.quad = new T.Mesh(new T.PlaneGeometry(2, 2))
@@ -64,14 +65,15 @@ export class Post {
   }
   size() {
     const { width: w, height: h } = this.gl.domElement
-    if (w === this.w && h === this.h) return
+    if (w === this.w && h === this.h && this.fine === this.was) return
+    this.was = this.fine
     this.w = w
     this.h = h
     this.copy?.dispose()
     this.copy = new T.FramebufferTexture(w, h)
     this.copy.minFilter = this.copy.magFilter = T.LinearFilter
     this.rt.forEach((t, i) => {
-      const n = [4, 8, 8, 24, 24][i]
+      const n = [4, 8, 8, 24, 24][i] * this.fine
       t.setSize(Math.max(1, (w / n) | 0), Math.max(1, (h / n) | 0))
     })
   }
@@ -82,13 +84,13 @@ export class Post {
     this.gl.setRenderTarget(to)
     this.gl.render(this.scene, this.cam)
   }
-  draw({ glow = 1, rush = 0 } = {}) {
+  draw({ glow = 1, rush = 0 } = {}, to = null) {
     if (!this.on) return
     this.size()
     const [a, b, c, d, e] = this.rt,
       { gl, copy, w, h } = this
     gl.copyFramebufferToTexture(copy)
-    this.run(this.pick, copy, a, 1 / w, 1 / h)
+    this.run(this.pick, copy, a, this.fine / w, this.fine / h)
     this.run(this.soft, a.texture, b, 1 / a.width, 0)
     this.run(this.soft, b.texture, c, 0, 1 / b.height)
     this.run(this.soft, c.texture, d, 1.6 / c.width, 0)
@@ -100,7 +102,7 @@ export class Post {
     m.wide.value = e.texture
     m.glow.value = glow
     m.rush.value = rush
-    this.run(this.mix, copy, null)
+    this.run(this.mix, copy, to)
   }
   dispose() {
     this.copy?.dispose()

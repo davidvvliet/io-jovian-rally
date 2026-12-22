@@ -1,5 +1,17 @@
 import { modes as graphicsModes } from './graphics.js'
-import { Course, moons, registerRuns, STEP, wrap } from './course.js'
+import {
+  Course,
+  moons,
+  registerRuns,
+  STEP,
+  wrap,
+  CIRCUITS,
+  RUNS,
+  COURSES,
+  title,
+  sub,
+  called,
+} from './course.js'
 import { bonusData } from './bonus.js'
 import { View } from './view.js'
 import { Race } from './physics.js'
@@ -8,27 +20,26 @@ import { Tape, recordVersion } from './ghost.js'
 import { warmSmoke } from './blast.js'
 import { Hud, icon, key, el, place, format, diagram } from './ui.js'
 import { clamp } from './mesh.js'
+import { suburbWarm } from './suburb.js'
 import { Finale, podium, preparePodium } from './finale.js'
 import { Garage, KARTS, choose, player } from './garage.js'
-import { CUPS, cupScreen, recordCup } from './cups.js'
-import { MoonMap } from './moonmap.js'
+import { CUP, cupScreen, recordCup } from './cups.js'
+import { globe, paintGlobes } from './globes.js'
+import { bringOver } from './saves.js'
 import { haunt, warm } from './works.js'
 import { news, wear } from './liveries.js'
-import { earn, medalRow, medalLine, medalCount, present } from './medals.js'
+import { earn, medalRow, medalLine, medalCount, present, coin, won as medal } from './medals.js'
 import { Controls, cap } from './controls.js'
 import { Options } from './options.js'
 import { words } from './slot.js'
 import { trim, shut } from './bench.js'
 import { DRIVERS } from './rivals.js'
 import { Learn } from './learn.js'
-import { Career, slide, tally, meet } from './career.js'
+import { Career, STOPS, opens, unlocked, slide, tally, meet } from './career.js'
 registerRuns(bonusData)
-// Three lists: circuits, bonus runs, small moons. Juniper Heights has the last number but belongs to the bonus runs
-const lists = [[], [], []]
-moons.forEach((m, i) => lists[i < 4 ? 0 : i < 7 || m.place === 'juniper' ? 1 : 2].push(i))
-const where = (m) => (m.place === 'juniper' ? 'Jupiter orbit' : m.name)
-const listOf = (i) => lists.findIndex((l) => l.includes(i)),
-  laps = (i) => (i < 4 || moons[i].place === 'juniper' ? 3 : 1)
+const lists = [CIRCUITS, RUNS],
+  listOf = (i) => lists.findIndex((l) => l.includes(i)),
+  laps = (i) => (listOf(i) ? 1 : 3)
 const menu = el('menu'),
   utility = el('utility'),
   hud = el('hud')
@@ -38,6 +49,7 @@ let prefs = { music: 80, effects: 100, muted: false, level: 1, records: {}, cups
 try {
   Object.assign(prefs, JSON.parse(localStorage.getItem('io-v1') || '{}'))
 } catch {}
+bringOver(prefs)
 const save = () => {
   try {
     localStorage.setItem('io-v1', JSON.stringify(prefs))
@@ -89,6 +101,7 @@ try {
 }
 
 view.graphics.set(prefs.graphics)
+view.looks.set(prefs.look)
 let state = 'home',
   mode = 'race',
   id = 0,
@@ -113,7 +126,6 @@ let sel = 0,
   count = 0,
   after
 let round = 0,
-  cupAt = 0,
   garage
 const levels = ['Rookie', 'Sport', 'Pro', 'Expert']
 const sounds = (k) => {
@@ -129,7 +141,7 @@ const controls = new Controls({
   press,
   act,
   wake: () => sound.unlock(),
-  tabs: () => ['pick', 'garage', 'map', 'help', 'career'].includes(state),
+  tabs: () => ['pick', 'garage', 'help', 'career'].includes(state),
 })
 const learn = new Learn({ prefs, save, controls, touch })
 const button = (task, text, attr = '') => '<button data-cmd="' + task + '" ' + attr + '>' + text + '</button>'
@@ -154,7 +166,6 @@ function screen(s, html, selected = 0) {
   const list = menu.querySelectorAll('.action')
   if (list.length) list[sel]?.classList.add('on')
   hud.hidden = s !== 'drive'
-  if (s === 'pick') view.sky.warm(() => state === 'pick' || state === 'home' || state === 'map')
   tools()
 }
 function background(idx = 0, preview = false) {
@@ -164,39 +175,34 @@ function background(idx = 0, preview = false) {
   view.load(course, null, preview)
   view.draw(worldTime, 0)
 }
-// Rows of the title screen: Career is on top once it is there
-const row = (k) => k + (career.open ? 1 : 0)
-function home(target = 0) {
+// Rows of the title screen. The first one leads straight to the five circuits
+const ROWS = ['race', 'career', 'prix', 'trial']
+function home(from = 'race') {
   grand = stage = null
   race = null
   if (shown > -2) background(0)
   sound.mode('title')
   sound.warm()
   warmSmoke(() => state === 'home' || (state === 'pick' && id === 0))
+  paintGlobes(view.gl, () => state !== 'drive' && state !== 'finish' && state !== 'ending')
   screen(
     'home',
     '<div class="home"><div class="logo">' +
       el('brand').innerHTML +
       '</div><div class="menuList">' +
-      (career.open
-        ? action(
-            'career',
-            'orbit',
-            'Career' + (career.line?.() ? '<small>' + career.line() + '</small>' : '')
-          )
-        : '') +
       action('race', 'flag', 'Single race') +
+      action('career', 'orbit', 'Career<small>' + career.line() + '</small>') +
       action('prix', 'cup', 'Grand Prix') +
       action('trial', 'clock', 'Time trial') +
       '</div></div><div class="footer">' +
       button('advance', key(icon('up')) + key(icon('down')) + ' Navigate', 'class="keys"') +
       button('accept', key('Enter') + ' Select', 'class="keys"') +
       button('help', icon('pad') + ' Controls') +
-      button('audio', icon('sound') + ' Audio') +
+      button('audio', icon('sound') + ' Settings') +
       '</div>',
-    target
+    ROWS.indexOf(from)
   )
-  career.home?.(menu.querySelector('.home'))
+  career.home(menu.querySelector('.home'))
 }
 function panel(label, title, body, wide = false) {
   return (
@@ -241,16 +247,14 @@ const career = new Career({
   button,
   back: backBtn,
   audio: sound,
-  home: (k, keep) => {
+  home: (row, keep) => {
     shown = keep ? -2 : -1
-    home(k)
+    home(row)
   }, // keep: the picture on screen stays behind the title until another one is loaded
-
   garage(head, back, go, k) {
     background(k, true)
     openGarage(head, back, go)
   },
-  courseName: (k) => (moons[k].sat ? moons[k].name : moons[k].track),
   difficulty: () => difficulty(),
   play(spec) {
     stage = { ...spec, rivals: Array.isArray(spec.rivals) ? spec.rivals : null }
@@ -262,49 +266,6 @@ const career = new Career({
     start()
   },
 })
-const map = new MoonMap({ screen, touch, sound: (k) => sounds(k) })
-const openMap = () =>
-  map.open({
-    id,
-    prefs,
-    head:
-      (mode === 'race' ? 'Single race' : 'Time trial') +
-      ' • ' +
-      medalCount(prefs) +
-      ' / ' +
-      moons.length +
-      ' medals',
-    best: (i) => {
-      const t = prefs.records[recordKey(i)]
-      return t && format(t)
-    },
-    fast: kitBest,
-    back: () => pick(0),
-    kit:
-      mode === 'race' &&
-      ((turn) => {
-        if (turn) {
-          prefs.kit = !learn.kit()
-          save()
-        }
-        return learn.kit()
-      }),
-    level:
-      mode === 'race' &&
-      ((d) => {
-        if (d) {
-          prefs.level = wrap(prefs.level + d, levels.length)
-          save()
-        }
-        return levels[prefs.level]
-      }),
-    go(k) {
-      id = k
-      tab = listOf(k)
-      background(k, true)
-      openGarage(moons[k].name, () => pick(k), start)
-    },
-  })
 let returnTo
 const options = new Options({ screen, touch, controls, learn, sound: (k) => sounds(k), back })
 function instructions() {
@@ -331,84 +292,93 @@ const kitSwitch = (on) =>
 const kitKey = () => button('kit', key(controls.pad ? 'X' : 'U') + ' Power-ups', 'class="keys"')
 const settings = () => '<div class="choices">' + difficulty() + kitSwitch(learn.kit()) + '</div>'
 function championship() {
-  background(CUPS[cupAt].courses[0], true)
+  background(CUP.courses[0], true)
   screen(
     'prix',
-    cupScreen(prefs, cupAt, {
-      level: prefs.level,
-      difficulty: settings(),
+    cupScreen(prefs, {
+      levels,
+      kit: kitSwitch(learn.kit()),
       action: action('startCup', 'flag', 'Choose kart'),
       back: backBtn() + kitKey(),
     })
   )
 }
+// Course select. A bonus run is shut until its duel in the career is won, and says so
 function pick(next = id) {
   id = next
   tab = listOf(id)
-  if (tab === 2) return openMap()
-  const m = moons[id]
+  if (!tab) suburbWarm() // the houses of Juniper Heights are built in idle moments, before anybody goes there
+  const open = unlocked(prefs, id),
+    stop = opens(id),
+    time = prefs.records[recordKey()]
   background(id, true)
   const items = lists[tab]
-    .map((k, i) =>
-      button(
+    .map((k) => {
+      const free = unlocked(prefs, k)
+      return button(
         'pick' + k,
-        diagram(k === id ? course : new Course(k), k === id ? '#141e2a' : '#99b2da') +
-          '<span><small>' +
-          where(moons[k]) +
-          '</small>' +
-          moons[k].track +
-          '</span><em>0' +
-          (i + 1) +
-          '</em>',
-        'class="selectable' + (k === id ? ' on' : '') + '"'
+        globe(k) +
+          '<span>' +
+          title(k) +
+          '<small>' +
+          (free ? sub(k) : 'Beat ' + STOPS[opens(k)].name + ' in the career') +
+          '</small></span>' +
+          (free ? coin(medal(prefs, k)) : icon('lock')),
+        'class="selectable' + (k === id ? ' on' : '') + (free ? '' : ' shut') + '"'
       )
-    )
+    })
     .join('')
   screen(
     'pick',
-    '<section class="courses"><div class="head">' +
+    '<section class="courses pick"><div class="head">' +
       (mode === 'race' ? 'Single race' : 'Time trial') +
-      ' • ' +
+      '<span>' +
       medalCount(prefs) +
       ' / ' +
-      moons.length +
-      ' medals</div><h1>Select course</h1>' +
+      COURSES.length +
+      ' medals</span></div>' +
       '<div class="tabs">' +
-      ['Circuits', 'Bonus runs', 'Small moons']
+      ['Circuits', 'Bonus runs']
         .map((label, i) => button('tab' + i, label, i === tab ? 'class="active"' : ''))
         .join('') +
       '</div>' +
       '<div class="tabItems">' +
       items +
       '</div>' +
-      '<div class="details"><span>' +
-      (course.len / 1000).toFixed(2) +
-      ' KM &nbsp; / &nbsp; ' +
-      (laps(id) > 1 ? laps(id) + ' LAPS' : '1 LAP') +
-      '</span><span>Best &nbsp;' +
-      (prefs.records[recordKey()] ? format(prefs.records[recordKey()]) : '—') +
-      (kitBest(id) && ' &nbsp;·&nbsp; Power-ups &nbsp;' + kitBest(id)) +
-      '</span></div>' +
-      medalRow(prefs, id) +
-      (mode === 'trial'
-        ? '<p class="trialtip">Race your own ghost. Gold unlocks the works ghost. Press ' +
-          cap(controls.keys.ghost[0]) +
-          ' to switch.</p>'
-        : settings()) +
+      (!open
+        ? '<p class="trialtip">Beat ' +
+          STOPS[stop].name +
+          ' at career stop ' +
+          (stop + 1) +
+          ' and ' +
+          title(id) +
+          ' is yours to race.</p>'
+        : mode === 'trial'
+          ? '<p class="trialtip">Race your own ghost. Gold unlocks the works ghost. Press ' +
+            cap(controls.keys.ghost[0]) +
+            ' to switch.</p>'
+          : settings()) +
       '<div class="menuList">' +
-      action('start', 'play', 'Choose kart') +
+      (open ? action('start', 'play', 'Choose kart') : action('earn', 'orbit', 'Career stop ' + (stop + 1))) +
       '</div></section>' +
       '<div class="route">' +
       diagram(course) +
-      '<div class="head">' +
-      (m.sat ? m.sat.km.toLocaleString('en-US') + ' km from Jupiter' : where(m)) +
-      '</div><h2>' +
-      (m.sat ? m.name : m.track) +
-      '</h2></div>' +
+      '<h2>' +
+      moons[id].track +
+      '</h2><p>' +
+      (course.len / 1000).toFixed(2) +
+      ' km<i></i>' +
+      (laps(id) > 1 ? laps(id) + ' laps' : '1 lap') +
+      '<i></i>Best ' +
+      (time ? format(time) : '—') +
+      '</p>' +
+      (kitBest(id) ? '<p>With power-ups ' + kitBest(id) + '</p>' : '') +
+      medalRow(prefs, id) +
+      '</div>' +
       '<div class="footer">' +
       backBtn() +
-      button('nextTab', key('Tab') + ' Series', 'class="keys"') +
-      (mode === 'trial' ? '' : kitKey()) +
+      button('nextTab', key('Tab') + (tab ? ' Circuits' : ' Bonus runs'), 'class="keys"') +
+      (mode === 'trial' || !open ? '' : kitKey()) +
       '</div>'
   )
 }
@@ -419,7 +389,6 @@ const kitBest = (i) => {
   const t = mode === 'race' && prefs.records[recordKey(i, true)]
   return t ? format(t) : ''
 }
-const courseName = () => (course.data.sat ? course.data.name : course.data.track)
 // kart: whose it is, undefined for the player, else 1 to 5
 function gameEvent(k, label, strength, kart) {
   if (k === 'lap' && race.laps > 1 && race.player.lap === race.laps) sound.finalLap()
@@ -466,13 +435,16 @@ function start() {
   count = race.count = 3
   jump = boost = launch = wasGas = item = itemBack = false
   sound.grid(player())
-  sound.mode('drive', [0, 1, 2, 2, 1, 0, 2][id] ?? id % 3, id)
+  sound.mode('drive', id)
   screen('drive', '')
   overlay.update(count)
   view.draw(worldTime, 0)
   acc = 0
   previous = performance.now()
 }
+const picture = () =>
+  action('look', 'screen', 'Look <b>' + view.looks.name + '</b>') +
+  action('graphics', 'screen', 'Graphics <b>' + view.graphics.mode + '</b>')
 function pause() {
   if (state !== 'drive') return
   controls.held.clear()
@@ -481,7 +453,7 @@ function pause() {
   screen(
     'pause',
     panel(
-      courseName(),
+      called(id),
       'Paused',
       '<div class="menuList">' +
         action('resume', 'play', 'Resume') +
@@ -489,7 +461,7 @@ function pause() {
         action('help', 'pad', 'Controls') +
         action('quit', 'home', grand ? 'Leave cup' : stage ? 'Leave' : 'Select course') +
         '</div>' +
-        action('graphics', 'screen', 'Graphics <b>' + view.graphics.mode + '</b>') +
+        picture() +
         sliders()
     )
   )
@@ -500,7 +472,7 @@ function resume() {
   acc = 0
   overlay.update(count)
   previous = performance.now()
-  sound.mode('drive', [0, 1, 2, 2, 1, 0, 2][id] ?? id % 3, id)
+  sound.mode('drive', id)
   screen('drive', '')
 }
 function finish() {
@@ -546,7 +518,7 @@ function finish() {
       })
       score.sort((a, b) => b.pt - a.pt || a.time - b.time)
       cupPlace = score.findIndex((q) => q.name === 'You') + 1
-      if (round === 3) recordCup(prefs, grand, prefs.level, cupPlace)
+      if (round === 3) recordCup(prefs, prefs.level, cupPlace)
       rows = score
         .map(
           (s, i) =>
@@ -629,7 +601,7 @@ function finish() {
       screen(
         'results',
         panel(
-          grand ? grand.name + ' • ' + (round + 1) + ' / 4' : courseName(),
+          grand ? grand.name + ' • ' + (round + 1) + ' / 4 • ' + title(id) : called(id),
           grand && round === 3
             ? place(cupPlace) + ' overall'
             : trial
@@ -709,7 +681,7 @@ function back() {
     } else home(returnTo.pos)
   } else if (state === 'drive') pause()
   else if (state === 'pause') resume()
-  else if (state === 'pick' || state === 'prix') home(row(state === 'prix' ? 1 : mode === 'trial' ? 2 : 0))
+  else if (state === 'pick' || state === 'prix') home(state === 'prix' ? 'prix' : mode)
   else if (state === 'results') command('quit')
 }
 function advance(dir) {
@@ -718,18 +690,17 @@ function advance(dir) {
     pick(l[wrap(l.indexOf(id) + dir, l.length)])
     return
   }
-  if (state === 'prix') {
-    cupAt = wrap(cupAt + dir, CUPS.length)
-    return championship()
-  }
-  const rows = menu.querySelectorAll('.action')
+  if (state === 'prix') return command('level' + wrap(prefs.level + dir, levels.length))
+  const rows = menu.querySelectorAll('.action'),
+    slider = document.activeElement
   if (!rows.length) return
+  if (slider?.type === 'range') slider.blur() // on a row left and right belong to the row
   rows[sel]?.classList.remove('on')
   sel = wrap(sel + dir, rows.length)
   rows[sel].classList.add('on')
 }
 function command(k) {
-  if (!k || career.command?.(k) || options.command(k) || garage.command(k) || map.command(k)) return
+  if (!k || career.command(k) || options.command(k) || garage.command(k)) return
   if (k === 'mute') {
     prefs.muted = !prefs.muted
     sound.mute(prefs.muted)
@@ -746,36 +717,39 @@ function command(k) {
   sounds(k === 'start' || k === 'startCup' ? 'start' : 'select')
   if (k === 'back') back()
   if (k === 'advance') advance(1)
-  if (k === 'career' && career.open) {
+  if (k === 'career') {
     shown = -1
     career.open()
+  }
+  if (k === 'earn') {
+    shown = -1
+    career.open(undefined, opens(id))
   }
   if (k === 'race' || k === 'trial') {
     mode = k
     grand = null
-    pick()
-  }
+    pick(tab ? 0 : id)
+  } // from the title one always sees the four moons and the cylinder
   if (k === 'prix') {
     grand = null
     championship()
   }
-  if (k === 'startCup') {
-    const cup = CUPS[cupAt]
-    openGarage(cup.name, championship, () => {
-      grand = cup
+  if (k === 'startCup')
+    openGarage(CUP.name, championship, () => {
+      grand = CUP
       round = 0
-      id = cup.courses[0]
+      id = CUP.courses[0]
       mode = 'race'
       score = []
       start()
     })
-  }
-  if (/^cup\d/.test(k)) {
-    cupAt = +k.slice(3)
+  if (/^level\d/.test(k)) {
+    prefs.level = +k.slice(5)
+    save()
     championship()
   }
   if (k.startsWith('tab')) pick(lists[+k.slice(3)][0])
-  if (k === 'nextTab' && state === 'pick') pick(lists[(tab + 1) % 3][0])
+  if (k === 'nextTab' && state === 'pick') pick(lists[1 - tab][0])
   if (k === 'kit') {
     prefs.kit = !learn.kit()
     save()
@@ -792,14 +766,32 @@ function command(k) {
   if (k === 'help') instructions()
   if (k === 'audio') {
     returnTo = { s: state, pos: sel }
-    screen('audio', panel('Jovian Rally', 'Audio', sliders() + action('back', 'back', 'Back')))
+    screen(
+      'audio',
+      panel(
+        'Jovian Rally',
+        'Settings',
+        sliders() + '<div class="menuList">' + picture() + action('back', 'back', 'Back') + '</div>'
+      ),
+      2
+    )
     if (!touch) menu.querySelector('[data-volume]').focus()
   }
   if (k === 'start') {
-    if (state === 'pick') openGarage(course.data.track + ' • ' + where(course.data), () => pick(), start)
+    if (state === 'pick') openGarage(called(id), () => pick(), start)
     else start()
   }
-  if ((k === 'graphics' || k === 'graphicsBack') && state === 'pause') {
+  if ((k === 'look' || k === 'lookBack') && (state === 'pause' || state === 'audio')) {
+    const control = menu.querySelector('[data-cmd=look]'),
+      rows = menu.querySelectorAll('.action')
+    rows[sel]?.classList.remove('on')
+    sel = [...rows].indexOf(control)
+    control.classList.add('on')
+    prefs.look = control.querySelector('b').textContent = view.looks.next(k === 'look' ? 1 : -1)
+    save()
+    view.draw(worldTime, 0)
+  }
+  if ((k === 'graphics' || k === 'graphicsBack') && (state === 'pause' || state === 'audio')) {
     const control = menu.querySelector('[data-cmd=graphics]')
     const rows = menu.querySelectorAll('.action')
     rows[sel]?.classList.remove('on')
@@ -877,7 +869,7 @@ function press(code) {
   if (code === 'KeyF' && state !== 'drive') return command('full')
   if (state === 'ending') return career.press?.(code)
   if (state === 'finish') return view.shot.skip()
-  if (career.press?.(code) || options.press(code) || garage.press(code) || map.press(code)) return
+  if (career.press(code) || options.press(code) || garage.press(code)) return
   if (code === 'Escape' || code === 'KeyP') return command('back')
   if (state === 'drive') return
   if (code === 'Enter' || code === 'Space') command('accept')
@@ -891,8 +883,10 @@ function press(code) {
   }
   if (['ArrowRight', 'KeyD', 'ArrowLeft', 'KeyA'].includes(code)) {
     const right = code === 'ArrowRight' || code === 'KeyD'
-    if (state === 'pause' && menu.querySelector('[data-cmd=graphics].on'))
-      command(right ? 'graphics' : 'graphicsBack')
+    const row =
+      (state === 'pause' || state === 'audio') &&
+      menu.querySelector('[data-cmd=graphics].on,[data-cmd=look].on')?.dataset.cmd
+    if (row) command(right ? row : row + 'Back')
     else if (state === 'prix' || (state === 'pick' && mode !== 'trial')) command(right ? 'harder' : 'easier')
     else if (state === 'pick') {
       sounds('select')
@@ -1017,7 +1011,7 @@ function render(dt) {
   // Reserve the last half-second before launch for the race itself.
   if (grand && ((live && count < 2.85 && count > 0.55) || (state === 'results' && round < 3)))
     preparePodium(view)
-  if (state !== 'map' && (live || view.shot || !view.race)) {
+  if (live || view.shot || !view.race) {
     worldTime += dt
     view.draw(worldTime, dt, live && (controls.is('back') || controls.button('back')))
   }

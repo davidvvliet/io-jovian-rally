@@ -13,18 +13,10 @@
 //                               With road.js terrain:  scene.add(bands(id,(x,z)=>course.project(x,z).d<19?null
 //                                 :course.ground(x,z)-.21,{x:course.center.x,z:course.center.z}))
 //   macro()                     shared 128 px low-contrast map: R = brightness, G = tint, .5 = neutral
-//   variant(id,{seed})          look of a seeded moon (7+): one of the FAMILIES below that suits its scenery style
-//                               (read from course.js), never the same as the two moons before it in the menu, plus a
-//                               slight shade of its own. Also takes style, family (a name) and base (sRGB hex to tint
-//                               towards). Optional: a moon nobody registered gets the same look from its own data
-//   family(id)                  palette of a seeded moon for matching scenery: {name, base, hi, lo, pale, rock, ...}
-//                               as sRGB hex. null for 0-6
-//   prepare(id)                 paints all five now, for a loading screen
-//   release(id)                 frees that course's textures and materials
 //   scroll(dt)                  once per frame: lava creeps, all hot surfaces breathe
 //   METRES[kind], mean(id,kind) the numbers below
 //
-// ids: 0 Io, 1 Europa, 2 Ganymede, 3 Callisto, 4 Europa's ocean, 5 Io lava tube, 6 ring run, 7+ seeded moons
+// ids: 0 Io, 1 Europa, 2 Ganymede, 3 Callisto, 4 Europa's ocean, 5 Io lava tube, 6 ring run. Juniper Heights (118) paints its own ground
 //
 // HOW TO USE. The maps carry the hue, so vertex colours should carry LIGHT, not paint: near-neutral,
 // 1.0 = flat ground in full sun, warm above 1 for grazing sun, .3-.5 and cool for shade. Values to about
@@ -37,7 +29,6 @@
 // alone is only its quiet base colour. The fast line is worked out here from the course, so road.js passes nothing extra.
 //
 // Linear mean luminance of each map, hit by finish(). In sRGB: .05=25% .1=35% .2=48% .3=58% .4=67%
-// Ids 7+ carry theirs in FAMILIES: road .036-.16, shoulder .05-.36, ground .05-.48, cliff .045-.24, hot .115-.18.
 //              Io   Europa Ganym. Callisto Ocean Tube  Ring         metres per tile and mapping
 //   road      .050   .130   .130   .030    .062  .026  .092         8.7  half the road: u=side/8.7, v=s/8.7
 //   shoulder  .130   .420   .110   .050    .085  .040  .080         5    u across, v along, or planar
@@ -52,26 +43,19 @@
 // TINT pair for the sign of a second noise.
 import * as T from 'three'
 import { random, makeCanvas, clamp, TAU } from './mesh.js'
-import { Course, moons } from './course.js'
+import { Course } from './course.js'
 
 export const KINDS = ['road', 'shoulder', 'ground', 'cliff', 'hot']
 export const METRES = { road: 8.7, shoulder: 5, ground: 14, cliff: 16, hot: 9 }
 const MEAN = {
-  // columns: ids 0-6. Small moons keep theirs in FAMILIES
+  // columns: ids 0-6
   road: [0.05, 0.13, 0.13, 0.03, 0.062, 0.026, 0.092],
   shoulder: [0.13, 0.42, 0.11, 0.05, 0.085, 0.04, 0.08],
   ground: [0.36, 0.6, 0.1, 0.055, 0.08, 0.035, 0.085],
   cliff: [0.07, 0.24, 0.095, 0.05, 0.07, 0.035, 0.075],
   hot: [0.115, 0.13, 0.2, 0.17, 0.11, 0.17, 0.13],
 }
-export const mean = (id, kind) =>
-  id < 7
-    ? MEAN[kind][id]
-    : kind === 'hot'
-      ? look(id).style < 2
-        ? [0.115, 0.13][look(id).style]
-        : 0.18
-      : look(id).family.mean[KINDS.indexOf(kind)]
+export const mean = (id, kind) => MEAN[kind][id]
 // Linear multipliers for the two ends of the macro tint. Open ground gets them in full, the rest a third.
 const TINT = [
   [
@@ -365,15 +349,6 @@ function craters(h, list) {
     }
   return ray
 }
-// Distance in px to a wrapped line family a*u+b*v=phase (integer a,b), bent by a noise field.
-const line = (a, b, phase, w, amp) => {
-  const s = N / Math.hypot(a, b)
-  return (i, x, y) => {
-    const t = (a * x) / N + (b * y) / N + phase + w[i] * amp
-    return (t - Math.round(t)) * s
-  }
-}
-
 class Paint {
   constructor(base) {
     this.c = new Float32Array(A * 3)
@@ -449,16 +424,6 @@ class Paint {
     return m
   }
   // Swing the overall hue to `hex` and keep the painted variation.
-  tint(hex, amount = 0.85) {
-    const b = rgb(hex),
-      m = this.average(),
-      L = (v) => v[0] * 0.3 + v[1] * 0.59 + v[2] * 0.11,
-      k = L(m) / L(b),
-      c = this.c
-    const f = b.map((v, i) => 1 + ((v * k) / m[i] - 1) * amount)
-    for (let i = 0; i < A * 3; i++) c[i] *= f[i % 3]
-    return this
-  }
   finish(mean) {
     const c = this.c,
       ctx = makeCanvas(N, N),
@@ -997,391 +962,6 @@ function charge() {
     .lay(0xeafcff, (i, x, y) => smooth(0.2, -2, slot(x, y)))
 }
 
-// Painters for the small moons ----------------------------------------------
-// Powder deep enough to slump: soft parallel grooves with pit chains along them, as on Phobos.
-function powder(p) {
-  const f = fbm(4, 4, 6, 0.5),
-    q = fbm(4, 4, 5, 0.55),
-    g = noise(128),
-    w = fbm(3, 3, 4),
-    s = stones(24, p.keep ?? 0.92, 2.4)
-  const l1 = line(1, 2, 0.2, w, 0.12),
-    l2 = line(1, 2, 0.62, w, 0.2),
-    l3 = line(2, -1, 0.4, q, 0.1),
-    groove = field(),
-    h = field()
-  each((i, x, y) => {
-    const a = l1(i, x, y) / 9,
-      b = l2(i, x, y) / 5,
-      c = l3(i, x, y) / 6,
-      pit = 0.55 + 0.45 * Math.sin((((x * 2 - y) * TAU) / N) * 5 + q[i] * 4) // beads the groove
-    groove[i] = Math.max(
-      Math.exp(-a * a) * pit,
-      Math.exp(-b * b) * 0.7,
-      Math.exp(-c * c) * 0.5 * smooth(-0.2, 0.4, q[i])
-    )
-    h[i] = f[i] * 5 + g[i] * 0.35 + s.h[i] * 1.1 - groove[i] * 5.5
-  })
-  const ray = craters(h, p.pits)
-  return new Paint(p.base)
-    .lay(p.hi, (i) => smooth(-0.1, 0.7, f[i]) * 0.75)
-    .lay(p.lo, (i) => smooth(0.1, -0.7, q[i]) * 0.7)
-    .lay(p.lo, (i) => groove[i] * 0.45)
-    .lay(p.pale, (i) => ray[i] * 0.35)
-    .lay(p.rock, (i) => s.m[i] * 0.8)
-    .light(h, { k: 0.17, ao: 0.07, r: 8, edge: 0.08 })
-    .flatten(0.8)
-    .soft(0.9)
-}
-// Boulder field, stones on stones at three sizes. Frost survives only on the faces that look away from the sun.
-function rubble(p) {
-  const a = stones(6, 0.42, 10, 0.6),
-    b = stones(13, 0.4, 5, 0.55),
-    c = stones(30, 0.4, 2.1),
-    f = fbm(6, 6, 5, 0.58),
-    q = fbm(3, 3, 5, 0.55),
-    g = noise(128)
-  const h = make((i) => Math.max(a.h[i] * 1.15, b.h[i] * 1.05, c.h[i] * 0.9) + f[i] * 2.2 + g[i] * 0.6),
-    big = make((i) => Math.max(a.m[i], b.m[i]))
-  const shade = make((i, x, y) => h[at(x - 3, y + 3)] - h[at(x + 1, y - 1)])
-  return new Paint(p.base)
-    .lay(p.lo, (i) => smooth(0.2, -0.6, f[i]) * 0.7)
-    .lay(p.rock, (i) => c.m[i] * 0.6)
-    .lay(p.rock, big)
-    .lay(p.hi, (i) => a.m[i] * (a.c.b[i] > 0.5) * 0.6 + b.m[i] * (b.c.b[i] > 0.65) * 0.6)
-    .light(h, { k: 0.2, ao: 0.1, r: 7, edge: 0.13, cool: 0.1 })
-    .flatten(0.8)
-    .lay(p.frost, (i) => smooth(0.5, 4, shade[i]) * smooth(-0.35, 0.35, q[i]) * 0.8)
-    .lay(p.frost, (i) => (1 - big[i]) * smooth(0.15, 0.75, q[i] + f[i] * 0.3) * 0.55)
-    .soft(0.9)
-}
-// Ice shattered into tilted plates. Snow bridges some of the cracks, the open ones go deep blue.
-function floes(p) {
-  const f = fbm(5, 5, 6, 0.5),
-    q = fbm(4, 4, 4, 0.55),
-    z = fbm(3, 3, 3),
-    g = noise(128),
-    c = cells(4, 4, { wx: f, wy: q, bend: 9, jitter: 1.1 }),
-    d = cells(10, 10, { wx: q, wy: f, bend: 5, jitter: 1.1 })
-  const open = make((i) => smooth(-0.45, 0.25, z[i])),
-    wide = make((i) => 1.6 + 4 * smooth(-0.1, 0.7, q[i])),
-    fine = make((i) => smooth(0.25, -0.3, z[i] + (c.b[i] - 0.5) * 0.6))
-  const h = make(
-    (i) =>
-      (c.x[i] * (c.a[i] - 0.5) + c.y[i] * (c.b[i] - 0.5)) * 0.3 +
-      c.a[i] * 4 +
-      Math.min(c.e[i], wide[i] + 1.5) * 1.2 * open[i] +
-      ((d.x[i] * (d.a[i] - 0.5) + d.y[i] * (d.b[i] - 0.5)) * 0.3 + Math.min(d.e[i], 1.8) * 0.8) * fine[i] +
-      f[i] * 3.2 +
-      g[i] * 0.3
-  )
-  return new Paint(p.base)
-    .lay(p.hi, (i) => smooth(0.3, 0.95, c.a[i]) * 0.7)
-    .lay(p.lo, (i) => smooth(0.45, 0, c.b[i]) * 0.55)
-    .lay(p.hi, (i) => smooth(0.05, 0.7, f[i]) * 0.6)
-    .lay(p.lo, (i) => smooth(1.6, 0.2, d.e[i]) * fine[i] * 0.75)
-    .light(h, { k: 0.17, ao: 0.07, r: 7, edge: 0.09, cool: 0.12 })
-    .flatten(0.8)
-    .soft(0.7)
-    .lay(p.lo, (i) => smooth(wide[i] + 7, wide[i], c.e[i]) * open[i] * 0.5)
-    .lay(p.deep, (i) => smooth(wide[i], wide[i] * 0.35, c.e[i]) * open[i] * 0.9)
-}
-// Red rock under a patchy crust of sulfur: yellow skins with cracked, lifted rims and white fumarole salts.
-function stain(p) {
-  const f = fbm(6, 6, 5, 0.56),
-    q = fbm(7, 7, 5, 0.6),
-    g = noise(128),
-    s = stones(22, 0.82, 3),
-    c = cells(12, 12, { wx: f, wy: q, bend: 8 }),
-    d = make((i) => q[i] + f[i] * 0.28)
-  const skin = make((i) => smooth(0.12, 0.26, d[i])),
-    h = make(
-      (i) =>
-        f[i] * 4.6 +
-        g[i] * 0.5 +
-        s.h[i] * 1.1 * (1 - skin[i]) +
-        skin[i] * (2.4 + Math.min(c.e[i], 2.2) * 0.8) +
-        smooth(0.12, 0.03, Math.abs(d[i] - 0.25)) * 1.3
-    )
-  return new Paint(p.base)
-    .lay(p.hi, (i) => smooth(0, 0.8, f[i]) * 0.7)
-    .lay(p.lo, (i) => smooth(0, -0.7, f[i]) * 0.7)
-    .lay(p.lo, (i) => s.m[i] * 0.7)
-    .lay(p.rust, (i) => smooth(-0.25, 0.2, d[i]) * 0.6)
-    .lay(p.salt, (i) => skin[i] * (0.5 + f[i] * 0.4))
-    .lay(p.pale, (i) => smooth(0.5, 1, d[i]) * 0.6)
-    .lay(p.rust, (i) => skin[i] * smooth(1.4, 0.2, c.e[i]) * 0.6)
-    .light(h, { k: 0.18, ao: 0.085, r: 6, edge: 0.11 })
-    .flatten(0.75)
-    .soft(0.88)
-}
-// Riven slate: thin sheets broken back in steps, so parallel edges run across each block, and a few sharp splinters.
-function sheets(p) {
-  const f = fbm(3, 3, 5, 0.45),
-    q = fbm(5, 5, 5, 0.55),
-    g = noise(128),
-    c = cells(4, 4, { wx: q, wy: f, bend: 5, jitter: 1.1 }),
-    s = stones(20, 0.9, 3, 0.8)
-  const v = make(
-      (i) =>
-        f[i] * 1.3 + c.b[i] * 3 + (c.x[i] * Math.cos(c.a[i] * TAU) + c.y[i] * Math.sin(c.a[i] * TAU)) * 0.085
-    ),
-    n = make((i) => Math.floor(v[i])),
-    u = make((i) => v[i] - n[i])
-  const tone = (k) => {
-    const t = Math.sin(k * 127.1 + 3) * 43758.5
-    return t - Math.floor(t)
-  }
-  const h = make(
-    (i) =>
-      (n[i] + smooth(0, 0.13, u[i])) * 4.6 +
-      Math.min(c.e[i], 1.6) * 1.2 +
-      q[i] * 1.4 +
-      g[i] * 0.3 +
-      s.h[i] * 1.2
-  )
-  return new Paint(p.base)
-    .lay(p.hi, (i) => smooth(0.5, 1, tone(n[i])) * 0.75)
-    .lay(p.lo, (i) => smooth(0.45, 0, tone(n[i])) * 0.7)
-    .lay(p.rust, (i) => smooth(0.25, 0.85, q[i]) * 0.4)
-    .lay(p.hi, (i) => s.m[i] * 0.5)
-    .light(h, { k: 0.2, ao: 0.1, r: 6, edge: 0.13, cool: 0.1 })
-    .flatten(0.8)
-    .soft(0.9)
-    .lay(p.pale, (i) => smooth(0.3, 0.05, u[i]) * smooth(0, 0.5, q[i]) * 0.45)
-    .lay(p.lo, (i) => smooth(1.1, 0.2, c.e[i]) * 0.7)
-}
-// Crossed crystal lamellae of etched meteoric iron. Whole numbers of lines per tile, a new heading in every grain.
-const HATCH = [
-  [23, 0],
-  [11, 20],
-  [11, -20],
-  [0, 23],
-]
-const etch = (c, w) =>
-  make((i, x, y) => {
-    const [a, b] = HATCH[(c.a[i] * 4) & 3]
-    return Math.sin(((x * a + y * b) / N + w[i] * 0.5) * TAU) * smooth(0.5, 2.5, c.e[i])
-  })
-// Bare nickel-iron: heat-dimpled metal in big faceted plates, bright where scoured, rust in the hollows.
-function iron(p) {
-  const f = fbm(5, 5, 5, 0.55),
-    q = fbm(3, 3, 5, 0.55),
-    g = noise(128),
-    c = cells(4, 4, { wx: f, wy: q, bend: 7, jitter: 1.1 }),
-    d = cells(9, 9, { wx: q, wy: f, bend: 10 }),
-    l = etch(c, q)
-  const bare = make((i) => smooth(-0.25, 0.35, q[i] + (c.b[i] - 0.5) * 0.7)),
-    bowl = make((i) => Math.sqrt(Math.min(d.e[i], 11)))
-  const h = make(
-    (i) =>
-      c.a[i] * 9 +
-      (c.x[i] * (c.b[i] - 0.5) + c.y[i] * (c.a[i] - 0.5)) * 0.24 +
-      Math.min(c.e[i], 3) * 1.2 -
-      bowl[i] * 1.1 * (0.4 + 0.6 * bare[i]) +
-      l[i] * 0.4 * bare[i] +
-      f[i] * 2 +
-      g[i] * 0.4 * (1.4 - bare[i])
-  )
-  return new Paint(p.base)
-    .lay(p.hi, (i) => bare[i] * smooth(0.2, 0.9, c.b[i]) * 0.8)
-    .lay(p.lo, (i) => smooth(0.4, 0, c.a[i]) * 0.6)
-    .lay(p.pale, (i) => smooth(0.2, 1, l[i]) * bare[i] * 0.3)
-    .lay(p.rust, (i) => (1 - bare[i]) * (0.55 + f[i] * 0.5))
-    .lay(p.rust, (i) => smooth(5, 1, c.e[i]) * 0.55)
-    .light(h, { k: 0.2, ao: 0.1, r: 7, edge: 0.16, cool: 0.12 })
-    .flatten(0.75)
-    .soft(0.92)
-}
-// Coarse olivine sand between knobs of black pyroxene.
-function crystals(p) {
-  const f = fbm(5, 5, 5, 0.56),
-    q = fbm(3, 3, 5, 0.55),
-    g = noise(128),
-    c = cells(46, 46, { wx: f, wy: q, bend: 3 }),
-    d = cells(9, 9, { wx: f, wy: q, bend: 12 }),
-    s = stones(18, 0.72, 4, 0.7)
-  const knob = make((i) => smooth(0.12, 0.32, q[i] + (d.a[i] - 0.5) * 0.5) * smooth(0.3, 2, d.e[i]))
-  const h = make(
-    (i) =>
-      f[i] * 4 +
-      Math.min(c.e[i], 1.5) * 0.8 +
-      c.a[i] * 0.8 +
-      knob[i] * (5 + Math.min(d.e[i], 7) * 0.9 + (d.x[i] * (d.b[i] - 0.5) + d.y[i] * (d.a[i] - 0.5)) * 0.3) +
-      s.h[i] * (1 - knob[i]) * 0.9 +
-      g[i] * 0.4
-  )
-  return new Paint(p.base)
-    .lay(p.hi, (i) => smooth(0.45, 1, c.a[i]) * 0.7)
-    .lay(p.lo, (i) => smooth(0.4, 0, c.b[i]) * 0.6)
-    .lay(p.hi, (i) => smooth(0, 0.8, f[i]) * 0.5)
-    .lay(p.rock, (i) => s.m[i] * 0.75)
-    .lay(p.rock, knob)
-    .lay(p.pale, (i) => (1 - knob[i]) * (c.a[i] > 0.94) * smooth(0.3, 1.3, c.e[i]) * 0.55)
-    .light(h, { k: 0.19, ao: 0.09, r: 7, edge: 0.12, cool: 0.08 })
-    .flatten(0.8)
-    .soft(0.85)
-}
-// Pierced steel planking laid lengthwise and half lost under fines. p.sand = how much of it is buried.
-function planking(p) {
-  const f = fbm(6, 6, 5, 0.56),
-    q = fbm(3, 4, 5, 0.55),
-    g = noise(128),
-    s = scratches(120, 16, 120, 0, 0.2),
-    tone = Array.from({ length: 8 }, () => rnd() - 0.5)
-  const jx = (x) => Math.min(x & 63, 64 - (x & 63)),
-    jy = (x, y) => {
-      const v = (y + [0, 150, 70, 214][x >> 6]) & M
-      return Math.min(v, N - v)
-    }
-  const hole = (x, y) => {
-    const a = (((x + 11) & 63) % 21) - 10.5,
-      b = Math.max(0, Math.abs(((y + ((((x + 11) & 63) / 21) | 0) * 16) & 31) - 16) - 6)
-    return jx(x) < 4 ? 9 : Math.hypot(a, b)
-  }
-  const sand = make((i, x, y) =>
-    smooth(-0.22, 0.3, q[i] * 0.75 + f[i] * 0.55 + p.sand + smooth(7, 0, jx(x)) * 0.25)
-  )
-  const h = make((i, x, y) => {
-    const m = 1 - sand[i]
-    return (
-      f[i] * 2.6 * sand[i] +
-      sand[i] * 1.8 +
-      g[i] * 0.4 +
-      m * (smooth(0.4, 2.2, Math.min(jx(x), jy(x, y))) * 2 - smooth(4.4, 2.8, hole(x, y)) * 2.4) -
-      s[i] * 0.4 * m
-    )
-  })
-  return new Paint(p.steel)
-    .mul((i, x) => 1 + tone[((x >> 6) * 3) & 7] * 0.3)
-    .lay(p.rust, (i) => smooth(-0.1, 0.7, f[i]) * 0.55)
-    .lay(p.dark, (i, x, y) => smooth(4, 2.8, hole(x, y)) * 0.7)
-    .lay(p.dark, (i, x, y) => smooth(1.8, 0.6, Math.min(jx(x), jy(x, y) + 0.8)) * 0.7)
-    .lay(p.base, sand)
-    .lay(p.hi, (i) => sand[i] * smooth(0, 0.8, f[i]) * 0.7)
-    .lay(p.lo, (i) => sand[i] * smooth(0, -0.8, q[i]) * 0.5)
-    .light(h, { k: 0.24, lx: -0.45, ly: 0.7, ao: 0.12, r: 5, edge: 0.14 })
-    .flatten(0.7)
-    .soft(p.road ? 0.5 : 0.85)
-    .lay(p.scratch, (i) => s[i] * (1 - sand[i]) * 0.35)
-}
-// Split flagstones, no two the same grey, their sheets broken back in shallow steps.
-function flagRoad(p) {
-  const f = fbm(8, 8, 5, 0.6),
-    q = fbm(4, 4, 4),
-    g = noise(128),
-    lay = fbm(4, 4, 4, 0.5),
-    s = scratches(130, 16, 120, 0, 0.2)
-  const c = blocks(5, 3, { wx: q, wy: f, bend: 5, jitter: 0.8 }),
-    cr = cells(4, 3, { wx: f, wy: q, bend: 18 }),
-    v = make((i) => lay[i] * 3 + c.a[i] * 7),
-    step = make((i) => {
-      const u = v[i] - Math.floor(v[i])
-      return Math.floor(v[i]) + smooth(0, 0.12, u)
-    })
-  const h = make(
-    (i) =>
-      Math.min(c.e[i], 2.6) * 1.3 +
-      c.x[i] * (c.b[i] - 0.5) * 0.12 +
-      step[i] * 0.9 +
-      f[i] * 1.3 +
-      g[i] * 0.5 -
-      smooth(1.5, 0.2, cr.e[i]) * 1.6 * (c.b[i] > 0.55) -
-      s[i] * 0.5
-  )
-  return new Paint(p.base)
-    .lay(p.hi, (i) => smooth(0.45, 1, c.a[i]) * 0.8)
-    .lay(p.lo, (i) => smooth(0.5, 0, c.a[i]) * 0.8)
-    .lay(p.rust, (i) => (c.b[i] > 0.72) * smooth(-0.3, 0.6, q[i]) * 0.45)
-    .light(h, { k: 0.24, lx: -0.5, ly: 0.65, ao: 0.14, r: 4, edge: 0.15, cool: 0.1 })
-    .flatten(0.8)
-    .soft(0.5)
-    .lay(p.scratch, (i) => s[i] * 0.25)
-    .lay(p.seal, (i) => smooth(1.5, 0.4, c.e[i]) * 0.6)
-}
-// Forged plates, etched by the frost of space: lamellae show through the polish.
-function forgedRoad(p) {
-  const f = fbm(6, 6, 5, 0.56),
-    q = fbm(3, 4, 5, 0.55),
-    g = noise(128),
-    s = scratches(200, 20, 150, 0, 0.16),
-    c = cells(6, 4, { wx: q, wy: f, bend: 12 }),
-    l = etch(c, q)
-  const jx = (x) => Math.min(x & 127, 128 - (x & 127)),
-    jy = (x, y) => Math.abs((x < 128 ? y : (y + 128) & M) - 128),
-    bead = (x, y) => Math.sin((y * TAU) / 6) * smooth(4.5, 2, jx(x))
-  const h = make(
-    (i, x, y) =>
-      f[i] * 1.2 +
-      g[i] * 0.3 +
-      l[i] * 0.4 +
-      smooth(5, 2, jx(x)) * 2 +
-      bead(x, y) * 0.4 -
-      smooth(3, 1, jy(x, y)) * 2.4 +
-      c.a[i] * 0.8 -
-      s[i] * 0.4
-  )
-  return new Paint(p.base)
-    .lay(p.hi, (i) => smooth(0.4, 1, c.b[i]) * 0.55)
-    .lay(p.lo, (i) => smooth(0.4, 0, c.a[i]) * 0.5)
-    .lay(p.pale, (i) => smooth(0, 1, l[i]) * 0.2)
-    .light(h, { k: 0.28, lx: -0.45, ly: 0.65, ao: 0.17, r: 4, edge: 0.2, cool: 0.14 })
-    .flatten(0.85)
-    .soft(0.5)
-    .lay(p.rust, (i, x, y) => smooth(20, 2, Math.min(jx(x), jy(x, y))) * 0.4 * smooth(-0.35, 0.5, f[i]))
-    .lay(p.rust, (i) => smooth(0.25, 0.8, q[i]) * 0.3)
-    .lay(p.scratch, (i) => s[i] * 0.25)
-    .lay(0x141216, (i, x, y) => smooth(1.8, 0.6, jy(x, y)) * 0.7)
-}
-// Steeply cleaved slate or iron: leaning sheets, snapped at uneven heights. p.lam = lamination strength.
-function cleaved(p) {
-  const f = fbm(5, 5, 5, 0.55),
-    q = fbm(2, 3, 4, 0.5),
-    g = noise(128),
-    wash = fbm(24, 2, 4, 0.6),
-    c = blocks(9, 2, { wx: q, wy: f, bend: 22, jitter: 1 }),
-    k = blocks(25, 3, { wx: q, wy: f, bend: 22, jitter: 1 })
-  const h = make(
-    (i) =>
-      c.a[i] * 11 +
-      c.c[i] * 6 +
-      c.x[i] * (c.b[i] - 0.5) * 0.5 +
-      Math.min(c.e[i], 3) +
-      k.a[i] * 3 * p.lam +
-      k.x[i] * (k.b[i] - 0.5) * 0.5 +
-      Math.min(k.e[i], 1.3) * 0.7 * p.lam +
-      f[i] * 2.8 +
-      g[i] * 0.5
-  )
-  const up = make((i, x, y) => h[at(x, y)] - h[at(x, y + 3)])
-  return new Paint(p.base)
-    .lay(p.hi, (i) => smooth(0.4, 1, k.a[i]) * 0.7)
-    .lay(p.lo, (i) => smooth(0.5, 0.05, c.a[i]) * 0.65)
-    .lay(p.rust, (i) => smooth(0.05, 0.75, wash[i] + q[i] * 0.4) * 0.5)
-    .light(h, { k: 0.14, lx: -0.55, ly: 0.7, ao: 0.08, r: 7, edge: 0.13, cool: 0.1 })
-    .flatten(0.8)
-    .lay(p.lo, (i) => smooth(1.6, 0.2, c.e[i]) * 0.6)
-    .lay(p.pale, (i) => smooth(2.4, 7, up[i]) * p.frost)
-}
-// Welded rubble: blocks of every size set in dark matrix.
-function breccia(p) {
-  const f = fbm(6, 6, 5, 0.56),
-    q = fbm(3, 3, 4),
-    g = noise(128),
-    a = stones(5, 0.35, 12, 0.55),
-    b = stones(11, 0.35, 6, 0.5),
-    c = stones(24, 0.45, 2.6)
-  const h = make((i) => Math.max(a.h[i], b.h[i] * 1.1, c.h[i]) * 0.95 + f[i] * 4 + g[i] * 0.6),
-    up = make((i, x, y) => h[at(x, y)] - h[at(x, y + 3)])
-  return new Paint(p.base)
-    .lay(p.lo, (i) => smooth(0.2, -0.6, f[i]) * 0.6)
-    .lay(p.rock, (i) => Math.max(a.m[i], b.m[i], c.m[i] * 0.6) * 0.8)
-    .lay(p.hi, (i) => a.m[i] * (a.c.b[i] > 0.6) * 0.7 + b.m[i] * (b.c.b[i] > 0.7) * 0.6)
-    .light(h, { k: 0.17, lx: -0.5, ly: 0.75, ao: 0.09, r: 7, edge: 0.13, cool: 0.1 })
-    .flatten(0.8)
-    .lay(p.frost, (i) => smooth(1.8, 6, up[i]) * smooth(-0.5, 0.3, q[i]) * (p.cap ?? 0.6))
-}
-
 // Palettes -------------------------------------------------------------------
 const GAN = { base: 0x5d5047, hi: 0x7f6d5b, lo: 0x372f2e, pale: 0xbcc8cd },
   CAL = { base: 0x48423f, hi: 0x685e57, lo: 0x262326, pale: 0xc3d0d8 }
@@ -1502,298 +1082,9 @@ const paint = {
   ],
 }
 
-// Small-moon families ---------------------------------------------------------
-// Each is a full set of painters with its own means, macro tint, growth from the road edges and gain.
-// `on` lists the scenery styles it may appear with: 0 lava field, 1 ice, 2 ridges, 3 basin.
-const LAVA = {
-  base: 0x2b2325,
-  hi: 0x51423d,
-  halo: 0,
-  wide: 7,
-  glow: [0x8c1c08, 0xe04808, 0xff9c1c, 0xffe28a],
-}
-const DUST = {
-  base: 0x74483a,
-  hi: 0x97644c,
-  lo: 0x482b25,
-  pale: 0xb98d70,
-  rock: 0x45302b,
-  rock2: 0x634036,
-  salt: 0xb98f70,
-}
-const COAL = {
-  base: 0x2c2a2d,
-  hi: 0x56545a,
-  lo: 0x171619,
-  rock: 0x403e43,
-  rock2: 0x232226,
-  pale: 0xc4cddb,
-  frost: 0xc4cddb,
-  salt: 0xc4cddb,
-}
-const PACK = {
-  base: 0xa9cfe0,
-  hi: 0xe9f4f7,
-  lo: 0x6fa6c4,
-  deep: 0x1d5f8c,
-  rock: 0x9cc4d8,
-  rock2: 0xdfeef3,
-  salt: 0x4f94ba,
-  cool: 0.12,
-}
-const BRIM = {
-  base: 0x73402f,
-  hi: 0x935b42,
-  lo: 0x40241f,
-  rust: 0x8f5228,
-  salt: 0xb8974a,
-  pale: 0xd8cfa6,
-  rock: 0x4d2d26,
-  rock2: 0x6d4030,
-}
-const SLATE = {
-  base: 0x515b67,
-  hi: 0x7e8a97,
-  lo: 0x2b313a,
-  rust: 0x74605a,
-  pale: 0xb9c5ce,
-  rock: 0x3d4651,
-  rock2: 0x6d7b8a,
-  salt: 0x9fb2c2,
-}
-const IRON = {
-  base: 0x6a6765,
-  hi: 0x9b9893,
-  lo: 0x37353a,
-  rust: 0x7a4526,
-  pale: 0xcfccc4,
-  rock: 0x55534f,
-  rock2: 0x8d8a86,
-  salt: 0x8a4f2a,
-}
-const TAN = {
-  base: 0xa58a66,
-  hi: 0xc6ab84,
-  lo: 0x745b42,
-  pale: 0xdcc8a4,
-  rock: 0x7b6750,
-  rock2: 0x94805f,
-  salt: 0xd8c7a6,
-}
-const OLIV = {
-  base: 0x5c5f49,
-  hi: 0x848668,
-  lo: 0x35372d,
-  pale: 0xc0c49a,
-  rock: 0x272725,
-  rock2: 0x4e5140,
-  salt: 0xadb088,
-}
-const FAMILIES = [
-  {
-    name: 'dust',
-    on: [2, 3],
-    pal: DUST,
-    mean: [0.085, 0.1, 0.12, 0.085],
-    tint: [
-      [0.72, 0.62, 0.6],
-      [1.25, 1.12, 1.05],
-    ],
-    edge: [0x8f5a42, 0.7],
-    road: () => bed({ base: 0x6b4a40, hi: 0x83604f, lo: 0x4f352e, crack: [0x33211d, 0.5] }),
-    wear: { grain: [1, 0.3, 0] },
-    ground: () =>
-      powder({
-        ...DUST,
-        pits: [
-          [9, 2],
-          [5, 5],
-          [3, 12],
-        ],
-      }),
-    cliff: () => beds({ ...DUST, ice: 0, frost: 0.45 }),
-  },
-  {
-    name: 'charcoal',
-    on: [1, 3],
-    pal: COAL,
-    mean: [0.036, 0.05, 0.05, 0.045],
-    tint: [
-      [0.8, 0.8, 0.85],
-      [1.25, 1.35, 1.45],
-    ],
-    edge: [0xa9c0ce, 0.6],
-    road: () => bed({ base: 0x37363b, hi: 0x48474d, lo: 0x27262b, crack: [0x17161a, 0.55] }),
-    wear: { grain: [1.1, 0, 0] },
-    ground: () => rubble(COAL),
-    cliff: () => breccia(COAL),
-  },
-  {
-    name: 'pack ice',
-    on: [1],
-    pal: PACK,
-    mean: [0.16, 0.36, 0.48, 0.24],
-    tint: [
-      [0.72, 0.85, 1],
-      [1.05, 1.08, 1.12],
-    ],
-    gain: [1, 1.4, 1.75],
-    road: () => bed({ base: 0x7f9fb2, hi: 0x9dbbca, lo: 0x628498, cells: 3, crack: [0xd9eaf1, 0.35] }),
-    wear: { grain: [0.25, 0.75, 0], shine: 1.3, seam: [0.05, 0.07, 0.08] },
-    ground: () => floes(PACK),
-    cliff: iceCliff,
-  },
-  {
-    name: 'brimstone',
-    on: [0],
-    pal: BRIM,
-    mean: [0.06, 0.1, 0.15, 0.08],
-    tint: [
-      [0.78, 0.62, 0.55],
-      [1.2, 1.15, 0.95],
-    ],
-    edge: [0xa5833c, 0.5],
-    road: () => bed({ base: 0x4d3b38, hi: 0x634b43, lo: 0x362827, crack: [0x7d6128, 0.5] }),
-    wear: { grain: [1, 0, 0.4] },
-    ground: () => stain(BRIM),
-    cliff: () => beds({ ...BRIM, pale: 0xc79a30, ice: 0.12, frost: 0.6 }),
-  },
-  {
-    name: 'slate',
-    on: [1, 2],
-    pal: SLATE,
-    mean: [0.095, 0.095, 0.11, 0.09],
-    tint: [
-      [0.72, 0.74, 0.8],
-      [1.2, 1.2, 1.25],
-    ],
-    road: () =>
-      flagRoad({
-        base: 0x55626f,
-        hi: 0x74828f,
-        lo: 0x3a4552,
-        rust: 0x6b5d5a,
-        scratch: 0xa3b2bf,
-        seal: 0x1b2027,
-      }),
-    wear: { grain: [0.6, 0.4, 0] },
-    ground: () => sheets(SLATE),
-    cliff: () => cleaved({ ...SLATE, lam: 1, frost: 0.4 }),
-  },
-  {
-    name: 'iron',
-    on: [0, 2, 3],
-    pal: IRON,
-    mean: [0.09, 0.07, 0.075, 0.075],
-    tint: [
-      [0.85, 0.7, 0.6],
-      [1.2, 1.2, 1.22],
-    ],
-    road: () =>
-      forgedRoad({
-        base: 0x64636a,
-        hi: 0x85848a,
-        lo: 0x44434a,
-        pale: 0xb6b5b8,
-        rust: 0x78452a,
-        scratch: 0xd0d0d4,
-      }),
-    wear: { grain: [0.2, 1, 0], shine: 1.6 },
-    ground: () => iron(IRON),
-    cliff: () => cleaved({ ...IRON, lam: 0.35, frost: 0.25 }),
-  },
-  {
-    name: 'tan',
-    on: [2, 3],
-    pal: TAN,
-    mean: [0.115, 0.17, 0.22, 0.15],
-    tint: [
-      [0.8, 0.72, 0.64],
-      [1.1, 1.1, 1.12],
-    ],
-    edge: [0xa88a64, 0.92],
-    road: () =>
-      planking({
-        ...TAN,
-        road: true,
-        sand: -0.38,
-        steel: 0x7f7a72,
-        dark: 0x3b342e,
-        rust: 0x86583c,
-        scratch: 0xc9c4ba,
-      }),
-    wear: { grain: [0.8, 0.3, 0], drift: 0.42 },
-    shoulder: () =>
-      planking({ ...TAN, sand: 0.12, steel: 0x7a746b, dark: 0x2f2925, rust: 0x86583c, scratch: 0xc9c4ba }),
-    ground: () =>
-      regolith({
-        ...TAN,
-        frost: 0.45,
-        keep: 0.95,
-        soft: 0.8,
-        pits: [
-          [12, 2],
-          [6, 6],
-          [3.2, 22],
-        ],
-      }),
-    cliff: () => beds({ ...TAN, ice: 0, frost: 0.4 }),
-  },
-  {
-    name: 'olivine',
-    on: [0, 2],
-    pal: OLIV,
-    mean: [0.045, 0.07, 0.085, 0.06],
-    tint: [
-      [0.7, 0.74, 0.72],
-      [1.22, 1.18, 1],
-    ],
-    road: () => bed({ base: 0x3b4139, hi: 0x4c5445, lo: 0x292e29, crack: [0x8a9560, 0.5] }),
-    wear: { grain: [1.1, 0, 0], sky: [0.075, 0.095, 0.045] },
-    ground: () => crystals(OLIV),
-    cliff: () =>
-      breccia({ ...OLIV, base: 0x3a3c32, rock: 0x5a5e49, hi: 0x7c8062, frost: 0xa5a882, cap: 0.45 }),
-  },
-]
-const HOT = [() => lava(LAVA), litIce, (f) => vein(f.pal), (f) => vein(f.pal)]
-// The scenery style belongs to the course, so read it there. Seeds pick from the families that suit it, and step
-// on when either of the two moons before it in the menu already has that one.
-const plan = []
-function assign(id, seed, style) {
-  if (moons[id]?.seed !== seed) return pick(seed, style, [])
-  for (let i = Math.max(7, plan.length); i <= id; i++)
-    plan[i] = pick(moons[i].seed, moons[i].style, [plan[i - 1], plan[i - 2]])
-  return plan[id]
-}
-function pick(seed, style, near) {
-  const fit = FAMILIES.filter((f) => f.on.includes(style)),
-    n = (seed >>> 9) % fit.length,
-    row = fit.map((_, i) => fit[(n + i) % fit.length])
-  return row.find((f) => !near.includes(f)) ?? row.find((f) => f !== near[0])
-}
-
 // Cache -----------------------------------------------------------------------
 const maps = new Map(),
-  mats = new Map(),
-  looks = new Map()
-export function variant(
-  id,
-  { seed = moons[id]?.seed ?? id * 7919, style = moons[id]?.style ?? 3, base, family: name } = {}
-) {
-  release(id)
-  looks.set(id, {
-    seed,
-    style,
-    base,
-    family: FAMILIES.find((f) => f.name === name) ?? assign(id, seed, style),
-  })
-}
-// For scenery that should match: {name, base, hi, lo, pale, rock, rock2, salt} as sRGB hex. Null for ids 0-6.
-export const family = (id) => (id < 7 ? null : { name: look(id).family.name, ...look(id).family.pal })
-const look = (id) => {
-  if (!looks.has(id)) variant(id)
-  return looks.get(id)
-}
+  mats = new Map()
 function texture(ctx, name, flags) {
   const map = new T.CanvasTexture(ctx.canvas ?? ctx)
   map.wrapS = map.wrapT = T.RepeatWrapping
@@ -1806,40 +1097,10 @@ function texture(ctx, name, flags) {
 export function surface(id, kind) {
   const key = kind + id
   if (!maps.has(key)) {
-    const k = KINDS.indexOf(kind),
-      my = id > 6 ? look(id) : null,
-      f = my?.family
-    rnd = random((my ? my.seed : 9176 + id * 131) + k * 1009)
-    const p = !my
-      ? paint[kind][id]()
-      : kind === 'hot'
-        ? HOT[my.style](f)
-        : f[kind]
-          ? f[kind]()
-          : gravel(f.pal)
-    if (my && kind !== 'hot') {
-      // no two moons of a family are quite the same shade
-      const r = random(my.seed ^ 0x5bd1),
-        m = [0, 0, 0].map(() => 0.96 + r() * 0.08)
-      for (let i = 0; i < A * 3; i++) p.c[i] *= m[i % 3]
-      if (my.base !== undefined) p.tint(my.base, kind === 'road' ? 0.45 : 0.9)
-    }
-    maps.set(key, texture(p.finish(mean(id, kind)), key))
+    rnd = random(9176 + id * 131 + KINDS.indexOf(kind) * 1009)
+    maps.set(key, texture(paint[kind][id]().finish(mean(id, kind)), key))
   }
   return maps.get(key)
-}
-export function prepare(id) {
-  for (const k of KINDS) surfaceMaterial(id, k)
-}
-export function release(id) {
-  for (const key of [...KINDS.map((k) => k + id), 'strip' + id]) {
-    maps.get(key)?.dispose()
-    mats.get(key)?.dispose()
-    maps.delete(key)
-    mats.delete(key)
-  }
-  lines.get(id)?.map.dispose()
-  lines.delete(id)
 }
 let wide
 export function macro() {
@@ -2005,21 +1266,6 @@ const DARK = [0, 0, 0],
       stripe: [0.6, 0.27, 0.05],
     },
   ]
-const SKIES = [
-  [0.13, 0.06, 0.03],
-  [0.09, 0.12, 0.16],
-  [0.06, 0.1, 0.11],
-  [0.11, 0.075, 0.065],
-] // small moons, by scenery style
-const wearOf = (id, f) =>
-  id < 7
-    ? WEAR[id]
-    : {
-        sky: SKIES[look(id).style].map((v) => v * (f.wear.shine ?? 1)),
-        sun: [-0.7, 0.42],
-        low: [0.26, 0.2, 0.15].map((v) => v * (f.wear.shine ?? 1)),
-        ...f.wear,
-      }
 // Open ground on Europa is snow bright. An 8-bit map cannot say that under the game's .5-.9 vertex light, so the
 // material multiplies it back up. Growth creeping in from both road edges: sRGB colour, amount.
 const GAIN = { ground1: 1.95, shoulder1: 1.4 },
@@ -2032,13 +1278,12 @@ export function surfaceMaterial(id, kind) {
       map = deck ? surface(6, 'road') : surface(id, kind),
       hot = kind === 'hot',
       m = new T.MeshBasicMaterial({ map, vertexColors: true, name: key })
-    const f = id > 6 ? look(id).family : null,
-      growth = deck ? [0x7a4a22, 0.22] : kind === 'road' && (f ? f.edge : EDGE[id])
-    m.color.setScalar(deck ? 1.05 : f ? (f.gain?.[KINDS.indexOf(kind)] ?? 1) : (GAIN[key] ?? 1))
-    const [low, high] = f?.tint ?? TINT[id],
+    const growth = deck ? [0x7a4a22, 0.22] : kind === 'road' && EDGE[id]
+    m.color.setScalar(deck ? 1.05 : (GAIN[key] ?? 1))
+    const [low, high] = TINT[id],
       amount = { road: 0.2, shoulder: 0.35, ground: 1, cliff: 0.35, hot: 0, deck: 0.2 }[kind]
     const soft = (v) => new T.Vector3(...v.map((x) => 1 + (x - 1) * amount))
-    const road = deck ? { ...wearOf(id, f), grain: WEAR[6].grain } : kind === 'road' ? wearOf(id, f) : null // steel plating, same program as the road
+    const road = deck ? { ...WEAR[id], grain: WEAR[6].grain } : kind === 'road' ? WEAR[id] : null // steel plating, same program as the road
     m.onBeforeCompile = (s) => {
       if (road) return roadShader(s, id, road, growth, soft(low), soft(high))
       Object.assign(s.uniforms, {
@@ -2247,11 +1492,7 @@ export function strip(id) {
   if (!mats.has(key)) {
     rnd = random(5501 + id * 77)
     const [p, alpha] =
-      id === 0 || id === 5
-        ? tongue()
-        : id === 1 || id === 4
-          ? ridge()
-          : grooves([, , GAN, CAL, , , RING][id] ?? look(id).family.pal)
+      id === 0 || id === 5 ? tongue() : id === 1 || id === 4 ? ridge() : grooves([, , GAN, CAL, , , RING][id])
     const canvas = p.finish(
         id === 0 ? 0.045 : id === 5 ? 0.028 : id === 1 ? 0.27 : mean(id, 'ground') * 1.55
       ),

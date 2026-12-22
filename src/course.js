@@ -1,11 +1,8 @@
 // Track data is authored in map coordinates. The offline-style bake gives
 // steering, collision, road geometry and the minimap the same arc-length table.
 import { CatmullRomCurve3, Vector3 } from 'three'
-import { satellites } from './satellites.js'
-import { random, clamp, lerp, PI, TAU } from './mesh.js'
-import { route } from './routes.js'
+import { clamp, lerp, PI, TAU } from './mesh.js'
 import { Road } from './roads.js'
-import { places } from './places.js'
 import { juniper, Around, banks, project, weight, near } from './juniper.js'
 import { under } from './runs.js'
 
@@ -158,32 +155,21 @@ export const moons = [
     jumps: [0.072, 0.357, 0.692],
   },
 ]
-// The two guest runs are registered at startup. The minor satellites each have
-// a permanent seed, so their time records correspond to repeatable routes.
+// Eight courses. Juniper Heights keeps the number it has always had, so that every record, medal and ghost in a save stays right.
+// moons[] is empty between 6 and 118: go through CIRCUITS, RUNS or COURSES, never by counting.
+export const JUNIPER = 118,
+  CIRCUITS = [0, 1, 2, 3, JUNIPER],
+  RUNS = [4, 5, 6],
+  COURSES = [...CIRCUITS, ...RUNS]
+// Lava Tube and Ring Run are registered at startup
 export function registerRuns(extras) {
-  moons.length = 5
-  moons.push(...extras)
-  for (const sat of satellites) {
-    if (moons.slice(0, 4).some((m) => m.name === sat.name)) continue
-    const seed = [...sat.name].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619), 2166136261)
-    const roll = random(seed)
-    // Skip the draws that shaped the first routes. Surface, gravity and hills stay as they were.
-    for (let j = 10 + Math.floor(roll() * 6); j > 0; j--) roll()
-    const style = [3, 2, 1, 3, 0][Math.floor(roll() * 5)]
-    moons.push({
-      name: sat.name,
-      track: 'Orbital sprint',
-      sat,
-      ...route(seed),
-      style,
-      seed,
-      pull: 1.08 + roll() * 0.42,
-      relief: 0.54 + roll() * 0.66,
-      ...places[sat.name],
-    })
-  }
-  moons.push(juniper)
+  extras.forEach((m, i) => (moons[5 + i] = m))
+  moons[JUNIPER] = juniper
 }
+// How the menus call a course: a moon and the cylinder by their own names, with the track in small. A bonus run the other way round
+export const title = (id) => (RUNS.includes(id) ? moons[id].track : moons[id].name)
+export const sub = (id) => (RUNS.includes(id) ? moons[id].name : moons[id].track)
+export const called = (id) => (id === JUNIPER ? title(id) : title(id) + ' • ' + sub(id))
 export const wrap = (n, m) => ((n % m) + m) % m
 export const angle = (a) => wrap(a + PI, TAU) - PI
 export const STEP = 1 / 60,
@@ -199,7 +185,7 @@ export class Course {
     this.weight = this.turn ? weight : null // how heavy a kart is there, from its speed in x
     this.gravity = [1.8, 1.31, 1.43, 1.24, 1.31, 1.8, 1.04][id] ?? this.data.pull
     this.data.gravity = this.gravity
-    this.surface = id > 6 ? (this.data.look?.style ?? this.data.style) : id
+    this.surface = this.data.style ?? id
     const spline = this.turn
       ? new Around(this.data.line, this.turn)
       : new CatmullRomCurve3(
@@ -233,7 +219,6 @@ export class Course {
       else this.bakeBanks()
       this.apron = this.height(this.nodes[0].x, this.nodes[0].z)
     }
-    if (id > 6 && !this.data.place) this.siteJumps()
     this.road = new Road(this)
     this.stars = []
     for (let i = 0; i < this.len / 65; i++) {
@@ -249,83 +234,6 @@ export class Course {
     this.stars.push(...this.road.cells())
     this.rings = this.jumps.map((j) => ({ s: j.s + 17, x: j.x }))
     this.items = [...this.rings.map((p) => ({ ...p, ring: true })), ...this.stars]
-  }
-  // Score candidate launches against real sampled vertical trajectories.
-  // A ring should be visible from the ramp, with room to land after it.
-  siteJumps() {
-    // Score both lanes first. Choosing the best pair together keeps one
-    // great jump from forcing the other into a hairpin.
-    const candidates = this.jumps.map((j) => {
-      const spots = []
-      for (let s = 85; s < this.len - 110; s += 4) {
-        const base = this.at(s, j.x)
-        const bend = (d) => Math.abs(angle(this.at(s + d).a - base.a))
-        const approach = bend(-22),
-          exit = bend(21)
-        let cost = (approach + exit) * 22 + 355 * Math.max(0, approach - 0.3, exit - 0.3) ** 2
-        const late = Math.max(bend(60), bend(90), bend(110))
-        cost += 18 * Math.max(0, late - 0.84) ** 2
-        for (const speed of [36, 44, 52]) {
-          const slope = ((this.at(s + 3, j.x).y - base.y) * speed) / 3
-          const vy = speed * 0.15 + clamp(slope, -2.1, 2.1)
-          let air = 0,
-            end = 0,
-            turn = 0
-          for (let t = 0.1; t <= 5; t += 0.1) {
-            const p = this.at(s + speed * t, j.x)
-            const h = base.y + 1.05 + vy * t - 0.5 * this.gravity * 3.5 * t * t - p.y
-            if (h < 0) break
-            air = Math.max(air, h)
-            end = t
-            turn = Math.max(turn, Math.abs(angle(p.a - base.a)))
-          }
-          // No blind corner just after touchdown either.
-          const flightTurn = turn
-          turn = Math.max(turn, Math.abs(angle(this.at(s + speed * end + 25).a - base.a)))
-          cost +=
-            0.19 * Math.abs(air - 3.9) +
-            3 * Math.max(0, air - 6.7) ** 2 +
-            Math.max(0, 2 - air) * 3 +
-            Math.max(0, end - 2.25) * 3 +
-            Math.max(0, turn - 0.35) * 10 +
-            12 * Math.max(0, turn - 1) ** 2 +
-            32 * Math.max(0, flightTurn - 0.93) ** 2
-        }
-        spots.push({ s, cost })
-      }
-      return spots.sort((a, b) => a.cost - b.cost)
-    })
-    let best = Infinity
-    for (const a of candidates[0]) {
-      if (a.cost + candidates[1][0].cost >= best) break
-      const b = candidates[1].find((q) => Math.abs(q.s - a.s) >= this.len * 0.17)
-      if (b && a.cost + b.cost < best) {
-        best = a.cost + b.cost
-        this.jumps[0].s = a.s
-        this.jumps[1].s = b.s
-      }
-    }
-    // Prefer long gaps. On shorter circuits, retry with closer spacing
-    // and distribute the final boost in a clear stretch away from jumps.
-    const pads = []
-    const clear = (s, gap) =>
-      !this.jumps.some((j) => s > j.s - 30 && s < j.s + 70) && !pads.some((p) => Math.abs(p.s - s) < gap)
-    const add = (s) => pads.push({ s, x: [0, -3.5, 3, 0, -3][pads.length] })
-    for (const gap of [85, 72, 60]) {
-      for (const { s } of this.pads) if (pads.length < 5 && clear(s, gap)) add(s)
-      if (pads.length === 5) break
-    }
-    if (pads.length < 5) {
-      const spaces = []
-      for (let s = 60; s < this.len - 50; s += 5)
-        if (clear(s, 60)) {
-          const a = this.at(s).a
-          const cost = Math.abs(angle(this.at(s + 24).a - a)) + Math.abs(angle(this.at(s + 55).a - a))
-          spaces.push({ s, cost })
-        }
-      for (const { s } of spaces.sort((a, b) => a.cost - b.cost)) if (pads.length < 5 && clear(s, 60)) add(s)
-    }
-    this.pads = pads
   }
   // Rasterize superelevation once. All tyres, shadows, scenery and the track
   // sample the same continuous 2 m grid, even on a transition to a shoulder.
@@ -390,7 +298,7 @@ export class Course {
     return lerp(this.apron, y, u * u * (3 - 2 * u))
   }
   height(x, z) {
-    const k = [0, 0.4, 0.8, 0.35, 0.32, 0.18, 0.1][this.id] ?? 0.25
+    const k = [0, 0.4, 0.8, 0.35, 0.32, 0.18, 0.1][this.id]
     const base =
       (2.8 + k * 1.1) * Math.sin(x * 0.027) * Math.cos(z * 0.022) +
       2.3 * Math.sin(z * 0.039) +
@@ -434,12 +342,6 @@ export class Course {
       case 4:
         return (
           base * 0.62 + bank + 6.2 * Math.sin(z * 0.029) * Math.cos(x * 0.021) + 3.7 * Math.sin(x * 0.032)
-        )
-      default:
-        return (
-          bank +
-          this.data.relief *
-            (base * 0.72 + 6.2 * Math.sin(x * 0.023 + this.id) * Math.cos(z * 0.027 + this.id * 0.7))
         )
     }
   }

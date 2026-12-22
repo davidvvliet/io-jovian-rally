@@ -309,7 +309,8 @@ function compile(song) {
 }
 
 const cues = [title, io, europa, ganymede, relay, eclipse, apogee].map(compile)
-const sprints = [cues[4], cues[2], cues[6], cues[1], cues[5], cues[3]]
+// Which of them a course plays: its own, or the one of the moon it lies in
+const songs = { 0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 1, 6: 6, 118: 1 }
 
 // In garage order. Exhaust follows the crank through each gear. The
 // second loop is an intake, gear whine or turbine with its own inertia.
@@ -871,11 +872,11 @@ export class Sound {
     ;(this.known ??= {})[name] = compile(song)
   }
 
-  mode(state, moonIndex = 0, courseId = 0) {
+  mode(state, courseId = 0) {
     this.state = state
     if (state !== 'drive' && state !== 'pause') this.lift = -1
     // Pause keeps the current arrangement running quietly under the menu.
-    const track = courseId >= 7 ? sprints[(courseId - 7) % sprints.length] : cues[1 + moonIndex] || cues[1]
+    const track = cues[songs[courseId]]
     const next = state === 'pause' ? this.cue : state === 'drive' ? track : this.known?.[state] || cues[0]
     if (next !== this.cue) {
       this.cue = next
