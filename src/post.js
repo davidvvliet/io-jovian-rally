@@ -5,6 +5,10 @@
 //   post.draw({glow:1,rush:0})                     after gl.render(scene,cam)
 //   post.on=false                                  skips everything
 import * as T from 'three'
+import { HEAT, BEAT, noise } from './effects.js'
+// What the last step makes of colour c and light b around it: glow on top, and colour a little fuller. No dark corners, no brown veil
+export const GRADE =
+  'vec3 grade(vec3 c,vec3 b){c=1.-(1.-c)*(1.-min(b,vec3(.9)));float l=dot(c,vec3(.3,.59,.11));return clamp(mix(vec3(l),c,1.14),0.,1.);}vec3 haze(sampler2D near,sampler2D wide,vec2 v,float glow){return (texture2D(near,v).rgb*.95+texture2D(wide,v).rgb*1.1)*glow;}'
 const VERT = 'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}'
 const pass = (uniforms, body) =>
   new T.ShaderMaterial({
@@ -28,13 +32,13 @@ export class Post {
     this.scene.add(this.quad)
     const u = () => ({ map: { value: null }, px: { value: new T.Vector2() } })
     // Only light sources reach a full channel and still have colour: lava, jets, lamps.
-    // Sand, ice and white paint stop short of one or the other.
+    // Sand, ice, white and orange paint stop short of one or the other.
     this.pick = pass(
       u(),
       `
       vec3 bright(vec2 o){vec3 c=texture2D(map,v+o*px).rgb;
         float hi=max(c.r,max(c.g,c.b)),lo=min(c.r,min(c.g,c.b)),l=dot(c,vec3(.3,.59,.11));
-        return c*smoothstep(.9,1.,hi)*smoothstep(.36,.6,l)*mix(.05,1.,smoothstep(.15,.5,(hi-lo)/hi));}
+        return c*smoothstep(.93,1.,hi)*smoothstep(.36,.6,l)*mix(.03,1.,smoothstep(.15,.5,(hi-lo)/hi));}
       void main(){gl_FragColor=vec4((bright(vec2(-1.,-1.))+bright(vec2(1.,-1.))+bright(vec2(-1.,1.))+bright(vec2(1.,1.)))*.25,1.);}`
     )
     this.soft = pass(
@@ -46,19 +50,32 @@ export class Post {
         gl_FragColor=vec4(c,1.);}`
     )
     this.mix = pass(
-      { ...u(), near: { value: null }, wide: { value: null }, glow: { value: 1 }, rush: { value: 0 } },
+      {
+        ...u(),
+        near: { value: null },
+        wide: { value: null },
+        glow: { value: 1 },
+        rush: { value: 0 },
+        heat: HEAT,
+        boil: { value: noise() },
+        time: BEAT,
+      },
       `
-      uniform sampler2D near,wide;uniform float glow,rush;
+      uniform sampler2D near,wide;uniform float glow,rush;${GRADE}
+      uniform sampler2D boil;uniform vec4 heat;uniform float time;
       void main(){
+        vec2 at=v;
+        if(heat.w*rush>.01){                                                                 // hot air behind the player's flames
+          vec2 s=vec2(textureSize(map,0)),h=(v-heat.xy)*vec2(s.x/s.y,1.)/heat.z;float k=exp(-dot(h,h)*1.1)*heat.w;
+          if(k>.03)at+=(texture2D(boil,h*vec2(.55,.28)-vec2(0.,time*1.9)).rg-.5)*vec2(s.y/s.x,1.)*heat.z*k*.075;
+        }
+        #define v at
         vec2 d=v-vec2(.5,.6);float r=length(d*vec2(1.,.8));
         vec3 c=texture2D(map,v).rgb;
-        float k=rush*smoothstep(.34,.78,r);
+        float k=rush*smoothstep(.42,.86,r);                    // the road ahead stays sharp
         if(k>.004){float j=fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))));vec3 s=c;
-          for(int i=0;i<7;i++)s+=texture2D(map,v-d*k*.12*(float(i)+j)/7.).rgb;c=s/8.;}
-        vec3 b=texture2D(near,v).rgb*.9+texture2D(wide,v).rgb*2.1;
-        c=1.-(1.-c)*(1.-min(b*glow,vec3(.92)));          // screen, so nothing clips hard
-        c=mix(c,c*c*(3.-2.*c),.12);                       // a little contrast
-        c*=1.-.24*smoothstep(.45,1.05,length((v-.5)*vec2(1.25,1.)));
+          for(int i=0;i<6;i++)s+=texture2D(map,v-d*k*.085*(float(i)+j)/6.).rgb;c=s/7.;}
+        c=grade(c,haze(near,wide,v,glow));
         gl_FragColor=vec4(c,1.);}`
     )
     this.rt = [0, 1, 2, 3, 4].map(target)

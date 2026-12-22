@@ -3,6 +3,7 @@
 import * as T from 'three'
 import { finishBuild, random, clamp, lerp, TAU } from './mesh.js'
 import { surface, surfaceMaterial } from './surface.js'
+import { ash, bombs } from './fumes.js'
 
 // A one-channel temperature map wraps around each cone. Draw branching,
 // narrowing flows into the map once. The shader samples it over the same
@@ -554,7 +555,9 @@ export function* buildVolcanoes(scene, course, title = false) {
   yield
   cliffs.build(scene, surfaceMaterial(0, 'cliff'))
   peaks.build(scene, lavaRock(time))
+  ash(scene, time, sites, title) // the dark column first, the fountain glows in front of it
   ejecta(scene, time, sites, title)
+  bombs(scene, time, sites, title)
   return (t) => {
     time.value = t
   }

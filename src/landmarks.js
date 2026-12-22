@@ -20,7 +20,10 @@ import * as T from 'three'
 import { HALF } from './course.js'
 import { finishBuild, clamp, lerp, random, PI, TAU } from './mesh.js'
 import { surfaceMaterial, METRES } from './surface.js'
-import { pad, crusher, deckAt, OFF, LOW } from './launchpad.js'
+import { pad, deckAt, OFF, LOW } from './launchpad.js'
+import * as foundry from './foundry.js'
+import * as shipyard from './shipyard.js'
+import * as dam from './dam.js'
 
 const { sin, cos, abs, min, max, hypot, floor, round, ceil } = Math
 export const CLEAR = HALF + 3,
@@ -370,10 +373,12 @@ function* paintSkins() {
       noise(x, y, 9) * 5 + noise(x, y, 23) * 4 + floor(noise(x, y, 14) * 5) * 1.4 + noise(x, y, 70) * 1.6,
     (x, y) => {
       const e = dirt(x, y)
-      grey(0.72 + e * 0.16, 0.75 + e * 0.16, 0.76 + e * 0.15)
-      stain(0.3, 0.27, 0.26, smooth(0.05, 0.5, noise(x, y, 12) + e * 0.6) * 0.6)
+      const n = noise(x, y, 12) + e * 0.5
+      grey(0.8 + e * 0.12, 0.89 + e * 0.09, 0.95 + e * 0.05)
+      stain(0.36, 0.6, 0.8, smooth(-0.05, 0.55, n) * 0.75)
+      stain(0.42, 0.45, 0.48, smooth(0.5, 0.8, dirt(y, x)) * 0.4)
     },
-    0.24
+    0.16
   )
   if (typeof document !== 'undefined') {
     // lettering needs a canvas
@@ -417,10 +422,10 @@ function* paintSkins() {
 // ------------------------------------------------------------------ kit of parts
 const inks = new Map()
 const ink = (c) => {
+  if (Array.isArray(c)) return c
   if (!inks.has(c)) inks.set(c, new T.Color(c).toArray())
   return inks.get(c)
 }
-const LAYERS = { PLATE, RIB, WINDOW, STONE, GRATE, HAZARD, TILE, MACHINE, STEEL, GLOW, ink }
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
   add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
@@ -433,6 +438,54 @@ const mid = (a, b, t = 0.5) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a
 const UP = [0, 1, 0],
   V = new T.Vector3(),
   W = new T.Vector3()
+// Bars are drawn thicker than life, the thin ones most: they have to carry at sixty metres. Fewer of them, too.
+const stout = (w) => (w < 0.36 ? w * 1.45 : w < 0.65 ? w * 1.28 : w * 1.16)
+const SWEEP = 1.5 // how far a tower draws in towards its waist
+const FOOT = 0.68,
+  CREST = 1.2 // painted shade at the bottom of a face, light at its top
+const shade = (c, k) => [c[0] * k, c[1] * k, c[2] * (k < 1 ? 1 - (1 - k) * 0.78 : k)] // shade on these moons is cold
+const LAYERS = {
+  PLATE,
+  RIB,
+  WINDOW,
+  STONE,
+  GRATE,
+  HAZARD,
+  TILE,
+  MACHINE,
+  STEEL,
+  GLOW,
+  GLASS,
+  HULL,
+  ICE,
+  METRE,
+  ink,
+  shade,
+} // what the moons' own files need from here
+const WAYS = [foundry, shipyard, dam, foundry] // each moon has its own way of building
+// How far up its own stretch of colour each band of a profile starts and ends, 0..1. rows: [y, colour, layer]
+const climb = (rows) => {
+  const out = []
+  for (let i = 1; i < rows.length;) {
+    const way = (q) => Math.sign(rows[q][0] - rows[q - 1][0]),
+      up = way(i)
+    let j = i
+    while (
+      up &&
+      j + 1 < rows.length &&
+      rows[j + 1][1] === rows[i][1] &&
+      rows[j + 1][2] === rows[i][2] &&
+      way(j + 1) === up
+    )
+      j++
+    const a = rows[i - 1][0],
+      b = rows[j][0],
+      lo = min(a, b),
+      h = abs(b - a)
+    for (; i <= j; i++) out[i] = h > 0.9 ? [(rows[i - 1][0] - lo) / h, (rows[i][0] - lo) / h] : null
+  }
+  return out
+}
 const FACES = [
   [0, 1],
   [0, -1],
@@ -494,13 +547,26 @@ class Kit {
     this.bone.push(this.joint)
     // Contact occlusion near the ground, for parts that stand on it.
     const k = this.joint ? 1 : 0.6 + 0.4 * smooth(-1, 4, V.y - this.base)
-    this.tint.push(c[0], c[1], c[2], k)
+    const q = this.wear
+    if (q && layer !== GLOW && layer !== GLASS && layer !== SIGN && layer !== SIGN + 1) {
+      const h = V.y - this.base,
+        s = this.joint ? 0 : q.foot * (1 - smooth(0.5, q.high, h)),
+        b = q.sun * (0.55 * max(0, W.y) + (this.joint ? 0.3 : 0.75 * smooth(8, 34, h))),
+        l = (c[0] + c[1] + c[2]) / 3
+      const f = (i) => {
+        const v = c[i] + ((l * 0.35 + c[i] * 0.65) * 1.12 + q.pale[i] * 0.16 - c[i]) * b
+        return v + (q.grime[i] * (0.35 + l) - v) * s
+      }
+      this.tint.push(f(0), f(1), f(2), k)
+    } else this.tint.push(c[0], c[1], c[2], k)
     this.uv.push(u, v, layer)
     return this.pos.length / 3 - 1
   }
   // a,b,c,d counter-clockwise from outside. w,h: size in metres, for the texture.
-  quad(a, b, c, d, col, layer = PLATE, w = span(a, b), h = span(a, d)) {
+  quad(a, b, c, d, col, layer = PLATE, w = span(a, b), h = span(a, d), lo = 1, hi = 1) {
     col = ink(col)
+    const up = hi === 1 ? col : shade(col, hi)
+    if (lo !== 1) col = shade(col, lo)
     const n = unit(cross(sub(b, a), sub(d, a))),
       m = METRE[layer]
     // Half or whole repeats, so plate seams land on the edges of big faces.
@@ -510,8 +576,8 @@ class Kit {
       o = u < 0.8 ? floor(this.rand() * 8) / 8 : 0
     const i = this.vert(a, n, col, o, 0, layer)
     this.vert(b, n, col, o + u, 0, layer)
-    this.vert(c, n, col, o + u, v, layer)
-    this.vert(d, n, col, o, v, layer)
+    this.vert(c, n, up, o + u, v, layer)
+    this.vert(d, n, up, o, v, layer)
     this.ix.push(i, i + 1, i + 2, i, i + 2, i + 3)
   }
   sheet(a, b, c, d, col, layer, w, h) {
@@ -548,7 +614,8 @@ class Kit {
         ax === 1 && sg > 0 ? top : col,
         ax === 1 ? (cap ?? (layer === WINDOW ? PLATE : layer)) : layer,
         ax === 0 ? s[2] : s[0],
-        ax === 1 ? s[2] : s[1]
+        ax === 1 ? s[2] : s[1],
+        ...(layer === GLOW || layer === HAZARD ? [] : ax === 1 ? [CREST, CREST] : [FOOT, CREST])
       )
     }
   }
@@ -579,14 +646,21 @@ class Kit {
     return top
   }
   // Open prism between two points.
-  beam(a, b, w, col, { layer = STEEL, k = w < 0.3 ? 3 : 4, w2 = w, h = w } = {}) {
+  beam(a, b, w, col, { layer = STEEL, k = w < 0.3 ? 3 : 4, w2, h } = {}) {
+    const thin = w
+    w = layer === GLOW ? w : stout(w)
+    w2 = w2 === undefined ? w : layer === GLOW ? w2 : stout(w2)
+    h = h === undefined ? w : (h * w) / thin
     const d = unit(sub(b, a)),
       len = span(a, b),
       s = unit(cross(d, abs(d[1]) > 0.95 ? [0, 0, 1] : UP)),
       u = cross(s, d)
     const v = len / METRE[layer],
       e = max(0.2, w / METRE[layer]),
-      c = ink(col),
+      q0 = ink(col),
+      flat = layer === GLOW || abs(d[1]) < 0.2,
+      A = flat ? q0 : shade(q0, d[1] > 0 ? FOOT + 0.08 : CREST - 0.05),
+      B = flat ? q0 : shade(q0, d[1] > 0 ? CREST - 0.05 : FOOT + 0.08),
       R = k === 4 ? 0.7071 : 0.5
     const P = (o, t, q) => add(add(o, s, cos(t) * R * q), u, (sin(t) * R * q * h) / w)
     for (let i = 0; i < k; i++) {
@@ -594,25 +668,33 @@ class Kit {
         t1 = ((i + 1.5) / k) * TAU,
         t = ((i + 1) / k) * TAU,
         n = add([s[0] * cos(t), s[1] * cos(t), s[2] * cos(t)], u, sin(t))
-      const j = this.vert(P(a, t0, w), n, c, 0, 0, layer)
-      this.vert(P(b, t0, w2), n, c, 0, v, layer)
-      this.vert(P(b, t1, w2), n, c, e, v, layer)
-      this.vert(P(a, t1, w), n, c, e, 0, layer)
+      const j = this.vert(P(a, t0, w), n, A, 0, 0, layer)
+      this.vert(P(b, t0, w2), n, B, 0, v, layer)
+      this.vert(P(b, t1, w2), n, B, e, v, layer)
+      this.vert(P(a, t1, w), n, A, e, 0, layer)
       this.ix.push(j, j + 1, j + 2, j, j + 2, j + 3)
     }
   }
   // Turned profile on the local Y axis. rows: [y,radius,color,layer]
   lathe(p, rows, k = 16, { from = 0, to = TAU } = {}) {
-    let y, r, c0, l0
-    for (const [y1, r1, c = c0, layer = l0 ?? PLATE] of rows) {
-      c0 = c
-      l0 = layer
+    let y,
+      r,
+      c0,
+      l0,
+      at = -1
+    rows = rows.map(([y, r, c = c0, l = l0 ?? PLATE]) => [y, r, (c0 = c), (l0 = l)])
+    const part = climb(rows.map((q) => [q[0], q[2], q[3]]))
+    for (const [y1, r1, c, layer] of rows) {
+      const u = part[++at]
       if (y !== undefined && (y !== y1 || r !== r1)) {
         const nr = y1 - y,
           ny = r - r1,
           l = hypot(nr, ny),
           m = METRE[layer],
-          col = ink(c),
+          base = ink(c),
+          tall = layer !== GLOW && u,
+          col = tall ? shade(base, lerp(FOOT + 0.1, CREST - 0.08, u[0])) : base,
+          high = tall ? shade(base, lerp(FOOT + 0.1, CREST - 0.08, u[1])) : base,
           turns = max(1, round((max(r, r1) * (to - from)) / m)),
           v0 = y / m,
           v1 = v0 + l / m
@@ -623,7 +705,7 @@ class Kit {
             q = cos(a),
             n = [(s * nr) / l, ny / l, (q * nr) / l]
           const j = this.vert([p[0] + s * r, p[1] + y, p[2] + q * r], n, col, (turns * i) / k, v0, layer)
-          this.vert([p[0] + s * r1, p[1] + y1, p[2] + q * r1], n, col, (turns * i) / k, v1, layer)
+          this.vert([p[0] + s * r1, p[1] + y1, p[2] + q * r1], n, high, (turns * i) / k, v1, layer)
           if (i) {
             if (r > 0.05) this.ix.push(last, j, j + 1)
             if (r1 > 0.05) this.ix.push(last, j + 1, last + 1)
@@ -636,7 +718,7 @@ class Kit {
     }
   }
   // Swept tube with rounded elbows, plus a flange every few metres.
-  pipe(pts, r, col, { k = r < 0.4 ? 5 : 7, flange = 0, layer = STEEL, bend = 2.4 * r } = {}) {
+  pipe(pts, r, col, { k = r < 0.4 ? 5 : 7, flange = 0, layer = STEEL, bend = 2.4 * r, r1 = r } = {}) {
     const path = [pts[0]]
     for (let i = 1; i < pts.length - 1; i++) {
       const a = unit(sub(pts[i - 1], pts[i])),
@@ -653,7 +735,9 @@ class Kit {
     path.push(pts[pts.length - 1])
     let last,
       len = 0,
-      side
+      side,
+      all = 0
+    for (let i = 1; i < path.length; i++) all += span(path[i], path[i - 1])
     const c = ink(col),
       m = METRE[layer]
     path.forEach((p, i) => {
@@ -666,7 +750,7 @@ class Kit {
       for (let j = 0; j <= k; j++) {
         const a = (j / k) * TAU,
           n = add([u[0] * cos(a), u[1] * cos(a), u[2] * cos(a)], w, sin(a)),
-          q = this.vert(add(p, n, r), n, c, j / k, len / m, layer)
+          q = this.vert(add(p, n, r1 === r ? r : lerp(r, r1, len / all)), n, c, j / k, len / m, layer)
         first ??= q
         if (i && j) this.ix.push(last + j - 1, q - 1, q, last + j - 1, q, last + j)
       }
@@ -676,39 +760,60 @@ class Kit {
       for (let i = 1; i < pts.length; i++) {
         const a = pts[i - 1],
           b = pts[i],
-          n = floor(span(a, b) / flange),
+          n = floor(span(a, b) / flange / 1.5),
           d = unit(sub(b, a))
         for (let j = 1; j <= n; j++) {
           const q = mid(a, b, j / (n + 1))
-          this.beam(add(q, d, -0.12), add(q, d, 0.12), r * 2.5, col, { k: 8 })
+          const e =
+            r1 === r
+              ? r
+              : lerp(
+                  r,
+                  r1,
+                  (pts.slice(0, i).reduce((w, p, n) => (n ? w + span(p, pts[n - 1]) : 0), 0) +
+                    (span(a, b) * j) / (n + 1)) /
+                    all
+                )
+          this.beam(
+            add(q, d, -0.2 - r * 0.1),
+            add(q, d, 0.2 + r * 0.1),
+            ((r > 1.2 ? 2.45 : 2.35) * e) / (r > 1.2 ? 1.16 : 1),
+            col,
+            { k: r > 1.2 ? 8 : 6 }
+          )
         }
       }
   }
   // Box truss between two points, w across and h deep.
   truss(a, b, w, h, n, col, t = 0.32) {
+    n = max(3, round(n * 0.6))
     const d = unit(sub(b, a)),
       s = unit(cross(d, abs(d[1]) > 0.9 ? [1, 0, 0] : UP)),
       u = cross(s, d)
     const P = (i, x, y) => add(add(mid(a, b, i / n), s, (x * w) / 2), u, (y * h) / 2)
-    for (const x of [-1, 1]) for (const y of [-1, 1]) this.beam(P(0, x, y), P(n, x, y), t, col)
+    for (const x of [-1, 1])
+      for (const y of [-1, 1]) this.beam(P(0, x, y), P(n, x, y), t * (y < 0 ? 1.25 : 1), col)
     for (let i = 0; i <= n; i++) {
-      for (const x of [-1, 1]) this.beam(P(i, x, -1), P(i, x, 1), t * 0.7, col)
-      for (const y of [-1, 1]) this.beam(P(i, -1, y), P(i, 1, y), t * 0.7, col)
-      if (i < n) {
-        const f = (i % 2) * 2 - 1
-        for (const x of [-1, 1]) this.beam(P(i, x, -f), P(i + 1, x, f), t * 0.6, col, { k: 3 })
-        this.beam(P(i, -f, -1), P(i + 1, f, -1), t * 0.5, col, { k: 3 })
-      }
+      for (const x of [-1, 1]) this.beam(P(i, x, -1), P(i, x, 1), t * 0.8, col)
+      for (const y of [-1, 1]) this.beam(P(i, -1, y), P(i, 1, y), t * 0.7, col, { k: 3 })
+      if (i < n)
+        for (const x of [-1, 1]) {
+          const f = i < n / 2 ? -1 : 1
+          this.beam(P(i, x, -f), P(i + 1, x, f), t * 0.7, col, { k: 3 })
+        }
     }
   }
-  // Tapering four-legged lattice tower standing at p.
-  mast(p, w0, w1, h, n, col, t = 0.4, d0 = w0, d1 = w1) {
+  // Four-legged tower standing at p. It draws in like a tree trunk, bends a little on the way up, and wears its
+  // braces in a few large crosses.
+  mast(p, w0, w1, h, n, col, t = 0.4, d0 = w0, d1 = w1, bend = 0.012) {
+    n = max(3, round(n * 0.62))
     const P = (i, k) => {
-      const f = 1 - (1 - i / n) ** 1.12,
+      const f = 1 - (1 - i / n) ** SWEEP,
         x = [-1, 1, 1, -1][k & 3],
-        z = [-1, -1, 1, 1][k & 3]
+        z = [-1, -1, 1, 1][k & 3],
+        o = bend * h * sin((i / n) * PI)
       return [
-        p[0] + (x * lerp(w0, w1, f)) / 2,
+        p[0] + o + (x * lerp(w0, w1, f)) / 2,
         p[1] + ((h * i) / n) * (1.12 - (0.12 * i) / n),
         p[2] + (z * lerp(d0, d1, f)) / 2,
       ]
@@ -716,45 +821,277 @@ class Kit {
     for (let i = 0; i < n; i++)
       for (let k = 0; k < 4; k++) {
         this.beam(P(i, k), P(i + 1, k), t, col)
-        this.beam(P(i + 1, k), P(i + 1, k + 1), t * 0.6, col)
-        this.beam(P(i, k), P(i + 1, k + 1), t * 0.45, col, { k: 3 })
-        this.beam(P(i, k + 1), P(i + 1, k), t * 0.45, col, { k: 3 })
+        this.beam(P(i + 1, k), P(i + 1, k + 1), t * 0.72, col)
+        this.beam(P(i, k), P(i + 1, k + 1), t * 0.55, col, { k: 3 })
+        this.beam(P(i, k + 1), P(i + 1, k), t * 0.55, col, { k: 3 })
       }
+  }
+  // Plate cut to an outline [z,y] and x0 to x1 thick. rim: colour of the narrow faces, light above and dark below.
+  cut(line, x0, x1, col, { layer = PLATE, rim = col, rims = layer } = {}) {
+    const n = line.length,
+      ys = line.map((l) => l[1]),
+      lo = min(...ys),
+      hi = max(...ys),
+      c = ink(col),
+      mz = line.reduce((q, l) => q + l[0], 0) / n,
+      my = ys.reduce((q, y) => q + y, 0) / n,
+      m = METRE[layer]
+    for (const [x, s] of [
+      [x0, -1],
+      [x1, 1],
+    ]) {
+      const tone = (y) => shade(c, lerp(FOOT, 1.42, (y - lo) / (hi - lo || 1))),
+        j = this.vert([x, my, mz], [s, 0, 0], tone(my), mz / m, my / m, layer)
+      for (const [z, y] of line) this.vert([x, y, z], [s, 0, 0], tone(y), z / m, y / m, layer)
+      for (let i = 0; i < n; i++) {
+        const a = j + 1 + i,
+          b = j + 1 + ((i + 1) % n)
+        s > 0 ? this.ix.push(j, b, a) : this.ix.push(j, a, b)
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      const [z, y] = line[i],
+        [w, v] = line[(i + 1) % n]
+      this.quad(
+        [x0, y, z],
+        [x0, v, w],
+        [x1, v, w],
+        [x1, y, z],
+        rim,
+        rims,
+        undefined,
+        undefined,
+        w > z ? 2.1 : w < z ? 0.55 : 1.2,
+        w > z ? 2.1 : w < z ? 0.55 : 1.2
+      )
+    }
+  }
+  // Stack of chamfered sections: the big masses. rows: [y, width, depth, colour, layer, x, z], a colour paints the band below its row
+  // and two rows at one height make a step. The cut corners wear the light edge of the paint, so a mass keeps its outline in the shade.
+  stack(p, rows, { c = 0.15, lid = PLATE, open = false } = {}) {
+    let old,
+      oy,
+      col,
+      lay = PLATE
+    const ring = ([y, w, d, , , x = 0, z = 0]) => {
+      const q = min(w, d) * c,
+        a = w / 2,
+        b = d / 2
+      return [
+        [a, b - q],
+        [a, -b + q],
+        [a - q, -b],
+        [-a + q, -b],
+        [-a, -b + q],
+        [-a, b - q],
+        [-a + q, b],
+        [a - q, b],
+      ].map(([u, v]) => [p[0] + x + u, p[1] + y, p[2] + z + v])
+    }
+    let at = -1
+    rows = rows.map((q) => {
+      const r = [...q]
+      r[3] = col = q[3] ?? col
+      r[4] = lay = q[4] ?? lay
+      return r
+    })
+    const part = climb(rows.map((q) => [q[0], q[3], q[4]]))
+    for (const row of rows) {
+      const r = ring(row),
+        y = row[0],
+        u = part[++at]
+      col = row[3]
+      lay = row[4]
+      if (old) {
+        const flat = y === oy,
+          tall = u,
+          m = (a, b) => u.map((v) => lerp(a, b, v)),
+          up =
+            flat &&
+            hypot(r[0][0] - r[4][0], r[0][2] - r[4][2]) < hypot(old[0][0] - old[4][0], old[0][2] - old[4][2]),
+          own = lay === GLOW || lay === HAZARD || lay === WINDOW
+        for (let i = 0; i < 8; i++) {
+          const j = (i + 1) % 8,
+            k = flat ? (up ? 1.45 : 0.5) : 0
+          this.quad(
+            old[i],
+            old[j],
+            r[j],
+            r[i],
+            col,
+            flat ? lid : i & 1 && lay === WINDOW ? PLATE : lay,
+            undefined,
+            undefined,
+            ...(flat
+              ? [k, k]
+              : own
+                ? []
+                : i & 1
+                  ? tall
+                    ? m(1, 1.85)
+                    : [1.5, 1.5]
+                  : tall
+                    ? m(FOOT, CREST)
+                    : [1, 1])
+          )
+        }
+      }
+      old = r
+      oy = y
+    }
+    if (!open) {
+      const q = old
+      for (const [a, b, c, d] of [
+        [0, 1, 2, 7],
+        [7, 2, 3, 6],
+        [6, 3, 4, 5],
+      ])
+        this.quad(q[a], q[b], q[c], q[d], col, lid, undefined, undefined, 1.3, 1.3)
+    }
+  }
+  // Leg like a tusk from a on the ground up to b: wide shoe, a sweep given by bow [x,z] at its middle, a dark collar under the top.
+  tusk(a, b, w0, w1, col, { bow = [0, 0], n = 4, shoe = 0xb84a1a, deep = 1, layer = STEEL, c } = {}) {
+    const at = (t) => {
+        const f = 4 * t * (1 - t)
+        return [lerp(a[0], b[0], t) + bow[0] * f, lerp(a[2], b[2], t) + bow[1] * f]
+      },
+      H = b[1] - a[1],
+      row = (t, w, ...q) => {
+        const [x, z] = at(t)
+        return [a[1] + H * t, w, w * deep, q[0], q[1], x, z]
+      },
+      s = min(0.16, 2.2 / H)
+    const rows = [
+      row(0, w0 * 1.42),
+      row(s * 0.86, w0 * 1.3, shoe, PLATE),
+      row(s, w0 * 1.12, shoe),
+      row(s, w0, col, layer),
+    ]
+    for (let i = 1; i <= n; i++) rows.push(row(lerp(s, 1, i / n), lerp(w0, w1, i / n), col, layer))
+    this.stack([0, 0, 0], rows, { c })
+  }
+  // Bowed box girder from a to b, w wide. h0 and h1: depth at the ends and in the middle, bow: how far the top rises there.
+  girder(a, b, w, h0, h1, bow, col, { n = 6, layer = STEEL, joint = 0x2f2b2d, foot = col } = {}) {
+    const d = unit([b[0] - a[0], 0, b[2] - a[2]]),
+      s = [-d[2], 0, d[0]],
+      e = min(w * 0.24, 0.6),
+      yaw = Math.atan2(-d[2], d[0]),
+      last = []
+    const sec = (i) => {
+      const u = (i / n) * 2 - 1,
+        f = 1 - u * u,
+        p = mid(a, b, i / n),
+        t = bow * f,
+        l = t - lerp(h0, h1, f)
+      return [
+        [-w / 2, l],
+        [-w / 2, t - e],
+        [-w / 2 + e, t],
+        [w / 2 - e, t],
+        [w / 2, t - e],
+        [w / 2, l],
+      ].map(([x, y]) => add([p[0], p[1] + y, p[2]], s, x))
+    }
+    for (let i = 0; i < n; i++) {
+      const p = sec(i),
+        q = sec(i + 1),
+        k = i & 1 ? 0.88 : 1
+      for (const [j, lo, hi, c] of [
+        [0, FOOT, CREST, col],
+        [1, 1.8, 1.8, col],
+        [2, 1.35, 1.35, col],
+        [3, 1.8, 1.8, col],
+        [4, CREST, FOOT, col],
+        [5, 0.5, 0.5, foot],
+      ]) {
+        const m = (j + 1) % 6
+        // Faces run along the girder, so the shade goes with the second pair of corners
+        j === 4
+          ? this.quad(p[5], q[5], q[4], p[4], c, layer, undefined, undefined, FOOT * k, CREST * k)
+          : j === 5
+            ? this.quad(q[5], p[5], p[0], q[0], c, layer, undefined, undefined, lo, hi)
+            : this.quad(q[j], p[j], p[m], q[m], c, layer, undefined, undefined, lo * k, hi * k)
+      }
+      if (i) {
+        const [l, h] = [p[0][1], p[2][1]],
+          m = mid(a, b, i / n)
+        last.push([m[0], (l + h) / 2 - 0.1, m[2], h - l])
+      }
+    }
+    for (const [x, y, z, h] of last)
+      this.box([x, y, z], [0.42, h - 0.3, w + 0.16], joint, STEEL, { r: [0, yaw, 0] })
+  }
+  // Turned disc with spokes on a level axis along z: pulleys, flywheels. R outside, w wide.
+  wheel(p, R, w, col, { k = 16, spokes = 5, rim = col } = {}) {
+    this.at(p, [PI / 2, 0, 0], () => {
+      this.lathe(
+        [0, 0, 0],
+        [
+          [-w / 2, R * 0.78, rim],
+          [-w / 2, R],
+          [-w * 0.16, R * 0.93, 0x2f2b2d],
+          [w * 0.16, R * 0.93],
+          [w / 2, R, rim],
+          [w / 2, R * 0.78],
+          [-w / 2, R * 0.78, 0x2f2b2d],
+        ],
+        k
+      )
+      this.lathe(
+        [0, 0, 0],
+        [
+          [-w * 0.8, 0, col],
+          [-w * 0.8, R * 0.2],
+          [w * 0.8, R * 0.2],
+          [w * 0.8, 0],
+        ],
+        8
+      )
+      for (let i = 0; i < spokes; i++) {
+        const a = (i / spokes) * TAU
+        this.beam(
+          [sin(a) * R * 0.12, 0, cos(a) * R * 0.12],
+          [sin(a) * R * 0.82, 0, cos(a) * R * 0.82],
+          R * 0.13,
+          col
+        )
+      }
+    })
   }
   // Grated walkway with hand rails. rails: bit 1 left, bit 2 right.
   walk(a, b, w = 1.4, col = 0x7a7468, rails = 3) {
     const d = unit(sub(b, a)),
       s = unit(cross(d, UP)),
       l = span(a, b),
-      n = max(1, round(l / 3))
+      n = max(1, round(l / 4.6))
     const q = (p, x, y = 0) => add(add(p, s, (x * w) / 2), UP, y)
     this.sheet(q(a, -1), q(a, 1), q(b, 1), q(b, -1), 0x6d6a66, GRATE, w, l)
     for (const x of [-1, 1]) {
       this.beam(q(a, x, -0.12), q(b, x, -0.12), 0.22, col)
       if (!(rails & (x < 0 ? 1 : 2))) continue
-      this.beam(q(a, x, 1.1), q(b, x, 1.1), 0.08, 0xc9952c, { k: 3 })
-      this.beam(q(a, x, 0.55), q(b, x, 0.55), 0.05, col, { k: 3 })
+      this.beam(q(a, x, 1.1), q(b, x, 1.1), 0.11, 0xc9952c, { k: 3 })
       for (let i = 0; i <= n; i++)
-        this.beam(q(mid(a, b, i / n), x), q(mid(a, b, i / n), x, 1.1), 0.07, col, { k: 3 })
+        this.beam(q(mid(a, b, i / n), x), q(mid(a, b, i / n), x, 1.1), 0.1, col, { k: 3 })
     }
   }
   ringwalk(p, r, w, k, col) {
     // platform round a column
+    k = max(6, round(k * 0.8))
     const q = (t, R, y = 0) => [p[0] + sin(t) * R, p[1] + y, p[2] + cos(t) * R]
     for (let i = 0; i < k; i++) {
       const a = (i / k) * TAU,
         b = ((i + 1) / k) * TAU
       this.sheet(q(a, r + w), q(b, r + w), q(b, r), q(a, r), 0x6d6a66, GRATE, 1.8, w)
-      this.beam(q(a, r + w, 1.1), q(b, r + w, 1.1), 0.08, 0xc9952c, { k: 3 })
-      this.beam(q(a, r + w), q(a, r + w, 1.1), 0.07, col, { k: 3 })
+      this.beam(q(a, r + w, 1.1), q(b, r + w, 1.1), 0.11, 0xc9952c, { k: 3 })
+      this.beam(q(a, r + w), q(a, r + w, 1.1), 0.1, col, { k: 3 })
       this.beam(q(a, r + w, -0.1), q(b, r + w, -0.1), 0.2, col)
       this.beam(q(a, r, -1), q(a, r + w, -0.1), 0.12, col, { k: 3 })
     }
   }
   ladder(p, h, face = 0, col = 0xc9952c) {
     this.at(p, [0, face, 0], () => {
-      for (const x of [-0.25, 0.25]) this.beam([x, 0, 0], [x, h, 0], 0.07, col, { k: 3 })
-      for (let y = 0.6; y < h; y += 1.2) this.beam([-0.25, y, 0], [0.25, y, 0], 0.05, col, { k: 3 })
+      for (const x of [-0.3, 0.3]) this.beam([x, 0, 0], [x, h, 0], 0.09, col, { k: 3 })
+      for (let y = 0.6; y < h; y += 1.8) this.beam([-0.3, y, 0], [0.3, y, 0], 0.08, col, { k: 3 })
     })
   }
   // Halo with a small bright core. blink: [flashes per second, phase] or 0.
@@ -801,37 +1138,53 @@ class Kit {
       this.box([0, 0, -0.16], [w + 0.3, h * 2 + 0.3, 0.26], 0x2b2b2e, STEEL)
     })
   }
-  // Clad building: plinth, corner posts, parapet, roof plant.
-  block(p, s, col, layer = RIB, { trim = 0x3a3836, roof = 0.5, lamp = 0xffcf90 } = {}) {
+  // Building: battered walls on a heavy foot, a lit window band under a canopy, a roof that hangs over, buttresses at the corners.
+  block(p, s, col, layer = RIB, { trim = 0x3a3836, roof = 0.5, lamp = 0xffcf90, post = 0x77797c } = {}) {
     const [x, y, z] = p,
       [w, h, d] = s,
-      r = this.rand
-    this.box([x, y + h / 2, z], s, col, layer, { cap: PLATE })
-    this.plinth(x, y + 0.8, z, w + 0.8, d + 0.8, 0x857c72)
-    // Ground floor at driver height: a lit window band under a canopy, and wall lamps
-    if (layer !== WINDOW) this.box([x, y + 2.6, z], [w + 0.3, 3, d + 0.3], col, WINDOW)
-    this.box([x, y + 4.3, z], [w + 1.5, 0.35, d + 1.5], trim)
+      r = this.rand,
+      R = (v, a, c, l) => [y + v, w + a, d + a, c, l],
+      two = h > 7.5
+    this.plinth(x, y + 0.7, z, w + 2.2, d + 2.2, 0x857c72)
+    this.stack(
+      [x, 0, z],
+      [
+        R(0.6, 1.5),
+        R(1.8, 1.3, trim, PLATE),
+        R(1.8, 0.6),
+        R(4.7, 0.2, col, WINDOW),
+        ...(two ? [R(4.7, 1.8), R(5.5, 1.4, trim, PLATE), R(5.5, 0)] : []),
+        R(h - 0.6, 0.3, col, two || layer === WINDOW ? layer : RIB),
+        R(h - 0.6, 2.2),
+        R(h + 0.6, 1.8, trim, PLATE),
+        [y + h + 1.9, w * 0.6, d * 0.6, post, RIB],
+        [y + h + 1.9, w * 0.42, d * 0.42],
+        [y + h + 2.9, w * 0.36, d * 0.36, 0x4c4a4c, MACHINE],
+      ],
+      { c: 0.1 }
+    )
     for (const i of [-1, 1])
-      for (const e of [-0.3, 0.3]) {
-        this.lamp([x + i * (w / 2 + 0.9), y + 3.9, z + e * d], lamp, 1.2)
-        this.lamp([x + e * w, y + 3.9, z + i * (d / 2 + 0.9)], lamp, 1.2)
+      for (const j of [-1, 1]) {
+        this.stack(
+          [0, 0, 0],
+          [
+            [y + 0.2, 2.1, 2.1, , , x + i * (w / 2 + 0.7), z + j * (d / 2 + 0.7)],
+            [y + h - 0.6, 1.3, 1.3, post, STEEL, x + i * (w / 2 + 0.1), z + j * (d / 2 + 0.1)],
+          ],
+          { open: true }
+        )
+        this.lamp([x + i * (w / 2 + 1), y + 4, z + j * d * 0.24], lamp, 1.4)
+        this.lamp([x + i * w * 0.24, y + 4, z + j * (d / 2 + 1)], lamp, 1.4)
       }
-    for (const i of [-1, 1])
-      for (const j of [-1, 1])
-        this.box([x + (i * w) / 2, y + h / 2, z + (j * d) / 2], [0.7, h + 0.2, 0.7], trim, STEEL)
-    for (const j of [-1, 1]) {
-      this.box([x, y + h + 0.1, z + (j * d) / 2], [w + 0.9, 0.9, 0.5], trim)
-      this.box([x + (j * w) / 2, y + h + 0.1, z], [0.5, 0.9, d + 0.9], trim)
-    }
-    for (let i = 0; i < (roof * w * d) / 26; i++) {
-      const a = 0.8 + r() * 2.2,
-        b = 0.7 + r() * 1.8,
-        c = 0.8 + r() * 2.4
-      this.box(
-        [x + (r() - 0.5) * (w - a - 1), y + h + b / 2, z + (r() - 0.5) * (d - c - 1)],
-        [a, b, c],
-        [0x6e6862, 0x8a8279, 0x4c4a4c][i % 3],
-        MACHINE
+    for (let i = 0; i < max(1, round(roof * 2)); i++) {
+      const a = i & 1 ? 1 : -1,
+        q = 1.6 + r() * 0.8
+      this.stack(
+        [x + a * w * 0.36, 0, z + (r() - 0.5) * d * 0.6],
+        [
+          [y + h + 0.4, q * 1.2, q * 1.4],
+          [y + h + 1.8 + r(), q, q * 1.2, i & 1 ? 0x6e6862 : 0x8a8279, MACHINE],
+        ]
       )
     }
   }
@@ -851,6 +1204,12 @@ const PAL = [
     hot: 0xff7a1c,
     lamp: 0xffb35a,
     beacon: 0xff3018,
+    iron: 0x7a7d82,
+    head: 0xc04c1a,
+    copper: 0x9c4f2a,
+    cast: 0x3b3739,
+    bare: 0x7d4a30,
+    sulfur: 0xc39a34,
   },
   {
     main: 0xc9d3d6,
@@ -860,6 +1219,13 @@ const PAL = [
     hot: 0x46d4ff,
     lamp: 0xd8f0ff,
     beacon: 0xff3a20,
+    iron: 0x8b979d,
+    head: 0xc4491d,
+    copper: 0xc4491d,
+    cast: 0x34424c,
+    bare: 0x8b979d,
+    sulfur: 0xc4491d,
+    keel: 0x86331f,
   },
   {
     main: 0xa3a29c,
@@ -869,6 +1235,12 @@ const PAL = [
     hot: 0xffc266,
     lamp: 0xffd08a,
     beacon: 0xff3a20,
+    iron: 0x94918a,
+    head: 0x5f7a72,
+    copper: 0x5c7f73,
+    cast: 0x3b3a3c,
+    bare: 0x94918a,
+    sulfur: 0x5f7a72,
   },
   {
     main: 0xb3b8bb,
@@ -878,7 +1250,20 @@ const PAL = [
     hot: 0x9fd0ff,
     lamp: 0xffdda6,
     beacon: 0xff3a20,
+    iron: 0x9aa0a4,
+    head: 0x3e5b74,
+    copper: 0x3e5b74,
+    cast: 0x2e333c,
+    bare: 0x9aa0a4,
+    sulfur: 0x3e5b74,
   },
+]
+// How each moon wears its paint: what gathers at the foot and how high, and how far the sun has burnt the top
+const WEAR = [
+  { grime: [0.1, 0.075, 0.065], high: 7, foot: 0.8, pale: [1, 0.72, 0.42], sun: 0.62 },
+  { grime: [0.5, 0.62, 0.7], high: 4, foot: 0.5, pale: [0.7, 0.85, 1], sun: 0.35 },
+  { grime: [0.13, 0.14, 0.135], high: 6, foot: 0.6, pale: [0.9, 0.95, 1], sun: 0.3 },
+  null,
 ]
 const HULLS = 0xd3d6d2,
   BERM = 0xc4d6de // pressure hulls, and ice heaped against them
@@ -1026,935 +1411,192 @@ const feed = (k, o, a, b, P) => {
 }
 const build = {
   // --- shared
-  // Pipe rack over the road: the workhorse bridge. Two bents, a truss and live lines.
   rack(k, o, P) {
-    const y = 12.2,
-      X = 21.3
-    for (const s of [-1, 1]) {
-      for (const z of [-3, 3]) {
-        const a = k.foot(s * (X + 2.4), z, 2.4),
-          b = k.foot(s * (X - 3), z, 2)
-        k.beam([s * (X + 2.4), a - 0.2, z], [s * (X - 0.4), y + 4.2, z], 0.75, P.alt)
-        k.beam([s * (X - 3), b - 0.2, z], [s * (X - 3), y + 4.2, z], 0.75, P.alt)
-        k.beam([s * (X - 3), 5, z], [s * (X + 1.4), 8.6, z], 0.34, P.steel)
-        k.beam([s * (X - 3), 8.6, z], [s * (X + 1.4), 5, z], 0.34, P.steel)
-      }
-      for (const h of [5, 8.6, y]) k.beam([s * (X - 3), h, -3], [s * (X - 3), h, 3], 0.42, P.steel)
-      k.box([s * (X - 3), 1.9, 0], [0.4, 2.2, 7.2], 0xffffff, HAZARD)
-      k.lamp([s * (X - 3), y - 0.5, 3.5], P.lamp, 1.7)
-      k.light([s * (X - 7), y - 1, 4], P.lamp, 17, 0.8, 0, 11)
-      const g = k.foot(s * (X - 0.4), -5.6, 3.6, 0.5)
-      k.box([s * (X - 0.4), g + 2.1, -5.6], [3.2, 4.2, 3.4], P.main, MACHINE)
-      k.box([s * (X - 0.4), g + 4.4, -5.6], [3.6, 0.4, 3.8], P.alt)
-      for (const z of [-7.5, -3.7]) k.lamp([s * (X - 0.4), g + 3.7, z], P.lamp, 1.1)
-    }
-    k.truss([-X - 3, y + 2.1, 0], [X + 3, y + 2.1, 0], 6, 3.7, 11, P.alt, 0.42)
-    for (const [i, [z, r, c]] of [
-      [-2.1, 0.62, P.main],
-      [-0.7, 0.42, P.alt],
-      [0.4, 0.42, P.steel],
-      [1.7, 0.78, P.main],
-    ].entries()) {
-      const h = y + 4 + r,
-        e = X + 5 + i * 1.1
-      k.pipe(
-        [
-          [-e, -DEEP, z],
-          [-e, h, z],
-          [-5 - i, h, z],
-          [-5 - i, h + 1.9, z],
-          [2 + i, h + 1.9, z],
-          [2 + i, h, z],
-          [e, h, z],
-          [e, -DEEP, z],
-        ],
-        r,
-        c,
-        { flange: 7 }
-      )
-    }
-    k.walk([-X - 2, y + 0.35, 3.9], [X + 2, y + 0.35, 3.9], 1.4, P.steel)
-    k.box([0, y + 0.3, 4.75], [31, 0.9, 0.16], 0xffffff, HAZARD)
-    k.sign([0, y + 2.4, 4.8], 11, o.sign ?? 1)
-    for (const x of [-9, 0, 9]) k.lamp([x, y - 0.1, 4.9], P.lamp, 1.5)
-    k.light([0, y - 0.6, 2], P.lamp, 18, 0.7, 0, 13)
-    for (const s of [-1, 1]) k.lamp([s * (X - 0.4), y + 6.4, 0], P.beacon, 2.6, [0.7, s * 0.25])
+    WAYS[PAL.indexOf(P)].rack(k, o, P, LAYERS)
   },
-  // Rail crane straddling the road. The load stays above head room all the way across.
   crane(k, o, P) {
-    const H = 21,
-      X = 19
-    for (const s of [-1, 1]) {
-      for (const z of [-6, 6]) {
-        k.plinth(s * X, 0.7, z, 2.4, 4.4)
-        k.stub(s * X, z, 2.4)
-        k.box([s * X, 1.5, z], [1.7, 1.5, 3.6], P.dark, MACHINE)
-        k.beam([s * X, 2, z], [s * X, H, z * 0.42], 1.05, P.main, { layer: PLATE, h: 1.3 })
-        k.beam([s * X, 2.6, z], [s * X, H * 0.62, -z * 0.62], 0.3, P.steel)
-      }
-      k.box([s * X, 2.9, 0], [1.1, 1.2, 13.4], P.alt)
-      k.box([s * X, H * 0.62, 0], [0.8, 0.9, 7], P.alt)
-      k.box([s * X, 2.9, 6.8], [1.9, 1.5, 0.3], 0xffffff, HAZARD)
-      k.lamp([s * X, H + 4.2, 0], P.beacon, 2.4, [0.55, s * 0.2 + 0.3])
-    }
-    k.ladder([X + 0.8, 2.4, 0], H - 3, PI / 2)
-    for (const z of [-2.4, 2.4]) {
-      k.box([0, H + 1.1, z], [X * 2 + 14, 2.5, 1.1], P.main)
-      k.box([0, H + 1.1, z * 1.26], [X * 2 + 13.6, 0.5, 0.12], 0xffffff, HAZARD)
-      k.beam([-X - 7, H + 2.5, z], [X + 7, H + 2.5, z], 0.24, P.steel)
-    }
-    for (const x of [-X - 6.7, X + 6.7]) k.box([x, H + 1.1, 0], [0.8, 1.6, 5.8], P.alt)
-    k.sign([0, H + 1.1, 3.2], 10, 6)
-    k.move(
-      [0, H + 2.6, 0],
-      (t, m) => m.makeTranslation(lerp(-13, 13, shuttle(t, 34)), 0, 0),
-      () => {
-        k.box([0, 0.7, 0], [4.4, 1.1, 6.4], P.dark, MACHINE)
-        k.box([-0.9, 1.9, 0.4], [2, 1.5, 3], P.alt)
-        k.box([2.6, -2.1, 2.6], [1.9, 2, 1.7], P.main, WINDOW)
-        k.move(
-          [0, -1, 0],
-          (t, m) => m.makeRotationZ(0.045 * sin(t * 0.62)),
-          () => {
-            for (const x of [-1.5, 1.5])
-              for (const z of [-1, 1]) k.beam([x * 0.5, 1, z * 0.5], [x, -4.4, z], 0.07, 0x1b1b1d, { k: 3 })
-            k.box([0, -4.7, 0], [4, 0.6, 2.6], 0xffffff, HAZARD)
-            k.box([0, -6.1, 0], [6, 2.2, 2.5], P.alt, RIB)
-          }
-        )
-      }
-    )
-    k.light([0, H - 1, 0], P.lamp, 24, 0.8, 0, 15)
-    for (const x of [-8, 8]) k.lamp([x, H - 0.4, 2.9], P.lamp, 1.9)
+    WAYS[PAL.indexOf(P)].crane(k, o, P, LAYERS)
   },
-  // Guyed lattice mast with beacons.
   antenna(k, o, P) {
-    const H = o.h ?? 46
-    k.plinth(0, 0.7, 0, 4)
-    k.stub(0, 0, 3)
-    k.mast([0, 0.4, 0], 2.6, 1.1, H, 9, P.alt, 0.26)
-    for (let i = 0; i < 3; i++) {
-      const a = (i * TAU) / 3 + PI / 2,
-        x = max(-2, sin(a) * 13),
-        z = cos(a) * 13
-      const g = k.foot(x, z, 1.6, 0.5)
-      for (const f of [0.55, 0.92]) k.beam([x, g, z], [0, H * f, 0], 0.07, 0x4a4a4c, { k: 3 })
-    }
-    for (const [y, a] of [
-      [0.58, 0],
-      [0.7, 2],
-      [0.82, 4],
-    ])
-      k.at([0, H * y, 0], [0, a, 0], () =>
-        k.at([0, 0, 1.2], [PI / 2, 0, 0], () =>
-          k.lathe(
-            [0, 0, 0],
-            [
-              [0, 1.5, P.main],
-              [0.5, 1.4],
-              [0.7, 0.3, P.dark],
-            ],
-            12
-          )
-        )
-      )
-    k.beam([0, H, 0], [0, H + 6, 0], 0.16, P.steel)
-    k.lamp([0, H + 6.2, 0], P.beacon, 3.4, [0.5, 0.1])
-    k.lamp([0, H * 0.55, 0.8], P.beacon, 1.8, [0.5, 0.6])
+    WAYS[PAL.indexOf(P)].antenna(k, o, P, LAYERS)
   },
-  // Storage spheres on legs, linked by a gangway.
   spheres(k, o, P) {
-    const R = 6.4,
-      n = o.n ?? 3,
-      Z = (i) => (i - (n - 1) / 2) * 16.5,
-      X = (i) => 7 + (i % 2) * 3,
-      y = R + 2.6
-    for (let i = 0; i < n; i++) {
-      k.at([X(i), 0, Z(i)], [0, 0.2 * i, 0], () => {
-        const rows = []
-        for (let j = 0; j <= 12; j++) {
-          const a = -PI / 2 + (j / 12) * PI
-          rows.push([y + sin(a) * R, max(0.01, cos(a) * R), j === 6 || j === 7 ? P.alt : P.main])
-        }
-        k.lathe([0, 0, 0], rows, 22)
-        for (let j = 0; j < 8; j++) {
-          const a = (j * TAU) / 8
-          k.beam(
-            [sin(a) * R, -DEEP, cos(a) * R],
-            [sin(a) * R * 0.99, y + 0.4, cos(a) * R * 0.99],
-            0.5,
-            P.steel
-          )
-          k.beam(
-            [sin(a) * R, 0.6, cos(a) * R],
-            [sin(a + TAU / 8) * R, y - 1.5, cos(a + TAU / 8) * R],
-            0.16,
-            P.steel,
-            { k: 3 }
-          )
-        }
-        k.ringwalk([0, y + R * 0.8, 0], R * 0.62, 1.3, 12, P.steel)
-        k.lathe(
-          [0, 0, 0],
-          [
-            [-DEEP, R * 0.75, 0x857c72, STONE],
-            [0.5, R * 0.75],
-            [0.5, 0],
-          ],
-          14
-        )
-        k.pipe(
-          [
-            [0, y + R - 0.2, 0],
-            [0, y + R + 1.6, 0],
-            [R + 1.4, y + R + 1.6, 0],
-            [R + 1.4, -DEEP, 0],
-          ],
-          0.3,
-          P.alt
-        )
-        k.lamp([0, y + R + 2, 0], P.lamp, 1.5)
-      })
-      k.stub(X(i), Z(i), R + 0.6)
-      if (i < n - 1)
-        k.walk([X(i), R * 2 + 1.3, Z(i) + 4.6], [X(i + 1), R * 2 + 1.3, Z(i) + 11.9], 1.2, P.steel)
-    }
+    WAYS[PAL.indexOf(P)].spheres(k, o, P, LAYERS)
   },
 
   // --- Io: sulfur refinery and lava taps
-  // Derrick over an open vent. A crucible dips into the melt and comes up glowing.
   tap(k, o, P) {
-    const H = 36,
-      Y = 8.5
-    for (const x of [-7, 7])
-      for (const z of [-7, 7]) {
-        const g = k.foot(x, z, 3)
-        k.lathe(
-          [x, 0, z],
-          [
-            [g - 0.1, 1, P.dark],
-            [g + 0.6, 1],
-            [g + 0.6, 0.75, P.steel, STEEL],
-            [Y, 0.75],
-          ],
-          10
-        )
-        k.beam([x, 1.5, z], [x > 0 ? 0 : x, Y - 0.6, x > 0 ? z : 0], 0.3, P.steel)
-      }
-    for (const [z, d] of [
-      [-7.2, 3.8],
-      [0, 5.4],
-      [7.2, 3.8],
-    ])
-      k.box([0, Y, z], [19, 1, d], P.dark, MACHINE)
-    for (const s of [-1, 1]) {
-      k.box([0, Y, s * 9.2], [19.2, 1.05, 0.14], 0xffffff, HAZARD)
-      k.box([s * 9.6, Y, 0], [0.14, 1.05, 18.4], 0xffffff, HAZARD)
-      k.walk([-9.4, Y + 0.6, s * 8.6], [9.4, Y + 0.6, s * 8.6], 1.2, P.steel)
-    }
-    k.mast([0, Y + 0.4, 0], 11, 2.6, H - Y, 8, P.alt, 0.52)
-    k.box([0, H + 1.2, 0], [4.2, 1.4, 4.2], P.dark, MACHINE)
-    k.beam([0, H + 1.5, 0], [0, H + 8, 0], 0.3, P.steel)
-    k.lamp([0, H + 8.4, 0], P.beacon, 3.4, [0.45, o.seed * 0.3])
-    for (const y of [18, 27]) k.lamp([2.6 - y * 0.03, y, 2.8], P.lamp, 1.6)
-    // Hanging heat shields, scorched toward the vent
-    for (let i = 0; i < 4; i++)
-      k.at([0, 0, 0], [0, (i * PI) / 2, 0], () => {
-        for (let j = -1; j <= 1; j++)
-          k.at([j * 5.1, 4.3, 8.5], [0.34, 0, 0], () => {
-            k.box([0, 0, 0], [4.8, 7.4, 0.4], P.main, TILE)
-            k.beam([0, 3, -0.3], [0, 4.2, -1.5], 0.24, P.steel)
-          })
-      })
-    k.box([-6, Y + 3.4, -6], [5.4, 5.6, 4.6], P.main, WINDOW)
-    k.box([-6, Y + 6.5, -6], [6, 0.6, 5.2], P.alt)
-    k.box([6.4, Y + 2.2, -6.4], [4.2, 3.4, 4.2], P.steel, MACHINE)
-    k.box([6.2, Y + 2, 6.2], [3.4, 3, 3.4], P.alt, MACHINE)
-    k.lathe(
-      [0, 0, 0],
-      [
-        [-DEEP, 8, P.dark, STONE],
-        [0.9, 7.6],
-        [0.9, 6.4],
-        [0.2, 6.3],
-      ],
-      20
-    )
-    k.hot(0, 0, 6.5, 0.55)
-    k.light([0, 3, 0], P.hot, 24, 2.4, 0.35, 20)
-    k.lamp([0, 2.2, 0], P.hot, 12)
-    k.move(
-      [0, H - 1, 0],
-      (t, m) => m.makeTranslation(0, -(H - 6.4) * (1 - shuttle(t, 26, o.seed * 0.31)), 0),
-      () => {
-        k.box([0, 1.4, 0], [1.6, 1.6, 1], 0xffffff, HAZARD)
-        k.lathe(
-          [0, -1.6, 0],
-          [
-            [-2.3, 1, P.dark, TILE],
-            [-1.7, 1.6],
-            [0.6, 1.9],
-            [0.8, 1.9, P.steel],
-            [0.8, 1.6],
-            [0.3, 1.55, 0xff8a20, GLOW],
-            [0.3, 0],
-          ],
-          12
-        )
-        for (const x of [-1, 1]) k.beam([x * 0.4, 1.4, 0], [x * 1.8, -1, 0], 0.16, P.steel)
-        k.lamp([0, -1.2, 0], P.hot, 5)
-      }
-    )
-    for (const x of [-0.5, 0.5]) k.beam([x, Y - 3, 0], [x * 0.7, H, 0], 0.07, 0x19191b, { k: 3 })
-    // Trough carrying melt to the settling pan
-    const z = o.f * -16
-    k.box([2, 3.4, z], [2.6, 0.4, 16], P.dark, TILE)
-    k.box([2, 3.75, z], [2, 0.2, 15.8], 0xff6a12, GLOW)
-    for (const s of [-1, 1]) k.box([2 + s * 1.2, 4, z], [0.3, 1.2, 16], P.main, TILE)
-    for (const j of [-6, 6]) {
-      k.plinth(2, 3.2, z + j, 2.2, 0.9)
-      k.stub(2, z + j, 1.2)
-    }
-    k.lathe(
-      [2, 0, z * 1.5],
-      [
-        [-DEEP, 3.4, P.main, TILE],
-        [3, 3.8],
-        [3, 3.2],
-        [2.4, 3.1, 0xff7a18, GLOW],
-        [2.4, 0],
-      ],
-      16
-    )
-    k.stub(2, z * 1.5, 3.8)
-    k.lamp([2, 3.4, z * 1.5], P.hot, 6)
+    foundry.tap(k, o, P, LAYERS)
   },
-  // Main plant: columns, open process frame, control block and glowing radiators.
   refinery(k, o, P) {
-    const rnd = k.rand,
-      col = (x, z, r, H, c) => {
-        k.lathe(
-          [x, 0, z],
-          [
-            [-DEEP, r + 1, 0x857c72, STONE],
-            [0.8, r + 1],
-            [0.8, r + 0.4, P.dark],
-            [3, r, c, PLATE],
-            [H * 0.45, r],
-            [H * 0.47, r * 1.12, P.alt],
-            [H * 0.5, r * 1.12],
-            [H * 0.52, r * 0.8, c],
-            [H, r * 0.8],
-            [H + r * 0.5, r * 0.45, P.steel],
-            [H + r * 0.6, 0],
-          ],
-          16
-        )
-        for (let y = H * 0.22; y < H; y += H * 0.19)
-          k.ringwalk([x, y, z], y > H * 0.5 ? r * 0.8 : r, 1.3, 10, P.steel)
-        k.ladder([x, 1, z + r + 0.25], H - 2)
-        k.pipe(
-          [
-            [x, H + r * 0.5, z],
-            [x, H + 3, z],
-            [x - r - 1.6, H + 3, z],
-            [x - r - 1.6, -DEEP, z],
-          ],
-          0.38,
-          P.main,
-          { flange: 9 }
-        )
-        k.lamp([x, H + 3.6, z], P.beacon, 2.8, [0.6, x * 0.13])
-        k.stub(x, z, r + 1.2)
-        for (const f of [0.3, 0.5, 0.72]) k.lamp([x + r + 0.6, H * f + 2, z], P.lamp, 1.4)
-      }
-    col(12, -20, 3, 47, P.main)
-    col(20, -13, 2.3, 38, P.alt)
-    col(10, -10, 2, 30, P.main)
-    // Process frame
-    const up = [5.5, 11, 16.6]
-    for (let i = 0; i < 4; i++)
-      for (let j = 0; j < 3; j++) {
-        const x = 4 + j * 6.5,
-          z = i * 6.5
-        k.beam([x, -DEEP, z], [x, 17, z], 0.55, P.alt)
-        for (const y of up) {
-          if (i < 3) k.beam([x, y, z], [x, y, z + 6.5], 0.5, P.alt)
-          if (j < 2) k.beam([x, y, z], [x + 6.5, y, z], 0.5, P.alt)
-        }
-        if (j < 1 && i < 3) {
-          k.beam([x, 5.5, z], [x, 11, z + 6.5], 0.24, P.steel)
-          k.beam([x, 11, z], [x, 16.6, z + 6.5], 0.24, P.steel)
-        }
-      }
-    k.plinth(10.5, 0.4, 9.8, 15, 21.5)
-    for (const y of [5.8, 11.3])
-      k.sheet([4, y, 0], [17, y, 0], [17, y, 19.5], [4, y, 19.5], 0x6d6a66, GRATE, 13, 19)
-    for (let i = 0; i < 9; i++) {
-      const y = [0.4, 5.9, 11.4][i % 3],
-        z = 3.2 + floor(i / 3) * 6.5,
-        x = 7.3 + (i % 2) * 6
-      k.lathe(
-        [x, y, z],
-        [
-          [0, 1.7, P.dark],
-          [0.5, 1.9, [P.main, P.steel, P.alt][floor(rnd() * 3)], RIB],
-          [3.6, 1.9],
-          [4.3, 0.9, P.steel],
-          [4.4, 0],
-        ],
-        12
-      )
-      k.pipe(
-        [
-          [x, y + 4.2, z],
-          [x, y + 4.9, z],
-          [10.4, y + 4.9, z],
-          [10.4, y + 4.9, z + 3],
-        ],
-        0.26,
-        P.main
-      )
-    }
-    for (const z of [1, 10, 18]) for (const y of [5, 10.6, 16]) k.lamp([3.7, y, z], P.lamp, 1.35)
-    k.box([3.5, 7, 9.7], [0.2, 1.2, 19.4], 0xffffff, HAZARD)
-    k.sign([3.2, 14.1, 9.7], 15, 0, -PI / 2)
-    for (let i = 0; i < 4; i++) k.stub(4, i * 6.5, 1.4)
-    // Radiators run dull red at the root: in vacuum, waste heat has nowhere else to go
-    for (let i = 0; i < 4; i++)
-      k.at([28, 0, -6 + i * 8], [0, 0.32, 0], () => {
-        k.box([0, 2.6, 0], [2, 6, 2.2], P.dark, MACHINE)
-        k.plinth(0, 0.6, 0, 3)
-        for (let j = 0; j < 5; j++)
-          k.box(
-            [0, 7.6 + j * 3.4, 0],
-            [0.24, 3.2, 7],
-            [0xff5a18, 0xc42a0c, 0x7c180a, 0x431412, 0x2b1719][j],
-            j < 3 ? GLOW : RIB
-          )
-        for (const z of [-3.5, 0, 3.5]) k.beam([0.1, 4.6, z], [0.1, 23, z], 0.34, P.steel)
-      })
-    k.block([12, 0, 31], [14, 8.6, 12], P.main, WINDOW, { trim: P.alt, roof: 1.2 })
-    k.stub(8, 31, 7)
-    k.pipe(
-      [
-        [5.6, 3, -12],
-        [3, 3, -12],
-        [3, 3, 27],
-        [8, 3, 27],
-      ],
-      0.5,
-      P.main,
-      { flange: 6 }
-    )
-    k.pipe(
-      [
-        [7.5, 4.4, -8],
-        [4.2, 4.4, -8],
-        [4.2, 4.4, 1],
-      ],
-      0.34,
-      P.alt,
-      { flange: 6 }
-    )
-    k.light([10, 9, 10], P.lamp, 26, 0.9, 0, 20)
-    k.light([26, 8, 6], 0xff4a14, 26, 1.3, 0.12, 18)
+    foundry.refinery(k, o, P, LAYERS)
   },
-  // Hot slag crosses the road in buckets on an inclined truss, into the crusher house.
   conveyor(k, o, P) {
-    const A = [-45, 6.5, 0],
-      B = [40, 26.5, 0]
-    k.truss([A[0], A[1] + 1, 0], [B[0], B[1] + 1, 0], 4.6, 3.4, 20, P.alt, 0.36)
-    k.walk([A[0], A[1] + 0.2, 3.2], [B[0], B[1] + 0.2, 3.2], 1.2, P.steel, 2)
-    const d = unit(sub(B, A)),
-      gap = span(A, B) / 14,
-      tilt = Math.atan2(d[1], d[0])
-    k.sheet(
-      [A[0], A[1] + 0.1, -1.4],
-      [A[0], A[1] + 0.1, 1.4],
-      [B[0], B[1] + 0.1, 1.4],
-      [B[0], B[1] + 0.1, -1.4],
-      P.dark,
-      RIB
-    )
-    // The belt repeats every bucket, so moving one pitch and jumping back is seamless.
-    k.move(
-      A,
-      (t, m) => {
-        const s = (t * 2.2) % gap
-        m.makeTranslation(d[0] * s, d[1] * s, 0)
-      },
-      () => {
-        for (let i = 0; i < 13; i++)
-          k.at([d[0] * gap * (i + 0.02), d[1] * gap * (i + 0.02), 0], [0, 0, tilt], () => {
-            k.box([0, 0.8, 0], [2.6, 1.1, 2.4], P.dark, TILE, { cap: GLOW, top: 0xff7414, taper: 1.12 })
-            k.lamp([0, 1.7, 0], P.hot, 2.6)
-          })
-      }
-    )
-    for (const x of [-33, -19.4, 19.4, 31]) {
-      const y = lerp(A[1], B[1], (x - A[0]) / (B[0] - A[0])) - 0.9,
-        q = (f) => lerp(3.6, 2.2, f / y)
-      for (const z of [-1, 1]) {
-        const g = k.foot(x, z * 3.6, 2.2)
-        k.beam([x, g - 0.2, z * 3.6], [x, y, z * 2.2], 0.62, P.alt)
-      }
-      for (let h = 4; h < y - 1; h += 5.5) {
-        k.beam([x, h, -q(h)], [x, h, q(h)], 0.3, P.steel)
-        if (h + 5.5 < y) k.beam([x, h, -q(h)], [x, h + 5.5, q(h + 5.5)], 0.22, P.steel)
-      }
-      k.lamp([x, y - 0.4, 2.8], P.lamp, 1.5)
-    }
-    const X = B[0] + 6
-    crusher(k, X, P, LAYERS)
-    k.at([A[0] - 3, 0, 0], [0, 0, 0], () => {
-      // loading hopper
-      for (const x of [-4, 3])
-        for (const z of [-4, 4]) {
-          const g = k.foot(x, z, 1.8)
-          k.beam([x, g - 0.2, z], [x, 9, z], 0.6, P.alt)
-        }
-      k.box([-0.5, 9.8, 0], [9, 4.6, 9.6], P.main, TILE, { taper: 1.18 })
-      k.box([-0.5, 6.4, 0], [5, 2.6, 5], P.dark, MACHINE)
-      k.light([2, 8, 0], P.hot, 16, 1.4, 0.3, 12)
-    })
-    k.stub(A[0] - 3, 0, 6)
+    foundry.conveyor(k, o, P, LAYERS)
   },
   pad(k, o, P) {
     pad(k, o, P, LAYERS)
   },
-  // Walking beam pump. Beam, cranks and polished rod move together.
+  // Walking beam pump. Beam, cranks and polished rod move together. Its outline is a hammer on a trestle.
   pumpjack(k, o, P) {
+    P = { ...P, head: [P.head, P.sulfur, P.bare][o.seed % 3] }
     const ph = o.seed * 1.7,
-      w = 0.95
+      w = 0.95,
+      arc = (a, r) => [cos(a) * r, sin(a) * r]
     k.plinth(0, 0.6, 0, 4.6, 17.5, 0x857c72)
     k.stub(0, 3, 3)
     k.stub(0, -4, 3)
-    for (const x of [-1.5, 1.5]) {
-      for (const z of [-2.4, 2.2]) k.beam([x, 0.6, z], [x * 0.4, 8.6, 0], 0.46, P.alt)
-      k.beam([x * 0.8, 3.6, -1.3], [x * 0.8, 3.6, 1.3], 0.24, P.steel)
+    for (const s of [-1, 1]) {
+      for (const z of [-2.9, 2.6])
+        k.tusk([s * 1.75, 0.5, z * 1.06], [s * 0.8, 8.8, z * 0.14], 1.15, 0.8, P.iron, { n: 2, shoe: P.cast })
+      k.cut(
+        [
+          [-1.95, 3.1],
+          [1.75, 3.1],
+          [1.6, 4],
+          [-1.8, 4],
+        ],
+        s * 1.3 - 0.2,
+        s * 1.3 + 0.2,
+        P.steel,
+        { layer: STEEL }
+      )
+      k.cut(
+        [
+          [-0.95, 7.6],
+          [0.95, 7.6],
+          [0.7, 9.5],
+          [-0.7, 9.5],
+        ],
+        s * 0.85 - 0.16,
+        s * 0.85 + 0.16,
+        P.dark
+      )
     }
-    k.box([0, 1.7, -5.6], [2.6, 2.4, 3], P.dark, MACHINE)
-    k.box([0, 1.7, -8], [1.8, 1.7, 1.6], P.alt, RIB)
-    k.box([-2.1, 1.6, 5.6], [0.4, 2, 3.4], 0xffffff, HAZARD)
+    k.box([0, 1.9, -5.6], [2.7, 2.7, 3.2], P.dark, MACHINE, { taper: 0.88 })
+    k.box([0, 1.8, -8], [2.1, 2.1, 1.5], P.head, RIB, { taper: 0.9 })
+    k.box([-2.1, 1.7, 5.4], [0.45, 2.2, 3.6], 0xffffff, HAZARD)
     k.move(
       [0, 9, 0],
       (t, m) => m.makeRotationX(0.22 * sin(t * w + ph)),
       () => {
-        k.box([0, 0.1, -0.7], [0.8, 1.1, 11.6], P.alt)
-        k.box([0, 0, 0], [1.5, 1.3, 1.5], P.dark, MACHINE)
-        k.box([0, -0.5, -6.1], [4, 0.6, 0.7], P.dark, STEEL)
-        for (const x of [-1, 1]) k.beam([0, 1.7, 0], [x * 0.2, 0.5, x * 4.6], 0.12, P.steel, { k: 3 })
-        // Horse head: a curved face struck from the beam pivot, on two cheek plates
-        const q = (x, a, r) => [x, sin(a) * r, cos(a) * r],
-          n = 6
+        // Beam deep over the saddle and slim at the tail, then the horse head: a curved face struck from the pivot
+        k.cut(
+          [
+            [-6.7, -0.45],
+            [0, -0.85],
+            [5.1, -0.6],
+            [5.1, 0.6],
+            [0, 1.05],
+            [-6.7, 0.3],
+          ],
+          -0.5,
+          0.5,
+          P.head
+        )
+        const n = 5,
+          top = 0.44,
+          low = -0.42,
+          face = []
+        for (let i = 0; i <= n; i++) face.push(arc(lerp(low, top, i / n), 6.95))
+        k.cut(
+          [[4.5, -1.1], [4.2, 0.5], [4.7, 2.1], [5.6, 3.05], ...[...face].reverse(), [5.5, -2.6]].reverse(),
+          -0.72,
+          0.72,
+          P.head
+        )
+        for (const s of [-1, 1])
+          k.cut(
+            [
+              [5, -0.2],
+              [5.2, 1.7],
+              [6.15, 1.5],
+              [6.3, 0],
+              [5.9, -1.4],
+            ].reverse(),
+            s * 0.78 - 0.07,
+            s * 0.78 + 0.07,
+            P.main,
+            { rim: P.dark }
+          )
         for (let i = 0; i < n; i++) {
-          const a = -0.4 + (i * 0.8) / n,
-            b = a + 0.8 / n
-          k.quad(q(-0.5, a, 6.9), q(0.5, a, 6.9), q(0.5, b, 6.9), q(-0.5, b, 6.9), 0xffffff, HAZARD)
-          for (const s of [-1, 1])
-            k.sheet(
-              q(s * 0.5, a, 6.9),
-              q(s * 0.5, b, 6.9),
-              [s * 0.5, lerp(-0.4, 0.6, (i + 1) / n), 4.9],
-              [s * 0.5, lerp(-0.4, 0.6, i / n), 4.9],
-              P.alt,
-              PLATE
-            )
+          const [z, y] = arc(lerp(low, top, i / n), 7),
+            [Z, Y] = arc(lerp(low, top, (i + 1) / n), 7)
+          k.quad([-0.74, y, z], [0.74, y, z], [0.74, Y, Z], [-0.74, Y, Z], 0xffffff, HAZARD)
         }
+        k.at([0, 0, 0], [0, 0, PI / 2], () =>
+          k.lathe(
+            [0, 0, 0],
+            [
+              [-1.15, 0, P.dark, STEEL],
+              [-1.15, 0.55],
+              [1.15, 0.55],
+              [1.15, 0],
+            ],
+            8
+          )
+        )
+        k.box([0, -0.5, -6.2], [4, 0.75, 0.95], P.dark, STEEL)
       }
     )
+    // Counterweights cut like axe blades
     k.move(
-      [0, 3.2, -5.6],
+      [0, 3.4, -5.6],
       (t, m) => m.makeRotationX(t * w + ph),
       () => {
-        for (const x of [-1.7, 1.7]) {
-          k.box([x, 0.5, 0], [0.3, 3.4, 0.8], P.steel)
-          k.box([x * 1.1, -1.3, 0], [0.6, 1.5, 2], P.alt, PLATE, { taper: 0.7 })
-          k.box([x, 2, 0], [0.7, 0.5, 0.5], P.dark, MACHINE)
+        for (const s of [-1, 1]) {
+          const x = s * 1.8
+          k.cut(
+            [
+              [-0.42, 2.35],
+              [0.42, 2.35],
+              [0.5, 0],
+              [1.45, -1.15],
+              [0.85, -2.1],
+              [-0.85, -2.1],
+              [-1.45, -1.15],
+              [-0.5, 0],
+            ],
+            x - 0.3,
+            x + 0.3,
+            0x6a615a,
+            { layer: STEEL }
+          )
+          k.box([x * 1.08, 2, 0], [0.8, 0.62, 0.62], P.dark, MACHINE)
         }
       }
     )
-    k.beam([0, 0.4, 6.9], [0, 8.2, 6.9], 0.14, 0x1d1c1e)
+    k.beam([0, 0.4, 7], [0, 8.2, 7], 0.18, 0x1d1c1e)
     k.lathe(
-      [0, 0, 6.9],
+      [0, 0, 7],
       [
-        [-1, 0.9, P.steel],
-        [1.4, 0.9],
-        [1.4, 0.5, P.alt],
-        [2.6, 0.5],
-        [2.6, 0],
+        [-1, 1.05, P.steel],
+        [1.5, 1.05],
+        [1.5, 0.6, P.alt],
+        [2.9, 0.6],
+        [2.9, 0],
       ],
-      10
+      8
     )
-    k.lamp([0, 10.4, 0], P.lamp, 1)
+    k.lamp([0, 10.9, 0], P.lamp, 1)
   },
 
   // --- Europa: melt station
-  // Research station on hydraulic legs. The road runs underneath it.
   station(k, o, P) {
-    const y = 12.6,
-      dark = ink(P.dark)
-    const pod = (x, w, c, big) => {
-      const h = big ? 8.2 : 5.6,
-        d = big ? 10.5 : 8
-      const ring = [
-        [-d / 2 + 1.5, 0],
-        [d / 2 - 1.5, 0],
-        [d / 2, 1.6],
-        [d / 2, h - 2],
-        [d / 2 - 2, h],
-        [-d / 2 + 2, h],
-        [-d / 2, h - 2],
-        [-d / 2, 1.6],
-      ]
-      for (let i = 0; i < 8; i++) {
-        const a = ring[i],
-          b = ring[(i + 1) % 8],
-          q = (e, s) => [x + (s * w) / 2, y + e[1], e[0]],
-          l = i % 4 === 2 && big ? WINDOW : PLATE
-        i < 4
-          ? k.quad(q(a, -1), q(a, 1), q(b, 1), q(b, -1), c, l)
-          : k.quad(q(b, 1), q(b, -1), q(a, -1), q(a, 1), c, l)
-        for (const s of [-1, 1]) {
-          const X = x + (s * w) / 2,
-            n = [s, 0, 0],
-            j = k.vert([X, y + h / 2, 0], n, dark, 0.5, 0.5, MACHINE)
-          k.vert(q(a, s), n, dark, a[0] / 6, a[1] / 6, MACHINE)
-          k.vert(q(b, s), n, dark, b[0] / 6, b[1] / 6, MACHINE)
-          s < 0 ? k.ix.push(j, j + 1, j + 2) : k.ix.push(j, j + 2, j + 1)
-          k.beam([X - s * 0.2, y + a[1], a[0]], [X - s * 0.2, y + b[1], b[0]], 0.36, P.dark)
-        }
-      }
-      for (const z of [-1, 1]) {
-        if (!big)
-          for (let i = 0; i < floor(w / 2.6); i++)
-            k.box(
-              [x - w / 2 + 1.7 + i * 2.6, y + 2.7, z * (d / 2 + 0.02)],
-              [1.5, 1.1, 0.16],
-              ((i * 7 + x) | 0) % 3 ? 0xffd9a0 : P.dark,
-              ((i * 7 + x) | 0) % 3 ? GLOW : STEEL
-            )
-        k.strip(
-          [x - w / 2 + 0.4, y + 0.2, z * (d / 2 - 1.4)],
-          [x + w / 2 - 0.4, y + 0.2, z * (d / 2 - 1.4)],
-          0.12,
-          P.hot
-        )
-      }
-      for (let i = 0; i < w / 3; i++)
-        k.box([x - w / 2 + 1.5 + i * 3, y + h + 0.5, (k.rand() - 0.5) * 3], [1.6, 1, 1.8], P.steel, MACHINE)
-    }
-    const leg = (x, z) => {
-      k.box([x, -0.1, z], [3.4, 1, 4.4], P.dark, STEEL)
-      k.plinth(x, -0.2, z, 2.8, 3.6, P.steel)
-      k.stub(x, z, 2.2)
-      k.lathe(
-        [x, 0, z],
-        [
-          [0.3, 0.62, P.steel, STEEL],
-          [6.4, 0.62],
-          [6.4, 0.95, P.alt, PLATE],
-          [y + 0.4, 0.95],
-        ],
-        10
-      )
-      k.box([x, 7, z], [2.3, 0.7, 2.3], 0xffffff, HAZARD)
-      k.beam([x, 1, z], [x, y, z * 0.3], 0.3, P.steel)
-    }
-    pod(0, 20, P.alt, true)
-    for (const s of [-1, 1]) {
-      pod(s * 17.2, 12, P.main)
-      pod(s * 31, 12, P.main)
-      k.box([s * 24.1, y + 2.4, 0], [2, 3.6, 4.4], P.dark, RIB)
-      for (const z of [-3.3, 3.3]) {
-        for (const X of [18.2, 27, 35.5]) leg(s * X, z)
-        k.beam([s * 18.2, 7.5, z], [s * 26, y - 0.4, z], 0.26, P.steel)
-      }
-      k.light([s * 12, y - 1, 0], P.lamp, 20, 1, 0, 13)
-      for (const z of [-4, 4]) k.lamp([s * 12, y - 0.3, z], P.lamp, 1.7)
-      k.lamp([s * 36, y + 6.4, 0], P.beacon, 2.2, [0.5, 0.5])
-      k.sign([0, y + 7.3, s * 5], 10, 2, s > 0 ? 0 : PI)
-    }
-    // Haunched girder carries the middle pod across the road
-    for (const z of [-3.3, 3.3]) {
-      k.box([0, y - 0.35, z], [38, 0.9, 0.8], P.dark, STEEL)
-      k.box([0, y - 0.35, z * 1.14], [24, 0.55, 0.1], 0xffffff, HAZARD)
-    }
-    k.lathe(
-      [3, y + 8, 0],
-      [
-        [0, 2.6, P.steel],
-        [0.6, 2.6],
-        [0.6, 2.4, P.main, PLATE],
-        [2.2, 2.1],
-        [3.3, 1.1],
-        [3.7, 0],
-      ],
-      14
-    )
-    k.mast([-5, y + 8, 0], 1.8, 0.6, 15, 7, P.alt, 0.16)
-    k.lamp([-5, y + 23.6, 0], P.beacon, 3.2, [0.5, 0])
-    k.move([-5, y + 15, 0], spin(1.1), () => k.box([0, 0, 0.7], [4.4, 1.1, 0.4], P.main, RIB))
+    shipyard.station(k, o, P, LAYERS)
   },
-  // Thermal drill: clad tower, turning string, core racks and the melt pond below it.
   drill(k, o, P) {
-    const H = 44
-    for (const x of [-5.5, 5.5]) for (const z of [-5.5, 5.5]) k.foot(x, z, 3)
-    k.mast([0, 0.4, 0], 11, 5, H, 9, P.alt, 0.55)
-    // Insulated cladding on the lower half, open lattice above
-    const f = (y) => lerp(5.7, 2.8, 1 - (1 - y / H) ** 1.12)
-    for (let i = 0; i < 4; i++)
-      k.at([0, 0, 0], [0, (i * PI) / 2, 0], () => {
-        const bay = (a, b, c, l) =>
-          k.quad(
-            [-f(a), a, f(a) + 0.2],
-            [f(a), a, f(a) + 0.2],
-            [f(b), b, f(b) + 0.2],
-            [-f(b), b, f(b) + 0.2],
-            c,
-            l
-          )
-        if (i !== 1) bay(6, 14, P.main, PLATE)
-        bay(14, 20, P.main, i % 2 ? RIB : WINDOW)
-        bay(20, 21.2, 0xffffff, HAZARD)
-      })
-    k.box([0, H + 1.6, 0], [7, 2.6, 7], P.main)
-    k.box([0, H + 3.3, 0], [7.6, 0.8, 7.6], P.alt)
-    k.beam([0, H + 3, 0], [0, H + 10, 0], 0.26, P.steel)
-    k.lamp([0, H + 10.3, 0], P.beacon, 3.4, [0.5, o.seed * 0.4])
-    for (const s of [-1, 1]) k.lamp([s * 3.6, H + 0.4, 3.6], P.lamp, 2)
-    k.move([0, 2, 0], spin(2.3), () => {
-      k.lathe(
-        [0, 0, 0],
-        [
-          [-1, 0.5, P.steel, STEEL],
-          [H - 2, 0.5],
-        ],
-        8
-      )
-      for (let y = 3; y < H - 4; y += 3) k.box([0, y, 0], [1.5, 0.7, 1.5], P.dark, MACHINE)
-      for (let i = 0; i < 14; i++) {
-        const a = i * 0.9,
-          b = a + 0.9,
-          q = (t, r, h) => [sin(t) * r, h * 0.34, cos(t) * r]
-        k.sheet(q(a, 0.5, i), q(a, 1.5, i), q(b, 1.5, i + 1), q(b, 0.5, i + 1), P.steel, STEEL)
-      }
-    })
-    k.move(
-      [0, 30, 0],
-      (t, m) => m.makeTranslation(0, 8 * sin(t * 0.35 + o.seed), 0),
-      () => {
-        k.box([0, 0, 0], [4.6, 2.2, 3], 0xffffff, HAZARD)
-        k.box([0, 1.6, 0], [3.4, 1.4, 3.6], P.dark, MACHINE)
-      }
-    )
-    k.lathe(
-      [0, 0, 0],
-      [
-        [-DEEP, 8.4, P.dark, STONE],
-        [0.9, 7.8],
-        [0.9, 6.7],
-        [0.2, 6.6],
-      ],
-      20
-    )
-    k.hot(0, 0, 6.8, 0.5)
-    k.light([0, 2.5, 0], P.hot, 22, 2, 0.08, 17)
-    k.lamp([0, 1.6, 0], P.hot, 10)
-    k.block([15, 0, 0], [12, 9, 15], P.main, RIB, { trim: P.alt, roof: 1 })
-    k.box([8.9, 4, 3], [0.3, 5, 5.4], P.dark, WINDOW)
-    k.stub(15, 0, 9)
-    // Coil reel on one side, ice cores racked on the other
-    const z = -15 * o.f
-    for (const x of [-0.6, 4.6])
-      for (const s of [-2, 2]) k.beam([x, -DEEP * 0.6, z + s], [x, 5, z], 0.5, P.alt)
-    k.plinth(2, 0.5, z, 7, 6)
-    k.plinth(0.7, 0.4, -z, 8, 9)
-    k.move(
-      [2, 5, z],
-      (t, m) => m.makeRotationX(t * 0.5),
-      () =>
-        k.at([0, 0, 0], [0, 0, PI / 2], () => {
-          k.lathe(
-            [0, 0, 0],
-            [
-              [-2.4, 0, P.alt],
-              [-2.4, 4.2],
-              [-2.1, 4.2],
-              [-2.1, 3.1, 0x35424c, RIB],
-              [2.1, 3.1],
-              [2.1, 4.2, P.alt, PLATE],
-              [2.4, 4.2],
-              [2.4, 0],
-            ],
-            18
-          )
-          for (const s of [-2.45, 2.45])
-            for (let i = 0; i < 4; i++)
-              k.box([0, s, 0], [8, 0.16, 0.7], P.dark, STEEL, { r: [0, (i * PI) / 4, 0] })
-        })
-    )
-    k.stub(2, z, 4)
-    k.pipe(
-      [
-        [4, 1.5, 3],
-        [9, 1.5, 3],
-      ],
-      0.6,
-      P.main
-    )
-    k.pipe(
-      [
-        [2, 8.2, z],
-        [2, 20, z * 0.6],
-        [1, 26, z * 0.2],
-      ],
-      0.22,
-      P.dark
-    )
-    for (let i = 0; i < 5; i++)
-      for (let j = 0; j < 4; j++) k.box([-1.5 + j * 1.5, 0.9 + i * 0.95, -z], [0.8, 0.8, 8], 0xa9cbd6, TILE)
-    for (const s of [-3, 3]) for (const x of [-2.6, 4]) k.beam([x, -1, s - z], [x, 6, s - z], 0.34, P.alt)
-    k.stub(0, -z, 4)
+    shipyard.drill(k, o, P, LAYERS)
   },
-  // A-frame lowering a survey submersible through the ice.
   launch(k, o, P) {
-    for (const z of [-7, 7])
-      for (const x of [-6, 6]) {
-        k.foot(x, z, 2.6)
-        k.beam([x, 0.4, z], [x * 0.12, 20, z * 0.9], 0.9, P.alt, { layer: PLATE })
-        if (x > 0) k.beam([x * 0.55, 9.4, z * 0.95], [-x * 0.55, 9.4, z * 0.95], 0.4, P.steel)
-      }
-    k.truss([0, 20.6, -9], [0, 20.6, 9], 2.6, 2.2, 7, P.alt, 0.34)
-    for (const z of [-9, 9]) k.lamp([0, 22.6, z], P.beacon, 2.4, [0.5, z * 0.05])
-    k.lathe(
-      [0, 0, 0],
-      [
-        [-DEEP, 7.4, P.dark, STONE],
-        [1.1, 7.4],
-        [1.1, 5.9, 0xffffff, HAZARD],
-        [-0.5, 5.9, P.dark, RIB],
-      ],
-      22
-    )
-    k.hot(0, 0, 6, 0.35)
-    k.light([0, 2, 0], P.hot, 20, 1.9, 0.1, 16)
-    k.lamp([0, 1.2, 0], P.hot, 9)
-    k.move(
-      [0, 20, 0],
-      (t, m) => {
-        m.makeRotationZ(0.03 * sin(t * 0.8))
-        m.setPosition(0, -7 * shuttle(t, 40), 0)
-      },
-      () => {
-        for (const z of [-2.6, 2.6]) k.beam([0, 0.5, z * 0.6], [0, -6.4, z], 0.08, 0x18191b, { k: 3 })
-        k.at([0, -8.4, 0], [PI / 2, 0, 0], () => {
-          k.lathe(
-            [0, 0, 0],
-            [
-              [-5.4, 0.3, P.dark],
-              [-5, 1.1, 0xd6a21c],
-              [-3.2, 1.95],
-              [2.6, 2.05],
-              [4.2, 1.6],
-              [4.7, 1.35, 0x14303c, GLASS],
-              [5.6, 0.8],
-              [5.8, 0],
-            ],
-            16
-          )
-          k.lathe(
-            [0, 0, 0],
-            [
-              [-0.9, 2.1, P.dark, STEEL],
-              [-0.3, 2.1],
-            ],
-            16
-          )
-          for (let i = 0; i < 4; i++)
-            k.at([0, -4.6, 0], [0, (i * PI) / 2 + PI / 4, 0], () => k.box([0, 0, 1.9], [0.2, 1.7, 2], P.alt))
-        })
-        k.box([0, -6.2, 0], [1.5, 0.9, 2.8], 0xd6a21c)
-        for (const x of [-1.2, 1.2]) {
-          k.box([x * 1.4, -9.6, 1], [0.7, 0.7, 6], P.dark, MACHINE)
-          k.lamp([x, -8.8, 5.4], 0xeaffff, 2.2)
-        }
-      }
-    )
-    k.block([14, 0, 0], [10, 6.4, 14], P.main, PLATE, { trim: P.alt, roof: 0.8 })
-    k.box([8.8, 3, 0], [0.3, 3.4, 8], P.dark, WINDOW)
-    k.stub(14, 0, 8)
-    k.pipe(
-      [
-        [9, 5.2, -5],
-        [5, 5.2, -5],
-        [5, 0.8, -5],
-      ],
-      0.45,
-      P.main,
-      { flange: 3 }
-    )
+    shipyard.launch(k, o, P, LAYERS)
   },
-  // Aerial ropeway over the road. Tubs run both ways on the same loop.
   ropeway(k, o, P) {
-    const E = 58,
-      F = 29,
-      Y = (x) => (abs(x) < F ? 19 + 4 * (x / F) ** 2 : 23 - (abs(x) - F) * 0.52)
-    for (const s of [-1, 1]) {
-      const x = s * F
-      for (const a of [-2.6, 2.6]) for (const b of [-2.6, 2.6]) k.foot(x + a, b, 2)
-      k.mast([x, 0.4, 0], 5.2, 2, 22, 6, P.alt, 0.36)
-      k.box([x, 23.2, 0], [1.4, 1, 10], P.main)
-      for (const z of [-3.6, 3.6])
-        k.at([x, 22.8, z], [PI / 2, 0, 0], () =>
-          k.lathe(
-            [0, -0.3, 0],
-            [
-              [0, 0, P.dark],
-              [0, 1.1],
-              [0.6, 1.1],
-              [0.6, 0],
-            ],
-            12
-          )
-        )
-      k.lamp([x, 24.6, 0], P.beacon, 2.6, [0.6, s * 0.2])
-      k.lamp([x, 21.6, 4.6], P.lamp, 1.6)
-      k.block([s * (E + 4), 0, 0], [13, 13, 14], P.main, RIB, { trim: P.alt, roof: 0.7 })
-      k.box([s * (E - 2.6), 8, 0], [0.4, 5.4, 11], 0xffcf8a, GLOW)
-      k.box([s * (E - 2.7), 11.2, 0], [0.6, 1, 12], 0xffffff, HAZARD)
-      k.light([s * (E - 6), 8, 0], P.lamp, 18, 1.1, 0, 12)
-      k.stub(s * (E + 4), 0, 9)
-    }
-    for (const z of [-3.6, 3.6])
-      for (let i = 0; i < 28; i++) {
-        const a = lerp(-E, E, i / 28),
-          b = lerp(-E, E, (i + 1) / 28)
-        k.beam([a, Y(a), z], [b, Y(b), z], 0.12, 0x1c1d20, { k: 3 })
-      }
-    for (let i = 0; i < 6; i++) {
-      const dir = i % 2 ? 1 : -1,
-        ph = floor(i / 2) / 3 + (dir > 0 ? 0.13 : 0)
-      k.move(
-        [0, 0, dir * 3.6],
-        (t, m) => {
-          const x = dir * lerp(-E, E, (((t / 38 + ph) % 1) + 1) % 1)
-          m.makeRotationZ(0.05 * sin(t * 1.1 + i * 2))
-          m.setPosition(x, Y(x), 0)
-        },
-        () => {
-          k.beam([0, 0.2, 0], [0, -2, 0], 0.16, P.dark)
-          k.box([0, -0.05, 0], [1.4, 0.3, 0.3], P.dark, STEEL)
-          for (const s of [-1, 1]) k.beam([s * 1.5, -3.2, 0], [0, -1.8, 0], 0.12, P.dark)
-          k.box([0, -3.9, 0], [3.4, 1.6, 2], P.alt, RIB, { taper: 1.12, cap: TILE, top: 0xbfe3ee })
-          k.box([0, -3.3, 0], [3.7, 0.25, 2.3], 0xffffff, HAZARD)
-        }
-      )
-    }
+    shipyard.ropeway(k, o, P, LAYERS)
   },
   // Pressurised domes with a lit interior, one large and two small.
   domes(k, o, P) {
+    if (P === PAL[1]) return shipyard.domes(k, o, P, LAYERS)
     const R = o.R ?? 12
     const dome = (x, z, R) => {
       const rows = [
@@ -2150,6 +1792,13 @@ const build = {
     k.light([-6, y + 14, 17], 0xdff2ff, 26, 0.8)
     k.light([-6, y + 14, -17], 0xdff2ff, 26, 0.8)
     for (const z of [-13.4, 13.4]) k.strip([-28, y + 0.5, z], [22, y + 0.5, z], 0.22, 0xbfe9ff)
+    if (o.tie) dam.tie(k, o, P, LAYERS)
+  },
+  dam(k, o, P) {
+    dam.wall(k, o, P, LAYERS)
+  },
+  main(k, o, P) {
+    dam.main(k, o, P, LAYERS)
   },
   // One tall habitat, and the harbour master of the whole moon. Six raking buttresses carry a stack of pressure
   // drums, two radiator wings and a docking yard with a freighter on its hook. It is the silhouette of the lap.
@@ -3058,14 +2707,15 @@ const PLAN = [
     ['habitats', 0.03, -24, 62, { seed: 1 }],
     ['domes', 0.07, 19.6, 34, { R: 15, warm: 0xffd9a0 }],
     ['driver', 0.235, 0, 20],
-    ['gate', 0.29, 0, 46],
+    ['gate', 0.29, 0, 46, { tie: -19.8 }],
     ['spheres', 0.37, -17.5, 24],
     ['harbour', 0.49, 20, 46, { turn: 2.69 }],
-    ['crane', 0.5, 0, 22],
-    ['gate', 0.625, 0, 46],
+    ['crane', 0.4973, 0, 22],
+    ['main', 0.625, 0, 54],
     ['antenna', 0.68, 20, 17],
     ['habitats', 0.835, -30, 62, { seed: 3, n: 4 }],
     ['rack', 0.925, 0, 24, { sign: 4 }],
+    ['dam', 0.49, -20, 46],
   ],
   [
     ['span', 0.085, 0, 24],
@@ -3111,7 +2761,11 @@ const LINES = [
     [0.52, 0.555, 18.6],
     [0.8, 0.86, 18.6],
   ],
-  [[0.395, 0.44, -18.6]],
+  [
+    [0.2985, 0.352, -19.8, 9.5],
+    [0.389, 0.444, -18.6, 9.5],
+    [0.54, 0.612, -19.8, 9.5],
+  ],
   [[0.29, 0.33, 18.6]],
 ]
 
@@ -3125,6 +2779,11 @@ export function landmarkSites(course) {
     if (kind === 'driver')
       for (const x of [-127, -96, -64, -34, 34, 64, 96, 128, 150])
         more.push({ x: p.x + cos(p.a) * x, z: p.z + sin(p.a) * x, r: 14 })
+    if (kind === 'dam')
+      for (let d = -84; d <= 84; d += 14) {
+        const q = course.at(u * course.len + d, off * 1.75)
+        more.push({ x: q.x, z: q.z, r: 17 })
+      }
     return { x: p.x, z: p.z, r, late: kind === 'pad' } // late: road.js keeps its own list of what lies there
   })
   // Piers of the monorail
@@ -3174,7 +2833,7 @@ export class Landmarks {
       this.place(kind, u, off, { seed: i, rad, ...opt }, P)
       yield
     }
-    for (const [a, b, off] of LINES[course.id]) this.pipeline(a, b, off, P)
+    for (const [a, b, off, bay] of LINES[course.id]) this.pipeline(a, b, off, P, bay)
     for (const pts of RAILS[course.id]) {
       const curve = new T.CatmullRomCurve3(
         pts.map(([u, off, h]) => {
@@ -3232,7 +2891,7 @@ export class Landmarks {
     // included. The rest stand on the highest ground under their middle.
     let y = p.y - 0.32
     const q = min(12, opt.rad * 0.5),
-      reach = off ? [-q * 0.5, q, q] : [-12, 12, kind === 'gate' ? 15 : 7]
+      reach = off ? [-q * 0.5, q, q] : [-12, 12, kind === 'gate' ? 15 : kind === 'station' ? 27 : 7]
     for (let x = reach[0]; x <= reach[1]; x += 3)
       for (let z = -reach[2]; z <= reach[2]; z += 3) y = max(y, course.ground(X(x, z), Z(x, z)))
     if (off) y = min(y, p.y + 4)
@@ -3240,6 +2899,15 @@ export class Landmarks {
     k.M = new T.Matrix4().makeRotationY(yaw)
     k.M.setPosition(p.x, y, p.z)
     k.base = y
+    // No two stand in the same wind: each one is sootier or paler than the next
+    const w = WEAR[course.id],
+      r = (((opt.seed * 0.618 + u * 7.3) % 1) + 1) % 1
+    k.wear = w && {
+      ...w,
+      foot: w.foot * (0.55 + 0.45 * r),
+      sun: w.sun * (1 - 0.55 * r),
+      high: w.high * (0.7 + 0.6 * r),
+    }
     const from = k.ix.length
     build[kind](
       k,
@@ -3248,15 +2916,23 @@ export class Landmarks {
         f: side,
         lift: (x, z) => course.ground(X(x, z), Z(x, z)) - y,
         road: (x, z) => this.road(X(x, z), Z(x, z)),
+        along: (d, e) => {
+          const q = course.at(u * course.len + d * side, side * e),
+            a = q.x - p.x,
+            b = q.z - p.z
+          return [a * c - b * s, a * s + b * c]
+        },
       },
       P
     )
+    k.wear = null
     this.casts.push([from, k.ix.length, y, kind])
     k.M = new T.Matrix4()
   }
-  pipeline(a, b, off, P) {
+  pipeline(a, b, off, P, bay = 7) {
     const { course, kit: k } = this,
-      n = round(((b - a) * course.len) / 7),
+      n = round(((b - a) * course.len) / bay),
+      loop = bay > 7 ? 9 : 6,
       e = Math.sign(off)
     for (const [o, r, c] of [
       [0, 0.5, P.main],
@@ -3270,7 +2946,7 @@ export class Landmarks {
         }
         if (i === 0) pts.push(q(0, -1.5), q(0.4, 1.7))
         else if (i === n) pts.push(q(-0.4, 1.7), q(0, -1.5))
-        else if (i % 6 === 3)
+        else if (i % loop === 3)
           pts.push(q(-1.6, 1.7), q(-1.6, 4.4), q(1.6, 4.4), q(1.6, 1.7)) // expansion loop
         else pts.push(q(0, 1.7))
       }
@@ -3366,7 +3042,8 @@ export class Landmarks {
           +ao*mix(soil,soil*.2+vec3(.04,.045,.065),n.y*.5+.5)*.8+vLamp*1.5;
         float glass=layer==${GLASS}.?1.:0.,metal=layer==${STONE}.||layer==${TILE}.?.12:.55+glass;
         float hit=pow(max(0.,dot(n,normalize(sun+e))),mix(34.,90.,glass))*day,rim=pow(1.-max(0.,dot(n,e)),4.);
-        vec3 c=t.rgb*vTint.rgb*light+metal*(hit*vec3(1.,.93,.82)*t.g+rim*soil*.16*ao);
+        // The highlight wears the colour of the paint: rust shines orange, never pink
+        vec3 paint=t.rgb*vTint.rgb,c=paint*light+metal*(hit*(paint*1.5+vec3(.07,.062,.05))+rim*soil*.16*ao);
         c=mix(c,t.rgb*(layer==${GLOW}.?vTint.rgb*1.5:vec3(1.25)),1.-t.a);
         gl_FragColor=vec4(c,1.);
         #include <tonemapping_fragment>

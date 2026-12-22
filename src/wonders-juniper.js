@@ -8,7 +8,8 @@ import { raceLine } from './surface.js'
 import { R, TURN, END, LAND, shore, near } from './juniper.js'
 import { light, matter, PLACE, HEAD, WORLD } from './juniper-light.js'
 import { planning, dice, CREEK } from './juniper-plan.js'
-import { bake, townMap, land, street, floors, creek, repairs } from './juniper-ground.js'
+import { bake, townMap, land, street, floors, creek } from './juniper-ground.js'
+import { pictures } from './juniper-paint.js'
 import { hull, bridges, glassRoad, crossingLamps } from './juniper-steel.js'
 import { hillside, titled } from './juniper-hill.js'
 import { wetness, nearest, shower, spray } from './juniper-rain.js'
@@ -350,7 +351,8 @@ export function town(scene, c) {
     rain,
     mist,
     pick,
-    pics
+    pics,
+    card = null
   const L = light()
   scene.fog.near = 9000
   scene.fog.far = 9900 // the haze is ours
@@ -369,10 +371,11 @@ export function town(scene, c) {
     uTall: { value: 720 },
     ...cast.uniforms,
     uGrain: { value: null },
-    uSlope: { value: null },
+    uTar: { value: null },
+    uWalk: { value: null },
+    uLawn: { value: null },
     uMap: { value: null },
     uGlow: { value: null },
-    uWorn: { value: null },
   }
   const own = {}
   for (const k of [
@@ -414,7 +417,14 @@ export function town(scene, c) {
     scene.add(m)
     return m
   } // near things first, so the dear pixels are drawn once
+  const paint = (gl) => {
+    if (u.uGrain.value) return
+    const b = bake(gl)
+    u.uGrain.value = b.grain
+    sky.globe.value = planet(b.run)
+  }
   function* raise() {
+    yield // the frame of the click has enough to do
     const kit = { ...(yield* suburbSlices()) }
     kit.title = solidLetters('JUNIPER HEIGHTS', { high: 11, deep: 0.9 })
     yield
@@ -422,12 +432,15 @@ export function town(scene, c) {
     const P = yield* planning(c, kit)
     yield
     u.uMap.value = townMap(P)
-    u.uWorn.value = repairs()
     yield
+    {
+      const p = yield* pictures()
+      for (const k in p) u[k].value = p[k]
+    }
     scene.add(space(u, sky))
     mesh(land(P, u)).name = 'land'
     yield
-    mesh(street(c, P, u, raceLine), 3).name = 'street'
+    mesh(yield* street(c, P, u, raceLine), 3).name = 'street'
     yield
     mesh(floors(P, u))
     mesh(creek(CREEK, c, u))
@@ -487,6 +500,19 @@ export function town(scene, c) {
       .map(([k, v]) => k + ' ' + v.length)
       .join(' ')
     tick.info = { ms: Math.round(ms), put }
+    // With the graphics card at hand (the menu) the first picture finds its pictures and shadows ready
+    if (card) {
+      yield
+      paint(card)
+      yield
+      for (const k in pics) {
+        card.initTexture(pics[k])
+        yield
+      }
+      for (const k of ['uMap', 'uTar', 'uWalk', 'uLawn', 'uGlow']) card.initTexture(u[k].value)
+      yield
+      cast.follow(card, casts, u.sun.value, pics.skin)
+    }
   }
   const work = raise()
   let up = false
@@ -533,6 +559,10 @@ export function town(scene, c) {
     if (h !== L.hour) L.set(h)
     u.uWet.value = scene.userData.dry ? 0 : L.wet
     u.uRain.value = L.rain
+    u.uPane.value
+      .set(0.66, 0.49, 0.26)
+      .multiplyScalar(1 - L.dark)
+      .add(u.uJoveTone.value)
     const j = JOVE[0] - age * SPIN
     u.uJove.value.set(sin(j) * sin(JOVE[1]), -cos(j) * sin(JOVE[1]), -cos(JOVE[1]))
     u.uDusk.value.w = L.dark
@@ -540,7 +570,8 @@ export function town(scene, c) {
   }
   tick.set = 'town'
   tick.lens = (s) => lens(s, own)
-  tick.build = (limit) => {
+  tick.build = (limit, gl) => {
+    card = gl
     const t0 = performance.now()
     while (!up) {
       if (work.next().done) {
@@ -564,12 +595,7 @@ export function town(scene, c) {
     finish()
     const { gl, cam } = view
     u.uTall.value = gl.domElement.height
-    if (!u.uGrain.value) {
-      const b = bake(gl)
-      u.uGrain.value = b.grain
-      u.uSlope.value = b.slope
-      sky.globe.value = planet(b.run)
-    }
+    paint(gl)
     cast.follow(gl, casts, u.sun.value, pics.skin)
     sky.stars.value = view.sky.dome.material.uniforms.stars.value
     sky.uTurn.value = age * SPIN
@@ -670,7 +696,6 @@ export function town(scene, c) {
     glass?.dispose()
     cast.dispose()
     u.uMap.value?.dispose()
-    u.uWorn.value?.dispose()
     u.uGlow.value?.dispose()
   }
   return tick

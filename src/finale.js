@@ -1826,7 +1826,7 @@ export function podium(view, score, title = 'Galilean Cup') {
     )
     const b = new Batch()
     structure(b)
-    b.at([0, 0.1, -7.6], [0, 0, 0], () => arch(b), [0.84, 0.84, 0.84])
+    b.at([0, -0.92, -7.6], [0, 0, 0], () => arch(b), [0.84, 0.84, 0.84])
     b.at([-8.85, deck, 0.4], [0, 1.1, 0], () => robot(b), [0.9, 0.9, 0.9])
     b.finish(scene)
     const under = shadow(scene, 30, 17, 0.85)

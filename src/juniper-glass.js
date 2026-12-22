@@ -12,10 +12,10 @@ vec3 folded(vec3 v){
 }
 `
 const BODY = `
-varying vec4 vRgb;varying vec3 vN;varying float vH,vLook;uniform float fade;
+varying vec4 vRgb;varying vec3 vTurn;varying float vH,vLook;uniform float fade;
 void main(){
   if(fade<.6||vH<-.05)discard;
-  vec3 c=vRgb.rgb*(.55+.45*abs(normalize(vN).z))*mix(.6,1.,vRgb.a);c=inTown(c,0.,0.);
+  vec3 c=vRgb.rgb*(.55+.45*abs(normalize(vTurn).z))*mix(.6,1.,vRgb.a);c=inTown(c,0.,0.);
   float a=(.13+.62*pow(1.-clamp(vLook,0.,1.),2.5))*exp(-max(vH,0.)*.42);gl_FragColor=vec4(c*a,a);
 }`
 export function mirrors(scene, c) {
@@ -39,7 +39,10 @@ export function mirrors(scene, c) {
           fog: own.fog,
           vertexShader: own.vertexShader
             .replace(/(\w+)\.xyz=rollView\(\1\.xyz\);/, '$1.xyz=folded($1.xyz);')
-            .replace('void main(){', FOLD + 'void main(){'),
+            .replace(
+              'void main(){',
+              FOLD + 'varying vec3 vTurn;\nvoid main(){vTurn=mat3(modelMatrix)*normal;'
+            ),
           fragmentShader: frag(own.fragmentShader),
           transparent: true,
           side: T.DoubleSide,

@@ -1485,8 +1485,8 @@ strong {
 
 /* ---- Power-up slot, warning, Controls screen ---- */
 #slot {
-  left: 29.4rem;
-  top: 2.1rem;
+  left: 4.1rem;
+  top: 18.9rem;
   width: 12.2rem;
   filter: drop-shadow(0 0.5rem 0.5rem #0008);
 }
@@ -2272,6 +2272,26 @@ strong {
 }
 .panel > :is([data-cmd='graphics'], [data-cmd='look']) {
   margin-top: 1rem;
+}
+/* Results with a third button: the table moves together, so that all of it is in the picture */
+@media (min-height: 521px) {
+  .panel:has(.result):has([data-cmd='sport'], [data-cmd='retryEasier']) {
+    padding-bottom: 2rem;
+    & h1 {
+      margin-bottom: 1.3rem;
+    }
+    & .table {
+      margin: 0.9rem 0 1.4rem;
+    }
+    & .table > div {
+      padding: 0.32rem 0;
+    }
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .screen .panel:has(.result):has([data-cmd='sport'], [data-cmd='retryEasier']) {
+    zoom: 1.06;
+  }
 }
 :is([data-cmd='graphics'], [data-cmd='look']) b {
   margin: 0 1.65rem 0 auto;

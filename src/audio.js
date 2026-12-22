@@ -693,6 +693,7 @@ function rivalMix(sound) {
   }
 }
 
+import { panes } from './juniper-sound.js'
 export class Sound {
   constructor() {
     this.state = 'title'
@@ -944,6 +945,7 @@ export class Sound {
     this.ribs.rate.setTargetAtTime(Math.max(0.35, v * (grate ? 2.6 : 1.25)), t, 0.024)
     this.ribs.volume.setTargetAtTime(grate || onCurb ? 0.21 * roll : 0, t, 0.012)
     this.grit.rate.setTargetAtTime(0.53 + 0.8 * v, t, 0.042)
+    if (track?.turn) panes(this, race, s, v, roll > 0) // the joints of the glass road
     const scrape = drive ? 0.094 * (p?.scrape ?? 0) : 0
     if (this.rail) {
       this.rail.rate.setTargetAtTime(0.52 + 0.86 * v, t, 0.04)

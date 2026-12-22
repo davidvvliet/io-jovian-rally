@@ -19,6 +19,9 @@ import {
   boostPad,
   markerPost,
   turnSign,
+  forkGate,
+  lit,
+  dye,
 } from './props.js'
 const ink = 0x141822,
   steel = 0x42495b,
@@ -27,7 +30,7 @@ const ink = 0x141822,
   orange = 0xff5106,
   amber = 0xffb313,
   aqua = 0x56faff
-const accents = [0xff5406, 0x044db6, 0x962bd6, 0xffbd13, 0x15cdcd, 0xff6209, 0x44fff3]
+const accents = [0xff5406, 0x044db6, 0x5f4590, 0xffbd13, 0x15cdcd, 0xff6209, 0x44fff3]
 export function groundSheet(scene, id, w, h, divX, divZ, fn, type) {
   const xyz = [],
     uv = [],
@@ -96,6 +99,14 @@ export function glow(scene, hex, x, y, z, r, opacity = 0.65) {
 function curb(b, point, s, t, a, d, h, color) {
   b.face(color, point(s, a, h), point(t, a, h), point(t, d, h), point(s, d, h))
 }
+// Sulphur dust on Io, frost on the ice moons, pale dust elsewhere
+const CAPS = [
+  [2.7, 2.4, 1.15],
+  [1.3, 1.3, 1.3],
+  [1.3, 1.35, 1.45],
+  [1.7, 1.55, 1.3],
+  [1.5, 1.45, 1.3],
+]
 // Dominant-axis UVs keep steep basalt faces from stretching into streaks.
 // The underside picks up orange bounce near the lava fissure.
 function stones(scene, b, id, style = id) {
@@ -112,10 +123,13 @@ function stones(scene, b, id, style = id) {
     n.sub(a).cross(d.sub(a)).normalize()
     const vertical = Math.abs(n.y) > 0.63,
       side = Math.abs(n.x) > 0.65
-    const glow = clamp(0.34 + n.y)
+    const glow = clamp(0.34 + n.y) * 0.7
+    const dust = CAPS[id] ?? CAPS[4],
+      lie = clamp((-n.y - 0.42) * 2.6) // what falls from the sky lies on the tops
     for (let k = j; k < j + 9; k += 3) {
       const [x, y, z] = [b.xyz[k], b.xyz[k + 1], b.xyz[k + 2]]
-      uv.push((!vertical && side ? z : x) / 7.6, (vertical ? z : y) / 7.6)
+      uv.push((!vertical && side ? z : x) / 11, (vertical ? z : y) / 11)
+      for (let i = 0; i < 3; i++) b.rgb[k + i] *= 1 + (dust[i] - 1) * lie
       if (id === 1) {
         b.rgb[k] *= 0.57
         b.rgb[k + 1] *= 0.94
@@ -163,9 +177,9 @@ function roadObjects(scene, c, b) {
     for (let i = 0; i < 3; i++) {
       const x = side * (4.85 + i * 1.22)
       const light = glow(lights, 0xff3201, x, 10.5, 1.49, 2.36, 1)
-      const lamp = new T.Mesh(new T.BoxGeometry(0.824, 0.351, 0.083), new T.MeshBasicMaterial())
+      const lamp = new T.Mesh(new T.BoxGeometry(0.9, 0.4, 0.083), new T.MeshBasicMaterial())
       lights.add(lamp)
-      lamp.position.set(x, 10.5, 1.443)
+      lamp.position.set(x, 10.5, 1.47)
       lamps.push({ lamp, light, step: i + 1 })
     }
   for (let k = 0; k < 3; k++)
@@ -266,78 +280,58 @@ export function corners(c) {
 // One advance sign, about 1.5 seconds before the last ramp at race speed.
 // Match the blue deck arrows and amber paint at the entrance to the cut.
 function forkSign(b, c) {
-  const s = c.jumps.at(-1).s - 60,
-    p = c.at(s),
-    blue = 0x42e6ff,
-    gold = 0xffbb22
-  b.at([p.x, p.y, p.z], [0, -p.a, 0], () => {
-    for (const side of [-1, 1]) {
-      const x = side * 13.5
-      b.box(ink, [x, 3, 0], [0.84, 11, 1.1])
-      b.box(steel, [x, 3, 0.55], [0.5, 10, 0.1])
-      for (const y of [1, 1.7, 2.4, 7.9]) b.box(orange, [x, y, 0], [0.92, 0.32, 1.27])
-      b.box(steel, [x * 0.865, 6.96, 0], [0.49, 5, 0.68], [0, 0, -side * 0.96])
-      b.box(ink, [x * 0.82, 8.33, 0], [5, 0.78, 0.87])
-      b.box(trim, [x * 0.82, 8.51, 0.45], [5, 0.14, 0.06])
-    }
-    b.box(steel, [0, 8.25, 0], [17.8, 4.82, 0.9], undefined, 0.33)
-    b.box(0x081422, [0, 8.25, 0.44], [17.36, 4.43, 0.24], undefined, 0.1, -1)
-    const paint = (color, ...v) => b.face(color, ...v.map(([x, y]) => [x, 8.25 + y, 0.58]))
-    for (const side of [-1, 1]) {
-      const color = side < 0 ? blue : gold
-      b.box(color, [side * 4.36, 6.31, 0.59], [8.12, 0.16, 0.05], undefined, 0, -1)
-      for (let i = 0; i < 3; i++)
-        b.box(color, [side * (7 + i * 0.55), 10.18, 0.59], [0.32, 0.16, 0.05], undefined, 0, -1)
-    }
-    b.box(steel, [0, 8.25, 0.59], [0.14, 3.57, 0.05])
-    // Launch lip, upward trajectory and arrowhead.
-    paint(blue, [-7.5, -1.44], [-4.3, -1.44], [-4.3, -0.1])
-    paint(blue, [-6.85, -0.47], [-3.43, 1.07], [-3.43, 1.63], [-6.85, 0.09])
-    paint(blue, [-3.85, 1.82], [-3.85, 0.41], [-1.6, 1.82])
-    // A bent arrow departs to the right.
-    paint(gold, [2.76, -1.48], [3.67, -1.48], [3.67, -0.52], [2.76, -0.12])
-    paint(gold, [2.76, -0.12], [3.67, -0.52], [5.85, 0.65], [5.85, 1.56])
-    paint(gold, [4.84, 1.79], [6.01, -0.35], [7.43, 1.79])
-  })
+  const p = c.at(c.jumps.at(-1).s - 60)
+  b.at([p.x, p.y, p.z], [0, -p.a, 0], () => forkGate(b))
 }
 
-// Paint and reflectors are built into the existing rail batch.
-function rail(b, id, wall, s, t, j, x, side, point, accent) {
-  const trimTop = id === 1 ? 0.78 : 0.697
-  if (id === 0) {
-    wall(-0.29, 0.36, 0x2e2629)
-    wall(0.36, 0.625, j % 10 < 3 ? 0x241d20 : 0xa34421)
-    wall(0.625, 0.697, j % 10 === 1 ? 0xffd37c : 0x655259)
-    if (j % 10 < 3) {
-      const a = s + 0.36,
-        d = t - 0.36
-      b.face(
-        0xffae1a,
-        point(a, x - side * 0.025, 0.37),
-        point(a + 0.39, x - side * 0.025, 0.37),
-        point(d, x - side * 0.025, 0.615),
-        point(d - 0.39, x - side * 0.025, 0.615)
-      )
-    }
-  } else if (id === 1) {
-    wall(-0.29, 0.25, 0x263e65)
-    wall(0.25, 0.56, 0x4d7494)
-    wall(0.56, 0.66, j % 6 ? 0x89f4ff : 0x172f60)
-    wall(0.66, 0.78, 0xd0ecfa)
-  } else if (id === 2) {
-    wall(-0.29, 0.44, j % 6 ? 0x231d39 : 0x635c81)
-    wall(0.44, 0.55, j % 6 ? 0x6a4bbc : 0xd7b4ff)
-    wall(0.55, 0.697, 0x423961)
-  } else if (id === 3) {
-    wall(-0.29, 0.32, 0x4e3a2b)
-    wall(0.32, 0.63, j % 8 < 2 ? 0xe7cf97 : 0x6e503d)
-    wall(0.63, 0.697, j % 4 ? 0x462f27 : 0xffac22)
-  } else {
-    wall(-0.29, 0.393, 0x242533)
-    wall(0.393, 0.631, j % 8 ? steel : accent)
-    wall(0.631, 0.697, j % 6 ? trim : aqua)
+// The rail is one heavy beam on a sloping foot. What wears it down is painted into the corners: the foot is dark
+// under the beam, the beam goes from deep to full colour, and its upper edge is rubbed bare.
+// foot, beam, second beam colour and on how many of ten segments it stands, edge, top, and what is painted on those segments
+const RAIL = [
+  [0x3a2e2c, 0x97431c, 0x241d20, 3, 0xc79a58, 0x6b5d4e, 0xffae1a],
+  [0x2b4468, 0x5f8aac, 0x1c3866, 2, 0xe2f4ff, 0xa9c8dc, 0x89f4ff],
+  [0x2a2540, 0x544a86, 0x2a2347, 2, 0xb6aad8, 0x5a5178, 0xcfc0f0],
+  [0x4e3a2b, 0xb89a68, 0x5a4130, 3, 0xf0dcb4, 0x86735c, 0xffac22],
+  [0x24252c, 0x4b5260, null, 2, 0xb9bfca, 0x666a72, 0xe9e6da],
+]
+function rail(b, id, s, t, j, side, point, accent) {
+  const [foot, beam, other, n, edge, top, mark] = RAIL[Math.min(id, 4)],
+    marked = j % 10 < n,
+    c = marked ? (other ?? accent) : beam
+  const strip = (x, y, X, Y, lo, hi) =>
+    lit(
+      b,
+      [point(s, x * side, y), point(t, x * side, y), point(t, X * side, Y), point(s, X * side, Y)],
+      lo,
+      lo,
+      hi,
+      hi
+    )
+  strip(0, -0.29, 0.1, 0.31, dye(foot, 1), dye(foot, 0.35))
+  strip(0, 0.3, 0, 0.64, dye(c, 0.5), dye(c, 1.12))
+  strip(0, 0.64, 0.11, 0.77, dye(edge, 0.8), dye(edge, 1.05))
+  strip(0.11, 0.77, 0.45, 0.74, dye(top, 1.05), dye(top, 0.6))
+  if (marked) {
+    // one broad slanting bar a segment, leaning the way you drive
+    const a = s + 0.45,
+      k = 1.05,
+      l = 0.62,
+      lo = dye(mark, 0.62),
+      hi = dye(mark, 1)
+    lit(
+      b,
+      [
+        point(a, -side * 0.025, 0.31),
+        point(a + k, -side * 0.025, 0.31),
+        point(a + k + l, -side * 0.025, 0.635),
+        point(a + l, -side * 0.025, 0.635),
+      ],
+      lo,
+      lo,
+      hi,
+      hi
+    )
   }
-  curb(b, point, s, t, x, x + side * 0.45, trimTop, id === 1 ? 0xd8efff : 0x999a9c)
 }
 export function buildTrack(scene, c) {
   return finishBuild(layTrack(scene, c))
@@ -486,11 +480,10 @@ export function* layTrack(scene, c) {
       if (j % 4 === 0) curb(b, rim, s, t, -2.89 * side, -2.74 * side, 0.046, 0xa8aeaf)
       const own = edge.post(s, side),
         x = side * (own ?? road.limit(s, side) + 1.3)
-      const wall = (d, e, col) => b.face(col, fence(s, 0, d), fence(t, 0, d), fence(t, 0, e), fence(s, 0, e))
-      if (own && edge.post(t, side)) rail(b, c.id, wall, s, t, j, 0, side, fence, accent)
+      if (own && edge.post(t, side)) rail(b, c.id, s, t, j, side, fence, accent)
       if (own && j % 7 === 1) {
-        const p = c.at(s, x)
-        b.at([p.x, p.y, p.z], [0, -p.a, 0], () => markerPost(b, accent, 1.68))
+        const p = c.at(s, x + side * 0.23) // astride the rail, leaning out a little
+        b.at([p.x, p.y, p.z], [0, -p.a, -side * 0.05], () => markerPost(b, accent, 1.68, false))
       }
       if (boards.get(j) === side) {
         // Beside an apron that still widens, the slanted board must stand clear of the rail along its whole length
@@ -498,7 +491,7 @@ export function* layTrack(scene, c) {
           own && road.kind(s, side) === 'apron'
             ? Math.max(...[-8, -4, 0, 4, 8].map((d) => edge.post(s + d, side) ?? 0))
             : x * side
-        const q = c.at(s, side * (far + 0.78))
+        const q = c.at(s, side * (far + (c.id === 1 || c.id === 2 ? 1.3 : 1.02)))
         b.at([q.x, q.y, q.z], [0, -q.a - side * 0.889, 0], () => turnSign(b, -side, c.id))
       }
     }
@@ -541,7 +534,7 @@ export function* layTrack(scene, c) {
         if (hole && taken(c, q.x, q.z, size)) continue
         rocks.rock(
           id === 1 ? 0xc7edff : id === 2 ? 0x9eb6ce : 0xeae5e3,
-          [q.x, q.y - 0.49, q.z],
+          [q.x, q.y - Math.min(0.49, 0.2 + 0.24 * size), q.z],
           [size * 1.44, size * 0.78, size],
           turn
         )

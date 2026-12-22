@@ -1,5 +1,5 @@
 // Juniper Heights, what lies on the ground: lawns, drives, side streets, the street the race runs on with its kerbs and pavements.
-//   const G=bake(gl)                 pictures painted by the graphics card in a few ms: grain (grass, asphalt, concrete, clouds), slope (their relief)
+//   const G=bake(gl)                 pictures painted by the graphics card in a few ms: grain (blades, stones, concrete, clouds) for everything that is not painted by hand (juniper-paint.js)
 //   const m=townMap(P)               lots, drives, side streets and shade around things, painted from the plan, half a metre a dot
 //   ground(c,P,u)                    [meshes] land and street, lit like the houses (juniper-light.js)
 import * as T from 'three'
@@ -8,6 +8,7 @@ import { matter } from './juniper-light.js'
 import { dice } from './juniper-plan.js'
 import { WET } from './juniper-rain.js'
 import { REFLECT } from './juniper-marks.js'
+import { TILE } from './juniper-paint.js'
 const { sin, cos, abs, min, max, hypot, floor, round, ceil, PI } = Math,
   TAU = PI * 2,
   mix = (a, b, k) => a + (b - a) * k,
@@ -53,8 +54,7 @@ export function bake(gl) {
     gl.autoClear = auto
     quad.material.dispose()
   }
-  const grain = target(),
-    slope = target()
+  const grain = target()
   run(
     grain,
     `
@@ -71,13 +71,8 @@ export function bake(gl) {
     float pits=smoothstep(.62,.78,V(u*260.,260.))*smoothstep(.45,.65,F(u*12.,12.)),co=.42+.42*F(u*9.,9.)+.16*V(u*vec2(22.,380.),380.)+.10*V(u*420.,420.)-.35*pits;
     gl_FragColor=vec4(grass(u),as,co,(F(u*5.,5.)-.5)*1.5+.5);}`
   )
-  run(
-    slope,
-    `uniform sampler2D g;void main(){float e=1./${N}.;vec4 a=texture2D(g,u+vec2(e,0.))-texture2D(g,u-vec2(e,0.)),b=texture2D(g,u+vec2(0.,e))-texture2D(g,u-vec2(0.,e));gl_FragColor=vec4(a.g,b.g,a.r,b.r)*.5+.5;}`,
-    { g: { value: grain.texture } }
-  )
   quad.geometry.dispose()
-  return (kept = { grain: grain.texture, slope: slope.texture, run })
+  return (kept = { grain: grain.texture, run })
 }
 const canvas = (w, h) => {
   const c = document.createElement('canvas')
@@ -92,142 +87,6 @@ const texture = (ctx, o = {}) =>
     anisotropy: 8,
     ...o,
   })
-// ---- What the years did to the tarmac: 17.4 m across, 69.6 m along. red: tone, green: tar and cracks, blue: iron lids
-let worn
-function repairs() {
-  if (worn) return worn
-  const w = 512,
-    h = 2048,
-    k = w / 17.4,
-    g = canvas(w, h),
-    r = dice(5),
-    all = (fn) => {
-      for (const y of [-h, 0, h]) {
-        g.setTransform(1, 0, 0, 1, 0, y)
-        fn()
-      }
-      g.setTransform(1, 0, 0, 1, 0, 0)
-    }
-  g.fillStyle = 'rgb(128,0,0)'
-  g.fillRect(0, 0, w, h)
-  g.lineCap = g.lineJoin = 'round'
-  for (let i = 0; i < 60; i++) {
-    const x = r() * w,
-      y = r() * h,
-      R = 20 + r() * 90,
-      d = r() < 0.6
-    all(() => {
-      const s = g.createRadialGradient(x, y, 0, x, y, R)
-      s.addColorStop(0, d ? 'rgba(90,0,0,.35)' : 'rgba(165,0,0,.30)')
-      s.addColorStop(1, 'rgba(128,0,0,0)')
-      g.fillStyle = s
-      g.fillRect(x - R, y - R, 2 * R, 2 * R)
-    })
-  }
-  const line = (p, col, W) =>
-    all(() => {
-      g.strokeStyle = col
-      g.lineWidth = W
-      g.beginPath()
-      p.forEach((q, i) => (i ? g.lineTo(...q) : g.moveTo(...q)))
-      g.stroke()
-    })
-  g.globalCompositeOperation = 'source-over'
-  for (let i = 0; i < 9; i++) {
-    // squares dug up for pipes and filled again
-    const W = (1.4 + r() * 2.6) * k,
-      L = (1.6 + r() * r() * 11) * k,
-      x = 20 + r() * (w - W - 40),
-      y = r() * h,
-      t = r() < 0.7 ? 70 + r() * 30 : 155 + r() * 20
-    all(() => {
-      g.fillStyle = `rgb(${t | 0},0,0)`
-      g.fillRect(x, y, W, L)
-      g.strokeStyle = 'rgba(60,190,0,.7)'
-      g.lineWidth = 1.5
-      g.strokeRect(x, y, W, L)
-    })
-  }
-  g.globalCompositeOperation = 'lighter'
-  const tar = (p, W) => {
-    for (const [k, a] of [
-      [2.1, 0.16],
-      [1.5, 0.22],
-      [1, 0.34],
-    ])
-      line(p, `rgba(0,200,0,${a})`, W * k)
-  } // poured by hand: thick in the middle, thin at the edge
-  const walk = (x, y, a, n, wild) => {
-    const p = [[x, y]]
-    for (let i = 0; i < n; i++) {
-      a += (r() - 0.5) * wild
-      x += cos(a) * 11
-      y += sin(a) * 11
-      p.push([x, y])
-    }
-    return p
-  }
-  for (let i = 0; i < 8; i++) {
-    const p = walk(-6, r() * h, (r() - 0.5) * 0.3, 50, 0.5)
-    tar(p, 3.2 + r() * 1.8)
-  } // across: filled with tar, or still open
-  for (let i = 0; i < 4; i++) {
-    const p = walk((0.12 + r() * 0.76) * w, r() * h, PI / 2, 30 + r() * 70, 0.22)
-    tar(p, 3 + r() * 1.6)
-  }
-  for (let i = 0; i < 26; i++)
-    line(walk(r() * w, r() * h, r() * TAU, 5 + r() * 14, 1.1), 'rgba(0,70,0,.7)', 1.4)
-  line(
-    [
-      [w / 2 - 2, -40],
-      [w / 2 - 2, h + 40],
-    ],
-    'rgba(0,90,0,.8)',
-    1.6
-  )
-  g.globalCompositeOperation = 'source-over'
-  for (const [x, y] of [
-    [-3.1, 9],
-    [2.6, 31],
-    [-1.2, 50],
-  ]) {
-    const X = (x + 8.7) * k,
-      Y = y * k,
-      R = 0.52 * k
-    all(() => {
-      // manhole covers, waffled
-      g.fillStyle = 'rgb(100,120,0)'
-      g.beginPath()
-      g.arc(X, Y, R * 1.32, 0, TAU)
-      g.fill()
-      g.fillStyle = 'rgb(120,0,150)'
-      g.beginPath()
-      g.arc(X, Y, R * 1.1, 0, TAU)
-      g.fill()
-      g.fillStyle = 'rgb(120,0,255)'
-      g.beginPath()
-      g.arc(X, Y, R, 0, TAU)
-      g.fill()
-      g.fillStyle = 'rgb(120,0,130)'
-      for (let i = -4; i <= 4; i++)
-        for (let j = -4; j <= 4; j++)
-          if (hypot(i, j) < 4.2) g.fillRect(X + i * R * 0.21 - 1.2, Y + j * R * 0.21 - 1.2, 2.4, 2.4)
-    })
-  }
-  for (const side of [0, 1])
-    for (const y of [22, 57]) {
-      const X = side ? w - 0.6 * k : 0.05 * k,
-        Y = y * k
-      all(() => {
-        g.fillStyle = 'rgb(120,0,200)'
-        g.fillRect(X, Y, 0.55 * k, 1.3 * k)
-        g.fillStyle = 'rgb(40,255,60)'
-        for (let i = 0; i < 7; i++) g.fillRect(X + 2, Y + 4 + i * 5.2, 0.55 * k - 4, 2.6)
-      })
-    }
-  worn = texture(g)
-  return worn
-}
 // ---- The plan as a picture. red: concrete, green: asphalt, blue: how open the ground lies (dark beside walls and under trees)
 const PX = 2
 export function townMap(P) {
@@ -332,29 +191,35 @@ export function townMap(P) {
 const LIE = `
 #define MW ${f(TURN)}
 #define ME ${f(END)}
-uniform sampler2D uGrain,uSlope,uMap,uWorn;
+uniform sampler2D uGrain,uMap,uTar,uWalk,uLawn;
 vec2 gx,gy;                                              // metres from dot to dot, taken before the branches: inside them the card guesses wrong at the seams
 vec4 Tx(sampler2D t,vec2 uv,float k){return textureGrad(t,uv,gx*k,gy*k);}
 vec3 Map(vec2 p){return textureGrad(uMap,vec2(p.x/MW,(p.y+ME)/(2.*ME)),gx/vec2(MW,2.*ME),gy/vec2(MW,2.*ME)).rgb;}
 float edge(float v){float w=clamp((length(gx)+length(gy))*.35,.04,.5);return smoothstep(.5-w,.5+w,v);}
-vec3 concrete(vec2 p,vec2 slab,float far){
-  vec2 q=p/slab,i=floor(q),e=min(fract(q),1.-fract(q))*slab;float t=fract(sin(dot(i,vec2(41.3,289.1)))*4375.5),g=Tx(uGrain,p*.23,.23).b,m=Tx(uGrain,p*.031,.031).a,w=(length(gx)+length(gy))*.8;
-  float joint=1.-smoothstep(.018,.03+w,min(e.x,e.y));
-  return mix(vec3(.37,.345,.30),vec3(.30,.29,.27),t)*(.55+.72*g)*(.72+.5*m)*(1.-joint*.62*clamp(.05/(w+.02),0.,1.));
+// Painted: one look at the picture, one at the wide drift that hides its repeats
+// What a puddle on the street sees: the bright end of the town, and on Main Street the fronts of the shops with their lit windows
+vec3 Mirror(vec3 p,vec3 V,float bump,float waver,vec3 light,float night){
+  vec3 r=vec3(-V.x+waver*.03,max(V.y+bump,.01),-V.z);float up=r.y+waver*.11;
+  // Trees and roofs stand dark against the haze: their outline is read from the grain where the mirrored ray leaves the street
+  vec2 d=normalize(r.xz+vec2(1e-4)),hit=p.xz+d*24.;float crown=Tx(uGrain,hit*.0215,.0215).a+.35*(Tx(uGrain,hit*.083,.083).a-.5),line=.05+.40*smoothstep(.38,.66,crown);
+  float cloud=Tx(uGrain,hit*vec2(.031,.012)+up*.2,.031).a;
+  vec3 m=light*mix(vec3(.50,.43,.36),vec3(1.22,1.06,.80),smoothstep(.04,.50,up+(cloud-.5)*.35));
+  m=mix(vec3(.055,.062,.034)*light*1.4,m,smoothstep(line-.05,line+.05,up));
+  float shops=smoothstep(14.,10.,abs(p.x))*smoothstep(170.,130.,p.z)*smoothstep(-4.,6.,p.z);
+  if(shops>0.&&abs(r.x)>.01){                             // water is never still: the picture wavers and its edges run into each other
+    float t=(15.-sign(r.x)*p.x)/abs(r.x),h=r.y*t+waver*.5,z=p.z+r.z*t+waver*1.6,k=fract(floor(z/11.)*.618),pane=abs(fract(z/2.75)-.5);
+    vec3 wall=mix(vec3(.17,.095,.065),vec3(.24,.21,.16),smoothstep(.35,.6,k))*(light*1.6+.02);
+    wall=mix(wall,vec3(.80,.60,.32)*(.36+.6*night),smoothstep(.2,.9,h)*smoothstep(3.3,2.5,h)*smoothstep(.48,.36,pane));
+    m=mix(m,wall,shops*smoothstep(8.,5.6,h));}
+  return m;
 }
-vec3 lawn(vec2 p,float ao,inout vec3 N,float far){
-  float g=mix(Tx(uGrain,p*.21,.21).r,Tx(uGrain,p.yx*.093+.37,.093).r,.38),wide=Tx(uGrain,p*.0127,.0127).a,mid=Tx(uGrain,p*.071+.2,.071).a,fine=Tx(uGrain,p*.33,.33).a;
-  float dry=smoothstep(.46,.86,wide*.55+mid*.5+(fine-.5)*.35),mown=sin(p.x*2.1+sin(p.y*.05)*2.)*.5+.5;
-  vec3 c=mix(vec3(.052,.100,.020),vec3(.205,.180,.066),dry*.72);c=mix(c,vec3(.040,.082,.022),smoothstep(.55,.2,mid)*.6);
-  c*=(.34+1.45*g)*(.90+.16*smoothstep(.3,.7,mown)*smoothstep(90.,20.,far));
-  float bare=smoothstep(.62,.30,ao)*smoothstep(.25,.6,fine+.25);c=mix(c,vec3(.115,.082,.050)*(.6+.7*fine),bare*.75);
-  vec2 s=Tx(uSlope,p*.21,.21).ba-.5;N=normalize(N+vec3(s.x,0.,s.y)*1.6);
-  return c;
+vec3 concrete(vec2 p){return Tx(uWalk,p*${f(1 / TILE.walk[0], 5)},${f(1 / TILE.walk[0], 5)}).rgb*(.72+.56*Tx(uGrain,p*.021,.021).a);}
+vec3 lawn(vec2 p,float ao){
+  float wide=Tx(uGrain,p*.0127,.0127).a;vec3 c=Tx(uLawn,p*${f(1 / TILE.lawn[0], 5)},${f(1 / TILE.lawn[0], 5)}).rgb;
+  c*=mix(vec3(.72,.86,.80),vec3(1.38,1.14,.86),smoothstep(.30,.72,wide));                // lush and cool here, dry and warm there
+  return mix(c,vec3(.125,.088,.060)*(.5+c.g*3.),smoothstep(.62,.30,ao)*.8);              // trodden earth beside walls and under trees
 }
-vec3 oldTar(vec2 p,out float gl){
-  float g=mix(Tx(uGrain,p*.31,.31).g,Tx(uGrain,p.yx*.17+.6,.17).g,.35),m=Tx(uGrain,p*.019,.019).a,n=Tx(uGrain,p*.11+.5,.11).a;gl=.5;
-  return vec3(.112,.111,.110)*(.30+1.45*g)*(.70+.42*m+.25*n);
-}
+vec3 oldTar(vec2 p){return Tx(uTar,p*vec2(${f(1 / TILE.tar[0], 5)},${f(1 / TILE.tar[1], 5)})+vec2(.13,.29),${f(1 / TILE.tar[0], 5)}).rgb*(.76+.5*Tx(uGrain,p*.019,.019).a);}
 `
 // The land of the three valleys: a net of 4 m, lowered out of the way under the lap
 export function land(P, u) {
@@ -393,11 +258,11 @@ export function land(P, u) {
     matter('land', u, {
       head: LIE,
       body: `
-    gx=dFdx(vP.xz);gy=dFdy(vP.xz);vec3 m=Map(vP.xz);float ao=m.b,st=edge(m.g),co=edge(m.r)*(1.-st),gl;vec2 q=vP.xz;
-    vec3 K=N;c=lawn(q,ao,K,far);
-    if(co>.0)c=mix(c,concrete(q,vec2(2.25),far),co);
-    if(st>.0){vec3 a=oldTar(q,gl);float kerb=smoothstep(.98,.80,m.g);c=mix(c,mix(a,vec3(.33,.31,.27),kerb*.8),st);}
-    N=normalize(mix(K,N,max(co,st)));open=mix(.25,1.,ao);`,
+    gx=dFdx(vP.xz);gy=dFdy(vP.xz);vec3 m=Map(vP.xz);float ao=m.b,st=edge(m.g),co=edge(m.r)*(1.-st);vec2 q=vP.xz;
+    if(co+st<.995)c=lawn(q,ao);
+    if(co>.0)c=mix(c,concrete(q),co);
+    if(st>.0)c=mix(c,mix(oldTar(q),vec3(.33,.31,.27),smoothstep(.98,.80,m.g)*.8),st);
+    open=mix(.25,1.,ao);`,
     })
   )
   return m
@@ -500,7 +365,8 @@ export function floors(P, u) {
   )
 }
 // The street of the race. Columns from the middle outwards; beyond the pavement it runs on as lawn until the land takes over
-export function street(c, P, u, raceLine) {
+export function* street(c, P, u, raceLine) {
+  // in bites, for the menu
   const L = c.len,
     N = round(L / 2.5),
     pos = [],
@@ -527,6 +393,7 @@ export function street(c, P, u, raceLine) {
   const x = (k, e) => (k.i < 3 ? k.o : k.o === 'f' ? 12.3 : k.o === 'g' ? 16.5 : e + k.o)
   const M = cols.length
   for (let j = 0; j <= N; j++) {
+    if (j % 120 === 119) yield
     const s = (L * j) / N,
       low = lowered(c, s),
       e = c.road.half(s),
@@ -590,8 +457,10 @@ export function street(c, P, u, raceLine) {
   g.setAttribute('at', new T.Float32BufferAttribute(uv, 2))
   g.setAttribute('brim', new T.Float32BufferAttribute(ex, 1))
   g.setIndex(ix)
+  yield
   const { map, turns } = raceLine(c.id)
   u.uLine = { value: map }
+  yield
   const vary = 'varying vec2 vAt,vRace;varying float vBrim;'
   return new T.Mesh(
     g,
@@ -601,46 +470,43 @@ export function street(c, P, u, raceLine) {
       head: LIE + WET + REFLECT + 'uniform float uTime;',
       vert: `vAt=at;vBrim=brim;{float row=fract(at.y/${f(L)}+1e-5);int rows=textureSize(uLine,0).x;vRace=texelFetch(uLine,ivec2(min(int(row*float(rows)+.5),rows)%rows,0),0).rg;vRace.y=vRace.y*2.-1.;}`,
       body: `
-    gx=dFdx(vAt);gy=dFdy(vAt);float q=abs(vAt.x),w=max(abs(gx.x)+abs(gy.x),.008),s=vAt.y,gl,mark=0.;vec2 P=vP.xz;vec2 L=vec2(vAt.x,s);
+    gx=dFdx(vAt);gy=dFdy(vAt);float q=abs(vAt.x),w=max(abs(gx.x)+abs(gy.x),.008),s=vAt.y,mark=0.,hold=0.,rut=0.;vec2 P=vP.xz,L=vec2(vAt.x,s);
     if(q<vBrim){
-      float tile=floor(s/69.6),flip=mod(tile,2.)<1.?1.:-1.;vec3 r=textureGrad(uWorn,vec2(vAt.x*flip/17.4+.5,s/69.6),gx*vec2(flip/17.4,1./69.6),gy*vec2(flip/17.4,1./69.6)).rgb;
-      c=oldTar(L,gl);float n=Tx(uGrain,L*.31,.31).g,wide=Tx(uGrain,L*.021,.021).a;
-      c*=mix(1.,r.r*2.,.85);
-      // Two worn lanes each way, the rubber of the day's practice, tar in the cracks
-      float lane=exp(-pow((abs(q-4.3)-1.15)/.42,2.));c*=1.-.13*lane;
-      float off=(abs(vAt.x-vRace.x)-1.05)/.55,rub=exp(-off*off)*(.25+.75*vRace.y)*clamp(.75+wide*.5,0.,1.);c*=1.-.66*rub;
-      float tar=smoothstep(.16,.62,r.g+(n-.5)*.30),crack=smoothstep(.10,.30,r.g)*(1.-tar)*.5;c=mix(c,vec3(.030,.030,.031)*(.8+.5*wide),tar*.62);c*=1.-.42*crack;
+      vec4 r=textureGrad(uTar,vec2(vAt.x/${f(TILE.tar[0])}+.5,s*${f(round(L / TILE.tar[1]) / L, 7)}),gx*vec2(${TILE.tar.map((v) => f(1 / v, 5))}),gy*vec2(${TILE.tar.map((v) => f(1 / v, 5))}));
+      float wide=Tx(uGrain,L*.021,.021).a;c=r.rgb*mix(vec3(.80,.82,.92),vec3(1.18,1.12,1.02),smoothstep(.25,.75,wide));hold=r.a-.5;    // hold: where rubber and water take first
+      // The rubber of the day's practice, painted lines worn along the strokes
+      float off=(abs(vAt.x-vRace.x)-1.05)/.7,rub;rut=exp(-off*off);rub=smoothstep(.22,.85,rut*(.35+.65*vRace.y)+hold*.6);c*=mix(vec3(1.),vec3(.46,.45,.52),rub);
       // Paint: a double yellow line in the bends, broken in the straights; white where cars park
-      float chip=smoothstep(.12,.50,n*.8+wide*.55-.12),tight=clamp(vRace.y,0.,1.);
+      float chip=smoothstep(-.42,-.12,hold),tight=clamp(vRace.y,0.,1.);
       float yes=smoothstep(w,-w,abs(abs(vAt.x)-.17)-.075),dash=smoothstep(w,-w,abs(vAt.x)-.085)*step(fract(s/12.),.36),line=mix(dash,yes,step(.35,tight));
-      c=mix(c,vec3(.62,.36,.055)*(.8+.4*n),line*chip*(1.-.6*rub)*(1.-tar*.7));mark=line*chip*.55;
-      c=mix(c,vec3(.52,.50,.45)*(.8+.4*n),smoothstep(w,-w,abs(q-vBrim+1.05)-.065)*chip*.85*(1.-tar*.7));mark=max(mark,smoothstep(w,-w,abs(q-vBrim+1.05)-.065)*(.35+.65*chip));
-      float iron=smoothstep(.45,.6,r.b);c=mix(c,vec3(.085,.078,.072)*(.5+r.b*.8),iron);wet=mix(.10,.42,max(tar,iron))+.12*rub;
-      // Gutter: concrete, dirt along the kerb
-      float gut=smoothstep(-w,w,q-vBrim+.60);if(gut>0.){vec3 k=concrete(vec2(q,s),vec2(9.,3.),far)*(.78+.2*smoothstep(0.,.45,vBrim-q));if(iron>.5)k=c;c=mix(c,k,gut);}
-      vec2 e=(Tx(uSlope,L*.31,.31).rg-.5)*(1.-tar)*1.4;N=normalize(N+vec3(e.x,0.,e.y));
+      c=mix(c,vec3(.66,.38,.055),line*chip*(1.-.5*rub));mark=line*chip*.55;
+      float side=smoothstep(w,-w,abs(q-vBrim+1.05)-.065);c=mix(c,vec3(.56,.54,.49),side*chip*.9);mark=max(mark,side*(.35+.65*chip));
+      // Gutter: concrete, dirt and leaves along the kerb
+      float gut=smoothstep(-w,w,q-vBrim+.60);c=mix(c,vec3(.30,.275,.235)*(.72+.5*wide+.35*hold)*(.70+.30*smoothstep(0.,.45,vBrim-q)),gut);
+      c=mix(c,vec3(.20,.135,.070),smoothstep(.35,.9,(q-vBrim+1.9)*.42+hold*.9+wide*.3-.1)*.45);
     }else if(q<vBrim+.36){
-      c=concrete(vec2(3.3,s),vec2(9.,3.),far)*1.12;float day=smoothstep(.35,.6,vRace.y);
-      if(day>0.){vec3 paint=fract(s/3.)>.5?vec3(.56,.54,.49):vec3(.38,.055,.035);c=mix(c,paint*(.7+.5*Tx(uGrain,L*.4,.4).b),day*.85*smoothstep(.25,.5,Tx(uGrain,L*.13,.13).a+.2));}
-      open=.8;mark=.20;float st=edge(Map(P).g);if(st>0.){c=mix(c,oldTar(P,gl),st);mark*=1.-st;}
+      c=concrete(vec2(3.3,s))*1.12;float day=smoothstep(.35,.6,vRace.y);
+      if(day>0.){vec3 paint=fract(s/3.)>.5?vec3(.60,.58,.52):vec3(.42,.050,.035);c=mix(c,paint*(.6+1.3*c.g),day*.9);}
+      open=.8;mark=.20;float st=edge(Map(P).g);if(st>0.){c=mix(c,oldTar(P),st);mark*=1.-st;}
     }else if(q<12.15){
-      c=concrete(vec2(q-vBrim-.36,s),vec2(1.7,1.7),far)*.92;float moss=smoothstep(.62,.8,Tx(uGrain,L*.05,.05).a);c=mix(c,c*vec3(.55,.62,.42),moss*.5);
-      open=mix(1.,.55,smoothstep(11.2,12.1,q));
-      float st=edge(Map(P).g);if(st>0.)c=mix(c,oldTar(P,gl),st);
+      c=concrete(vec2(q-vBrim-.36,s));open=mix(1.,.55,smoothstep(11.2,12.1,q));
+      float st=edge(Map(P).g);if(st>0.)c=mix(c,oldTar(P),st);
     }else{
       vec3 m=Map(P);float ao=m.b,st=edge(m.g),co=edge(m.r)*(1.-st);
-      vec3 K=N;c=lawn(P,ao*mix(.45,1.,smoothstep(12.1,13.,q)),K,far);if(co>0.)c=mix(c,concrete(P,vec2(2.25),far),co);if(st>0.)c=mix(c,oldTar(P,gl),st);N=normalize(mix(K,N,max(co,st)));open=mix(.3,1.,ao)*mix(.55,1.,smoothstep(12.1,13.2,q));
+      if(co+st<.995)c=lawn(P,ao*mix(.45,1.,smoothstep(12.1,13.,q)));if(co>0.)c=mix(c,concrete(P),co);if(st>0.)c=mix(c,oldTar(P),st);open=mix(.3,1.,ao)*mix(.55,1.,smoothstep(12.1,13.2,q));
     }
-    if(uWet>0.){
-      // Water stands along the gutters and in the low places; elsewhere the stones shine
-      float low=Tx(uGrain,vec2(q*sign(vAt.x)*.045,s*.0125),.03).a,gut=smoothstep(2.3,.45,abs(vBrim-.35-q))*step(q,vBrim+.02),pool=smoothstep(.55,.72,low*.75+gut*.30+.06)*step(q,12.2)*smoothstep(.45,1.,uWet),w_=uWet*step(q,16.4);
-      float g=Tx(uGrain,L*.31,.31).g;float hard=step(q,12.15);
-      c*=mix(1.,mix(mix(.72,.46,hard),.92,mark),w_);c=mix(c,vec3(.010,.011,.012),pool*.8);wet*=1.-.5*w_;
-      float ring=uRain>0.?Rings(P,uTime)*uRain*smoothstep(34.,6.,far)*hard:0.;
-      N=normalize(mix(N,vec3(0.,1.,0.),pool*.9));
-      if(hard>0.)glow+=Shine(vP,V,pool,(g-.42)*.075*(1.-pool)+ring*.05)*w_*mix(.55+.7*g,1.25,pool);
-      glow+=(sky_*.35+townBeams(vP,vec3(0.,1.,0.))*.10)*ring*.55;
-      glow+=(sky_*.42+uAir*.12)*(.24+.76*pow(1.-max(V.y,0.),4.))*mix(.62+.3*g,1.15,pool)*w_*hard;
+    if(uWet>0.&&q<16.4){
+      // Water stands along the gutters and in the low places. Everything it mirrors is drawn out into strokes
+      float hard=step(q,12.15),low=Tx(uGrain,vec2(vAt.x*.052+.31+.11*sin(s*${f((2 * PI * round(L / 140)) / L, 7)}),s*${f(round(L * 0.0173) / L, 7)}),.03).a,gut=smoothstep(1.9,.25,abs(vBrim-.35-q))*step(q,vBrim+.02),lie=(low*.86+gut*.15+rut*.03+hold*.10+.01),wetter=step(q,vBrim)*hard*smoothstep(.45,1.,uWet),pool=smoothstep(.572,.632,lie)*wetter;
+      c*=mix(vec3(1.),mix(mix(vec3(.72),vec3(.44,.45,.52),hard),vec3(.92),mark),uWet);c*=1.-.45*smoothstep(.53,.585,lie)*wetter;c=mix(c,vec3(.010,.012,.016),pool*.85);
+      if(hard>0.){
+        float ring=uRain>0.?Rings(P,uTime)*uRain*smoothstep(34.,6.,far):0.,stroke=mix(clamp(.80+1.5*hold,.15,1.5),1.2,pool);
+        glow+=Shine(vP,V,pool,hold*.05*(1.-pool)+ring*.05)*uWet*stroke;
+        glow+=(sky_*.35+townBeams(vP,vec3(0.,1.,0.))*.10)*ring*.55;
+float slant=1.-max(V.y,0.);
+        glow+=(sky_*.42+uAir*.12)*(.24+.76*slant*slant*slant*slant)*.70*stroke*uWet*(1.-pool);
+        if(pool>0.)glow+=Mirror(vP,V,ring*.05,hold+(low-.6)*2.,sky_*.40+uAir*1.05,night_)*(.12+.86*slant*slant*slant)*pool*uWet;
+      }
     }
     if(night_>.01){
       // Paint with glass beads and the pale kerb throw the headlamps back; along the wet edge of the kerb runs a thin light
@@ -651,4 +517,3 @@ export function street(c, P, u, raceLine) {
   )
 }
 export const PIECES = LIE
-export { repairs }

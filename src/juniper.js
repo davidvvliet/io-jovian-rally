@@ -199,6 +199,21 @@ export const over = (c, s, window) => {
 }
 export const GLASS = true,
   STEEL = false
+// Every stretch over glass or steel as [from,to], and the length of one pane of the glass road
+export function spans(c, kind) {
+  const out = []
+  let a = null
+  for (let s = 0; s < c.len; s += 1) {
+    const o = over(c, s, kind)
+    if (o && a === null) a = s
+    if (!o && a !== null) {
+      out.push([a, s])
+      a = null
+    }
+  }
+  return out
+}
+export const PANE = 9
 // Where the barrier stands: as far beyond the limit of the karts everywhere. q: -1 left, 1 right
 export const fence = (c, s, q) => c.road.limit(s, q) + 1.55
 // 0..1: how far the kerb on the right is lowered, because the lane of the court leaves or joins there

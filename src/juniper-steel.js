@@ -1,6 +1,6 @@
 // Juniper Heights, the hull and what carries the road across the windows: frames, both ends, two truss bridges and the glass road.
 import * as T from 'three'
-import { R, TURN, END, LAND, over, GLASS, STEEL } from './juniper.js'
+import { R, TURN, END, LAND, over, GLASS, STEEL, spans, PANE } from './juniper.js'
 import { matter } from './juniper-light.js'
 import { WET } from './juniper-rain.js'
 import { REFLECT } from './juniper-marks.js'
@@ -90,19 +90,6 @@ const steelOf = (u) =>
     c=mix(c,vec3(.13,.065,.03),smoothstep(.62,.85,g*.75+h*.3)*.35);}`,
   })
 // Where the lap is out over a window: [[from,to],...] in metres of s
-export function spans(c, kind) {
-  const out = []
-  let a = null
-  for (let s = 0; s < c.len; s += 1) {
-    const o = over(c, s, kind)
-    if (o && a === null) a = s
-    if (!o && a !== null) {
-      out.push([a, s])
-      a = null
-    }
-  }
-  return out
-}
 export function hull(c, u) {
   const out = [],
     steel = steelOf(u),
@@ -318,8 +305,7 @@ export function hull(c, u) {
   out.push(wall.mesh(masonry), spokes.mesh(steel))
   return out
 }
-const RAIL = 11.9,
-  PANE = 9
+const RAIL = 11.9
 // Truss bridges over the second and third window, and the steel under the glass road
 export function bridges(c, u) {
   const n = new Net(),
@@ -436,7 +422,7 @@ export function glassRoad(c, u, raceLine) {
       {
         attrs: 'attribute vec4 at;attribute vec3 pane;uniform sampler2D uLine;',
         vary: 'varying vec4 vAt;varying vec3 vPane;varying vec2 vRace;',
-        head: 'uniform sampler2D uGrain,uSlope;' + WET + REFLECT,
+        head: 'uniform sampler2D uGrain;' + WET + REFLECT,
         vert: `vAt=at;vPane=pane;{float row=fract(at.y/${f(L)}+1e-5);int rows=textureSize(uLine,0).x;vRace=texelFetch(uLine,ivec2(min(int(row*float(rows)+.5),rows)%rows,0),0).rg;}`,
         options: {
           transparent: true,

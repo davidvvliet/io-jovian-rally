@@ -8,7 +8,7 @@
 //   edge.shade(s,x)   null, or how much red, green and blue reaches the road
 //   edge.busy(p,r)    true if a loose rock of radius r may not lie at p={x,z}
 import { clamp, lerp, random, PI, TAU } from './mesh.js'
-import { markerPost, turnSign } from './props.js'
+import { markerPost, turnSign, lit, dye } from './props.js'
 import { gapShape, cleftShade } from './clefts.js'
 const RAIL = 1.49,
   ease = (x) => {
@@ -167,7 +167,7 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
           )
       }
       for (let s = a + 9; s < z - 6; s += 17.5)
-        b.at(P(s, q * (road.limit(s, q) + 1.7)), [0, -c.at(s).a, 0], () => markerPost(b, accent, 1.5))
+        b.at(P(s, q * (road.limit(s, q) + 1.86)), [0, -c.at(s).a, 0], () => markerPost(b, accent, 1.5))
     }
 
   // ---- open runoff: no rail, a low broken berm far out, posts to read the bend by
@@ -179,13 +179,13 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
             k = R(0.45, 1.05)
           rocks.rock(
             0xd8c9b4,
-            P(s, q * (l + R(-0.1, 0.5)), -0.12),
+            P(s, q * (l + 0.24 + R(-0.1, 0.5)), -0.12),
             [k * 1.25, k * 0.72, k],
             [rnd() * 0.5, rnd() * 3, rnd() * 0.5]
           )
         }
       for (let s = j0 * h + 6; s < j1 * h; s += 11)
-        b.at(P(s, q * (road.limit(s, q) + 1.2)), [0, -c.at(s).a, 0], () => markerPost(b, accent, 1.68))
+        b.at(P(s, q * (road.limit(s, q) + 1.36)), [0, -c.at(s).a, 0], () => markerPost(b, accent, 1.68))
     }
 
   // ---- paved aprons on the way out of bends: asphalt up to the rail, with hatching that says it is not the road
@@ -216,7 +216,7 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
         'road'
       )
       const [c1, c2] =
-        c.id === 2 ? [0x6d49b4, 0xa9adc4] : c.id === 1 ? [0x2458b8, 0xd3dfe8] : [0xc27a1c, 0xcfc2a4]
+        c.id === 2 ? [0x584a86, 0xa9adc4] : c.id === 1 ? [0x2458b8, 0xd3dfe8] : [0xc27a1c, 0xcfc2a4]
       for (let s = S(0) + 6, i = 0; s < S(j1 - j0) - 5; s += 2.9, i++) {
         const o = (s) => road.half(s) + 1.35,
           w = road.limit(s, q) + 0.35 - o(s)
@@ -238,14 +238,14 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
     for (const s of road.cleft.lamps) {
       if (s < from + 4 || s > to - 4) continue
       b.at(P(s, q * (road.limit(s, q) + 1.5)), [0, -c.at(s).a, 0], () => {
-        b.box(0x2c2936, [0, 0.2, 0], [0.7, 0.5, 0.7])
-        b.tube(0x6a6f7a, [0, 1.9, 0], 0.07, 0.09, 3.4, [0, 0, 0], 7)
-        b.box(0x22242c, [0, 2.75, 0], [0.3, 2.1, 0.42])
-        b.box(0xffc27a, [-q * 0.17, 2.75, 0], [0.12, 1.8, 0.3], [0, 0, 0], 0, -1)
+        b.tube(0x4a4654, [0, 0.2, 0], 0.34, 0.56, 0.7, [0, PI / 4, 0], 4)
+        b.tube(0x6a6f7a, [0, 1.2, 0], 0.13, 0.2, 1.7, [0, PI / 4, 0], 4)
+        b.box(0x22242c, [q * 0.05, 2.8, 0], [0.42, 2, 0.62])
+        b.box(0xffc27a, [-q * 0.17, 2.8, 0], [0.12, 1.66, 0.4], [0, 0, 0], 0, -1)
       })
       for (const d of [-6, 6])
         if (s + d > from + 6 && s + d < to - 6)
-          b.at(P(s + d, q * (road.limit(s + d, q) + 1.3)), [0, -c.at(s + d).a, 0], () =>
+          b.at(P(s + d, q * (road.limit(s + d, q) + 1.46)), [0, -c.at(s + d).a, 0], () =>
             markerPost(b, accent, 1.4)
           )
     }
@@ -298,9 +298,9 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
       if (!low)
         for (let s = a + 12; s < z - 8; s += 17.5)
           b.at(P(s, q * (road.limit(s, q) + 2.9), 1), [0, -c.at(s).a, 0], () => {
-            b.box(0xe4572a, [0, 0.9, 0], [0.09, 2.4, 0.09])
-            b.box(0xf4f6f8, [0, 1.75, 0], [0.11, 0.34, 0.11])
-            b.box(accent, [0, 2.2, 0], [0.17, 0.24, 0.17], [0, 0, 0], 0, -1)
+            b.tube(0xc24a22, [0, 0.9, 0], 0.09, 0.13, 2.4, [0, PI / 4, q * -0.08], 4)
+            b.box(0xf4f6f8, [q * 0.07, 1.75, 0], [0.2, 0.38, 0.2])
+            b.box(accent, [q * 0.1, 2.22, 0], [0.27, 0.3, 0.27], [0, 0, 0], 0, -1)
           })
     }
 
@@ -313,21 +313,28 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
       for (let j = j0; j < j1; j++) {
         const s = j * h,
           t = s + h
-        for (const y of [0.86, 1.2])
-          b.face(0xc3ccd6, P(s, e(s), y), P(t, e(t), y), P(t, e(t), y + 0.055), P(s, e(s), y + 0.055))
+        lit(
+          b,
+          [P(s, e(s), 1), P(t, e(t), 1), P(t, e(t), 1.2), P(s, e(s), 1.2)],
+          dye(0x8f9dac, 0.7),
+          dye(0x8f9dac, 0.7),
+          dye(0xdfe8f0, 1),
+          dye(0xdfe8f0, 1)
+        )
         if ((j - j0) % 2 === 0)
           b.at(P(s, e(s)), [0, -c.at(s).a, 0], () => {
-            b.box(0x5b6673, [0, 0.75, 0], [0.1, 1.1, 0.14])
-            if ((j - j0) % 4 === 0) b.box(accent, [0, 1.38, 0], [0.15, 0.2, 0.15], [0, 0, 0], 0, -1)
+            b.tube(0x5b6673, [q * 0.08, 0.65, 0], 0.12, 0.19, 1.3, [0, PI / 4, 0], 4)
+            if ((j - j0) % 4 === 0) b.box(accent, [q * 0.08, 1.42, 0], [0.24, 0.26, 0.24], [0, 0, 0], 0, -1)
           })
       }
       // Portal posts, tall enough to be read from the top of the descent
       for (const s of [j0 * h, j1 * h])
         b.at(P(s, e(s)), [0, -c.at(s).a, 0], () => {
-          b.box(0x2a313c, [0, 0.35, 0], [1.1, 0.9, 1.1])
-          b.box(0xc8461f, [0, 2.1, 0], [0.5, 3.4, 0.5])
-          for (const y of [1.2, 2.1, 3]) b.box(0xf1f3f5, [0, y, 0], [0.53, 0.26, 0.53])
-          b.box(accent, [0, 3.98, 0], [0.42, 0.36, 0.42], [0, 0, 0], 0, -1)
+          b.tube(0x3a424f, [q * 0.1, 0.35, 0], 0.62, 0.9, 0.9, [0, PI / 4, 0], 4)
+          b.tube(0xb2431f, [q * 0.1, 2.3, 0], 0.36, 0.5, 3, [0, PI / 4, 0], 4)
+          for (const y of [1.6, 2.7]) b.box(0xf1f3f5, [q * 0.1, y, 0], [0.68, 0.42, 0.68])
+          b.box(accent, [q * 0.1, 4, 0], [0.56, 0.44, 0.56], [0, 0, 0], 0, -1)
+          b.box(0x2a313c, [q * 0.1, 4.3, 0], [0.76, 0.18, 0.76])
         })
     }
     // Fine ground from the lips outwards, over the hole in the terrain mesh
@@ -426,20 +433,39 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
         F(0xa8401a, 0.12, -0.9, 0.12, LAVA)
         if ((j - j0) % 2 === 0)
           b.at(P(s, q * (e(s) - 0.2), 0), [0, -c.at(s).a, 0], () => {
-            b.box(steel, [0, 0.7, 0], [0.12, 0.9, 0.16])
-            b.box(0x9aa0aa, [0, 1.17, 0], [0.18, 0.06, 0.24])
-            if ((j - j0) % 8 === 0) b.box(amber, [-q * 0.03, 1.3, 0], [0.13, 0.2, 0.13], [0, 0, 0], 0, -1)
+            b.tube(steel, [0, 0.72, 0], 0.13, 0.2, 0.86, [0, PI / 4, 0], 4)
+            if ((j - j0) % 8 === 0) b.box(amber, [0, 1.36, 0], [0.24, 0.28, 0.24], [0, 0, 0], 0, -1)
           })
-        for (const y of [0.68, 1.02]) {
-          F(0xa9afb8, -0.2, y, -0.2, y + 0.05)
-        }
+        lit(
+          b,
+          [
+            P(s, q * (e(s) - 0.2), 0.98),
+            P(t, q * (e(t) - 0.2), 0.98),
+            P(t, q * (e(t) - 0.2), 1.18),
+            P(s, q * (e(s) - 0.2), 1.18),
+          ],
+          dye(0x7d8794, 0.6),
+          dye(0x7d8794, 0.6),
+          dye(0xc9a878, 1.05),
+          dye(0xc9a878, 1.05)
+        )
       }
       for (const s of [s0 + 0.4, s1 - 0.4])
         b.at(P(s, q * (e(s) - 0.15), 0), [0, -c.at(s).a, 0], () => {
           // end posts
-          b.box(dark, [0, 1.2, 0], [0.62, 2.9, 0.62])
-          for (const y of [0.5, 1.1, 1.7]) b.box(amber, [0, y, 0], [0.66, 0.3, 0.66])
-          b.box(0xffd9a0, [0, 2.75, 0], [0.5, 0.22, 0.5], [0, 0, 0], 0, -1)
+          b.tube(dark, [q * 0.12, 1.2, 0], 0.46, 0.66, 2.9, [0, PI / 4, 0], 4)
+          for (const y of [0.7, 1.7])
+            b.tube(
+              amber,
+              [q * 0.12, y, 0],
+              0.56 - (y - 0.7) * 0.069,
+              0.6 - (y - 0.7) * 0.069,
+              0.46,
+              [0, PI / 4, 0],
+              4
+            )
+          b.box(0xffd9a0, [q * 0.12, 2.78, 0], [0.6, 0.26, 0.6], [0, 0, 0], 0, -1)
+          b.box(dark, [q * 0.12, 2.98, 0], [0.8, 0.16, 0.8])
         })
     }
 
@@ -502,15 +528,20 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
     for (let s = i0 * h + 1; s < i1 * h - 1; s += 1.35) {
       const g = isle(s)
       if (!g) continue
-      slab(s, g[0] + R(0, 0.5), 1, R(0.4, 0.85))
-      slab(s, g[1] - R(0, 0.5), 1, R(0.4, 0.85))
-    }
-    for (let s = j0 * h + 3; s < j1 * h - 3; s += 1.35) slab(s, crustR(s) + R(-0.1, 0.4), 1, R(0.45, 0.95))
+      const w = clamp((g[1] - g[0]) / 2.6, 0.25, 1)
+      slab(s, g[0] + (0.22 + R(0, 0.5)) * w, 1, R(0.4, 0.85) * w)
+      slab(s, g[1] - (0.22 + R(0, 0.5)) * w, 1, R(0.4, 0.85) * w)
+    } // smaller where the island runs out
+    for (let s = j0 * h + 3; s < j1 * h - 3; s += 1.35)
+      slab(s, crustR(s) + 0.1 + R(-0.1, 0.4), 1, R(0.45, 0.95))
     for (let s = i0 * h + 8; s < i1 * h - 6; s += 15)
-      for (const o of [isle(s)?.[0], isle(s)?.[1]])
-        if (o) b.at(P(s, o), [0, -c.at(s).a, 0], () => markerPost(b, amber, 1.5))
+      for (const [o, i] of [
+        [isle(s)?.[0], 0.16],
+        [isle(s)?.[1], -0.16],
+      ])
+        if (o) b.at(P(s, o + i), [0, -c.at(s).a, 0], () => markerPost(b, amber, 1.5))
     for (let s = j0 * h + 9; s < j1 * h - 4; s += 15)
-      b.at(P(s, crustR(s) - 0.2), [0, -c.at(s).a, 0], () => markerPost(b, amber, 1.5))
+      b.at(P(s, crustR(s) - 0.04), [0, -c.at(s).a, 0], () => markerPost(b, amber, 1.5))
     // Seen from well before: amber arrows on the right half of the road, then two dashed lines that lead in
     const paint = (...l) => b.face(0xffa414, ...l.map(([s, o]) => P(s, o, 0.052)))
     b.mark(true, () => {

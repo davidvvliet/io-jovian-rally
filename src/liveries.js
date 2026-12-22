@@ -68,7 +68,7 @@ function build() {
       ),
       set(
         { a: 0xbcc4c6, b: 0x0d4a37, c: 0xd8892a, ...stop('europa') },
-        { a: 0x17211e, b: 0x0fbf86, c: 0xe6ebe8, ...golds(4) },
+        { a: 0x17211e, b: 0x0a7450, c: 0xe6ebe8, ...golds(4) },
         0x35e0a4,
         3
       ),
@@ -80,7 +80,7 @@ function build() {
       ),
       set(
         { a: 0xd8d4c8, b: 0x3a2a63, c: 0xb7552a, ...stop('galilean') },
-        { a: 0x1f1b2c, b: 0x8a55e0, c: 0xe9e7ef, ...golds(8) },
+        { a: 0x1f1b2c, b: 0x45208e, c: 0xe9e7ef, ...golds(8) },
         0xb388ff,
         6
       ),

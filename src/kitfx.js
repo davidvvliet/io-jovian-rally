@@ -7,6 +7,7 @@
 import * as T from 'three'
 import { random, TAU, PI, sin, cos, abs, max, min, hypot } from './moonkit.js'
 import { RULES } from './kit.js'
+import { GRADE } from './post.js'
 
 // Where a kart's flames come out, in its own axes: across, up, along, radius. Karts that know better have a list of their own (exits)
 export const JETS = [
@@ -535,14 +536,14 @@ void main(){
     `
 uniform sampler2D boil,map,near,wide;uniform vec2 res;uniform float time,glow;uniform vec3 soil,key,high;varying vec2 vQ,vS;varying vec4 vB,vC,vD;
 #include <fog_pars_fragment>
-// What post.js shows at v, but for the corners: they are darkened where a point is seen, not where it comes from
-vec3 shown(vec2 v){vec3 c=texture2D(map,v).rgb,b=texture2D(near,v).rgb*.9+texture2D(wide,v).rgb*2.1;c=1.-(1.-c)*(1.-min(b*glow,vec3(.92)));return mix(c,c*c*(3.-2.*c),.12);}
+${GRADE}
+vec3 shown(vec2 v){return grade(texture2D(map,v).rgb,haze(near,wide,v,glow));}                 // what post.js shows at v
 void main(){
   float r=length(vQ);if(r>=1.)discard;
-  vec2 at=gl_FragCoord.xy/res;float p=vB.y,corner=1.-.24*smoothstep(.45,1.05,length((at-.5)*vec2(1.25,1.)));vec3 c;
+  vec2 at=gl_FragCoord.xy/res;float p=vB.y;vec3 c;
   if(vB.x<.5){                                                       // hot gas
     float m=(1.-r)*(1.-r)*p;vec2 n=vec2(texture2D(boil,vQ*.30+vec2(vB.z,-time*1.1)).r,texture2D(boil,vQ*.34+vec2(.5-vB.z,-time*1.4)).r)-.5;
-    gl_FragColor=vec4(shown(at+n*m*vS*.42)*corner,1.-smoothstep(.7,1.,r));return;      // out at the rim the rush of a boost shows through
+    gl_FragColor=vec4(shown(at+n*m*vS*.42),1.-smoothstep(.7,1.,r));return;      // out at the rim the rush of a boost shows through
   }
   // A lens as heavy as a small moon: past the ring the world is only drawn inward, inside it stands upside down
   float ring=.30*p,fall=(1.-r*r)*(1.-r*r),pull=ring*ring/max(r,.04)*fall;vec2 d=vQ/max(r,.001),s=vQ-d*min(pull,1.5);
@@ -555,7 +556,7 @@ void main(){
   float band=(1.-smoothstep(.34,.80,l))*smoothstep(.03,.12,l),dust=(pow(s1,1.5)+.35*s2*s2)*band*p,side=1.+.7*q.x/max(l,.05);    // the side that comes toward us is brighter
   vec3 hot=soil*(high+key*.6)*dust*.9+mix(vec3(1.5,.72,.28),vec3(1.7,1.75,1.9),exp(-l*5.5))*dust*exp(-l*5.5)*3.2*side;
   hot+=vec3(1.8,1.9,2.1)*exp(-r*r*900.)*p*1.6+vec3(.5,.55,.7)*exp(-r*15.)*p*.5;
-  hot=1.-exp(-hot*1.2);gl_FragColor=vec4((c*(1.-min(.85,dust*.55))+hot)*corner,1.-smoothstep(.8,1.,r));
+  hot=1.-exp(-hot*1.2);gl_FragColor=vec4(c*(1.-min(.85,dust*.55))+hot,1.-smoothstep(.8,1.,r));
 }`,
 }
 // Machined metal, mirrored like the rings of a core. iA: place, heading. iB: which part, roll, pitch, heat. iC: size, how far the claws are open
@@ -1369,10 +1370,7 @@ export class Seven {
           g = this.slope(k.x, k.z, sa, -ca)
         for (const [u, h, w, r = 0.335] of view.cars[i].exits || JETS) {
           // from inside the bell; a smaller bell has a thinner, shorter flame
-          const b = 0.45 + w,
-            x = k.x + b * sa + u * ca,
-            z = k.z - b * ca + u * sa,
-            y = k.y + h,
+          const { x, y, z } = view.cars[i].spot([u, h, 0.45 + w], k, this.v),
             m = r / 0.335,
             L = l * (0.5 + 0.5 * m)
           beam.put(

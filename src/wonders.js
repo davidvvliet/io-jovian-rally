@@ -116,7 +116,7 @@ let spare
 export function warm(gl, scene, cam, tick) {
   if (tick.build) {
     tick.busy = () => {
-      if (!tick.build(9)) warm(gl, scene, cam, tick)
+      if (!tick.build(9, gl)) warm(gl, scene, cam, tick)
       return true
     }
     return

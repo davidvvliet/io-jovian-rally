@@ -195,7 +195,7 @@ export class View {
         }
         requestAnimationFrame(batch)
       }
-      if (!this.won) for (const i of [-1, 1]) glow(car.body, 0x67ceff, i * 0.338, 0.557, 2.39, 0.821, 0.69)
+      if (!this.won) for (const i of [-1, 1]) glow(car.body, 0x67ceff, i * 0.36, 0.66, 2.31, 0.821, 0.69)
 
       return
     }
@@ -501,14 +501,29 @@ export class View {
             a - 0.6 * i
           )
       }
+      const push = car.boost > 0 ? 1 : !n && car.surge > 0.08 ? Math.min(1, car.surge) : 0
+      if (push && !(car.burn > 0)) {
+        // a flame for every bell. It leans with the road
+        const rise = ground
+          ? (this.effects.terrain(x + 3 * sin(a), z - 3 * cos(a)) -
+              this.effects.terrain(x - 3 * sin(a), z + 3 * cos(a))) /
+            6
+          : 0
+        let j = n * 8
+        for (const e of this.cars[n].exits || JETS) {
+          const o = this.cars[n].spot(e, car, (this.exit ??= new T.Vector3()))
+          fx.flame(j++, o.x, o.y, o.z, vx, vz, a, e[3], rise, !n && this.ignition > 0 ? 1 : 0, push)
+        }
+      }
       if (car.boost > 0) {
         const q = this.cars[n].exits || JETS
-        for (const [u, h, w] of q)
+        for (const e of q) {
+          const o = this.cars[n].spot(e, car, (this.exit ??= new T.Vector3()))
           fx.emit(
             car.burn > 0 ? 'burn' : 'boost',
-            x + w * sin(a) + u * cos(a),
-            y + h,
-            z - w * cos(a) + u * sin(a),
+            o.x,
+            o.y,
+            o.z,
             vx,
             0,
             vz,
@@ -517,6 +532,7 @@ export class View {
             y,
             a
           )
+        }
       }
     }
     this.kit?.step()
@@ -619,7 +635,9 @@ export class View {
       air,
       false,
       p.spring || 0,
-      strike
+      strike,
+      p.ride,
+      p.twist || 0
     )
   }
   draw(t, dt, reverse = false) {

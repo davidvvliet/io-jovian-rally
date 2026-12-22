@@ -578,6 +578,10 @@ function finish() {
             ? action('next', 'flag', 'Next circuit')
             : action('prix', 'cup', 'New cup')
           : action('start', 'restart', 'Race again')
+    const up =
+      r.rookie && last && (grand ? cupPlace : r.place) === 1
+        ? action('sport', 'flag', (stage ? 'Continue' : grand ? 'New cup' : 'Race again') + ' on Sport')
+        : '' // won on Rookie: time for the next level
     const overall = grand && round === 3 ? score.find((s) => s.name === 'You') : null
     const time = overall ? overall.time : r.time
     const caption = overall
@@ -620,6 +624,7 @@ function finish() {
             '</div>' +
             '<div class="menuList">' +
             again +
+            up +
             (stage && last
               ? ''
               : action(
@@ -714,6 +719,11 @@ function command(k) {
     return
   }
   if (k === 'accept') return command(menu.querySelectorAll('.action')[sel]?.dataset.cmd)
+  if (k === 'sport') {
+    prefs.level = 1
+    save()
+    k = stage ? 'continue' : grand ? 'prix' : 'start'
+  }
   sounds(k === 'start' || k === 'startCup' ? 'start' : 'select')
   if (k === 'back') back()
   if (k === 'advance') advance(1)

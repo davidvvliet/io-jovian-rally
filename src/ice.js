@@ -2,6 +2,7 @@ import { landmarkSites } from './landmarks.js'
 import { europa } from './europa.js'
 import { basin } from './clefts.js'
 import { ganymede } from './ganymede.js'
+import { veils } from './fumes.js'
 // Outer moon scenery. Each landscape uses one mesh of baked rock and ice.
 // Other passes are translucent light, suspended particles or marine life.
 import * as T from 'three'
@@ -561,8 +562,9 @@ function aurora(env) {
 // of hot particulate in water. Their seeds never change on the CPU.
 function plumes(env) {
   if (!env.sites.length) return
+  if (env.id !== 4) return veils(env)
   const { rand, sites } = env,
-    under = env.id === 4
+    under = true
   const xyz = [],
     motion = []
   for (const [x, y, z, h] of sites)

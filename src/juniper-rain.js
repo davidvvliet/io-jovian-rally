@@ -30,12 +30,13 @@ export const wetness = () => ({
   uWay: { value: Array.from({ length: 6 }, () => new T.Vector4()) },
   uMany: { value: 0 },
   uFans: { value: list() },
+  uPane: { value: new T.Vector3() },
   uRush: { value: new T.Vector3() },
   uAhead: { value: new T.Vector3() },
 })
 export const WET = `
 uniform float uWet,uRain;uniform vec4 uBulb[${N}];uniform vec3 uTone[${N}];
-uniform int uMany;uniform sampler2D uFans;uniform vec3 uAhead;
+uniform int uMany;uniform sampler2D uFans;uniform vec3 uAhead,uPane;
 // Every light in the wet is as wide as it is, but long, because the road is rough. The ring curves up, so a far lamp stands higher.
 // The list is written next to the eye, so the way round the ring is only taken once.
 vec3 Shine(vec3 p,vec3 V,float calm,float bump){          // V: to the eye. calm: 0 rough asphalt .. 1 a puddle
@@ -47,7 +48,7 @@ vec3 Shine(vec3 p,vec3 V,float calm,float bump){          // V: to the eye. calm
   vec3 r=vec3(-V.x,V.y+bump*.5,-V.z);if(r.z<-.05){float t=(${f(-END)}-p.z)/r.z;vec2 a=vec2(r.x*t,p.y+r.y*t-${f(R)});float q=length(a),k=abs(fract(atan(a.x,-a.y)*${f(12 / Math.PI / 2, 5)}+.5)-.5);
     float ca=cos(p.x/${f(R)}),sa=sin(p.x/${f(R)});
     // Only that part of the round window shines where Jupiter stands behind it
-    s+=uJoveTone*smoothstep(mix(135.,97.,calm),mix(45.,84.,calm),q)*smoothstep(.52,.80,dot(r,vec3(ca*uJove.x+sa*uJove.y,-sa*uJove.x+ca*uJove.y,uJove.z)))*mix(1.,.55+.45*smoothstep(.0,.10,k),calm*.8)*(1.-.35*smoothstep(3.,.0,abs(q-50.))*calm)*1.7;}
+    s+=uPane*smoothstep(mix(135.,97.,calm),mix(45.,84.,calm),q)*smoothstep(.52,.80,dot(r,vec3(ca*uJove.x+sa*uJove.y,-sa*uJove.x+ca*uJove.y,uJove.z)))*mix(1.,.55+.45*smoothstep(.0,.10,k),calm*.8)*(1.-.35*smoothstep(3.,.0,abs(q-50.))*calm)*1.7;}
   return s*(.035+.965*pow(1.-max(V.y,0.),5.));
 }
 // Rings where drops strike

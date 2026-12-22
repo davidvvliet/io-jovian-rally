@@ -20,7 +20,8 @@ const hull = 0x9fa19d,
   concrete = 0x69655f,
   foil = 0x86683a,
   frost = 0xb4c1c8
-const orange = 0xbf420e,
+const rust = 0x9c3d18,
+  orange = 0xbf420e,
   yellow = 0xa8760f,
   blue = 0x235580,
   red = 0x98200f // one accent per prop
@@ -229,6 +230,45 @@ function rod(b, c, a, d, w, k = 5, t0 = 1, t1 = t0, w1 = w) {
       return [[P(a, m, w), P(a, n, w), P(d, n, w1), P(d, m, w1)], [m, n, n, m], c, [t0, t0, t1, t1]]
     })
   )
+}
+// A heavy post: rectangular rings from the foot up. [height, half width, half depth, colour, tone, shift x, shift z]
+// A band wears its upper ring's colour, and its tone runs from ring to ring: dark at the foot, light along an edge.
+// tone may be [at the end of the band below, at the start of the band above]. side(i) = extra tone per side, front first.
+function loft(b, rows, { p = none, r = none, cap = true } = {}) {
+  const f = [],
+    ring = ([y, w, d, , , x = 0, z = 0]) => [
+      [x - w, y, z + d],
+      [x + w, y, z + d],
+      [x + w, y, z - d],
+      [x - w, y, z - d],
+    ],
+    T = (t = 1, k) => (t.length ? t[k] : t)
+  for (let j = 1; j < rows.length; j++) {
+    const lo = ring(rows[j - 1]),
+      hi = ring(rows[j]),
+      c = rows[j][3],
+      u = T(rows[j - 1][4], 1),
+      v = T(rows[j][4], 0)
+    if (c)
+      for (let i = 0; i < 4; i++) {
+        const k = (i + 1) % 4
+        f.push(quad(lo[i], lo[k], hi[k], hi[i], c, [u, u, v, v]))
+      }
+  }
+  const l = rows[rows.length - 1]
+  if (cap) {
+    const [q, w, e, g] = ring(l)
+    f.push([[q, w, e, g], [0, 1, 0], l[3], T(l[4], 1)])
+  }
+  b.at(p, r, () => put(b, f))
+}
+// One face from its corners, counter-clockwise from outside
+function quad(a, d, e, g, c, t = 1) {
+  const u = d.map((v, i) => v - a[i]),
+    w = (g ?? e).map((v, i) => v - a[i]),
+    n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]],
+    l = Math.hypot(...n) || 1
+  return [g ? [a, d, e, g] : [a, d, e], n.map((v) => v / l), c, t]
 }
 const pipe = (b, c, pts, w, k = 5) => {
   for (let i = 1; i < pts.length; i++) rod(b, c, pts[i - 1], pts[i], w, k)
@@ -1432,192 +1472,231 @@ const OPEN = 12,
   LOW = 10.2
 // Any other label is set in caps, scaled to fit the board, and the chevrons move out to make room.
 export function arch(b, label = 'Io') {
-  const X = OPEN + 1.12,
-    top = 12
-  const bays = Array.from({ length: 7 }, (_, i) => [(i - 3) * 3.7, LOW - 0.1, 0.9, 3.4, warm, 1.5])
+  const X = OPEN + 1.1,
+    N = 8,
+    y0 = LOW,
+    bow = (x) => 12.5 + 1.05 * (1 - (x / OPEN) ** 2)
+  const bays = Array.from({ length: 5 }, (_, i) => [(i - 2) * 5, LOW - 0.2, 1.1, 4.2, warm, 1.5])
   prop(b, { seed: 53, base: -2.4, dust: 7, k: 0.62, lamps: bays }, () => {
-    for (const s of sides) {
+    // Two pylons like tusks: the face towards the road is plumb, the outer face sweeps in
+    for (const s of sides)
       b.at([s * X, 0, 0], none, () => {
-        const e = -s // towards the road
-        crate(b, concrete, [0, -3.4, 0], [2.2, 9.2, 3.3], none, 0.06, { foot: 0.45, sit: true })
-        // Pour joints and rust runs, because banked ground can leave metres of this standing free
-        const cast = (w, z) => {
-          for (let j = 0; j < 4; j++) patch(b, 0, 0.42 - 1.2 * j, z, w, 0.05, dark, 0.8)
-          scuff(b, 0, -0.9, z, w, 3.9, 5, 0x544a40, 5, 3)
-        }
-        b.at(none, none, () => cast(2.1, 1.656))
-        b.at(none, [0, (e * PI) / 2, 0], () => cast(3.2, 1.106))
-        crate(b, concrete, [0, 1.62, 0], [2.1, 0.9, 3.1], none, 0.08)
-        b.at([0, 1.62, 1.555], none, () => hazard(b, orange, 0, 0, 0, 1.8, 0.5, 6))
-        b.at([e * 1.055, 1.62, 0], [0, (e * PI) / 2, 0], () => hazard(b, orange, 0, 0, 0, 2.7, 0.5, 8))
-        for (const x of sides)
-          for (const z of sides) {
-            slab(b, dark, [x * 0.8, 2.14, z * 1.05], [0.46, 0.14, 0.46])
-            slab(b, steel, [x * 0.8, 2.36, z * 1.05], [0.08, 0.34, 0.34])
-          }
-        lattice(b, grey, [0.8, 1.05], [0.8, 0.95], 2.1, top, 6, 0.12, { brace: steel, k: 3 })
-        // Marker board with chevrons, tube light on its road edge
-        crate(b, gun, [0, 5.55, 1.2], [1.3, 4.7, 0.14], none, 0.03)
-        plates(b, dark, 0, 5.55, 1.275, 1.16, 4.5, 1, 4, { vary: 0.3 })
-        const f = []
-        for (let i = 0; i < 4; i++)
-          for (const d of sides) {
-            const y = 4.1 + i * 0.92,
-              P = (u, v) => [u * d * 0.46, y + v, 1.3]
-            f.push([
-              [P(0, 0.42), P(1, 0), P(1, -0.3), P(0, 0.12)],
-              front,
-              i === 3 ? pale : orange,
-              [1, 0.8, 0.7, 0.95],
-            ])
-          }
-        put(b, f)
-        lamp(b, warm, [e * 0.71, 5.55, 1.24], [0.06, 4.4, 0.08])
-        // Services: power box, conduits, ladder on the far side
-        crate(b, hull, [e * 0.2, 3.1, -1.3], [0.8, 1.3, 0.4], none, 0.04)
-        b.at([e * 0.2, 3.1, -1.505], [0, PI, 0], () => louvre(b, 0, 0.2, 0, 0.55, 0.5, 5))
-        pipe(
-          b,
-          black,
-          [
-            [-e * 0.3, 2, 1.1],
-            [-e * 0.34, 3.1, 0.9],
-            [-e * 0.34, 10.4, 0.9],
-          ],
-          0.05
-        )
-        pipe(
-          b,
-          gun,
-          [
-            [-e * 0.45, 2, 1.1],
-            [-e * 0.5, 3.1, 0.88],
-            [-e * 0.5, 10.4, 0.88],
-          ],
-          0.035,
-          4
-        )
-        b.at([-e * 0.98, 0, 0], [0, (-e * PI) / 2, 0], () => ladder(b, 0, 0, 2.1, 13.2, 0.5))
-        // Knuckle where the tower meets the beam
-        crate(b, dark, [0, 11.3, 0], [1.86, 1.7, 2.16], none, 0.06)
-        b.at([0, 11.3, 1.085], none, () => {
-          plates(b, hull, 0, 0, 0, 1.6, 1.4, 2, 2, { vary: 0.3 })
-          patch(b, 0, -0.5, 0.02, 1.5, 0.2, orange)
+        const at = (y, w, d, c, t) => [y, w, d, c, t, s * (w - 1.1), 0],
+          e = -s
+        loft(b, [
+          at(-8, 1.55, 2.05),
+          at(0.75, 1.55, 2.05, concrete, [0.95, 1.4]),
+          at(1.15, 1.3, 1.8, concrete, [1.5, 1]),
+          at(1.3, 1.12, 1.6, dark, 0.6),
+          at(2.1, 1.08, 1.5, rust, [1.1, 0.5]),
+          at(4.1, 0.95, 1.33, steel, [1.05, 0.5]),
+          at(4.16, 1.01, 1.39, dark, [0.7, 1.5]),
+          at(4.5, 0.99, 1.37, steel, [1.1, 0.45]),
+          at(4.56, 0.92, 1.3, dark, [0.5, 0.62]),
+          at(5.6, 0.86, 1.2, steel, 1),
+          at(9.3, 0.78, 1.08, steel, [1.35, 0.5]),
+          at(9.75, 1.3, 1.5, rust, [0.7, 0.75]),
+          at(12.55, 1.3, 1.5, rust, [1.2, 1.55]),
+          at(13, 1.04, 1.24, rust, [1.6, 1.15]),
+        ])
+        b.at([s * 0.45, 0.1, 2.056], none, () => hazard(b, orange, 0, 0, 0, 2.7, 0.72, 5))
+        // Three broad chevrons on a board that leans back with the pylon
+        b.at([s * -0.13, 5.6, 1.42], [-0.045, 0, 0], () => {
+          crate(b, gun, [0, 0, 0], [1.62, 5.2, 0.26], none, 0.07)
+          const f = [],
+            P = (u, v) => [u * 0.6, v, 0.14]
+          for (let i = 0; i < 3; i++)
+            for (const d of sides) {
+              const y = -1.62 + i * 1.5,
+                g = [P(0, y + 0.72), P(d, y + 0.12), P(d, y - 0.42), P(0, y + 0.18)]
+              f.push([
+                d > 0 ? [g[0], g[3], g[2], g[1]] : g,
+                front,
+                i === 2 ? pale : orange,
+                [1.15, 0.95, 0.75, 1],
+              ])
+            }
+          put(b, f)
         })
-        crate(b, steel, [0, 12.24, 0], [2, 0.14, 2.3], none, 0.03)
-        beacon(b, 0, 12.3, 0.8)
-        for (const z of sides)
-          b.at([e * 0.55, 12.62, z * 0.5], [0, e * 0.8 * (z > 0 ? 1 : -1) + (z > 0 ? 0 : PI), 0], () => {
-            // floodlights
-            rod(b, steel, [0, -0.34, 0], [0, 0, 0], 0.04, 4)
-            slab(b, gun, [0, 0.05, 0], [0.62, 0.4, 0.22], [0.5, 0, 0])
-            b.at([0, 0.05, 0], [0.5, 0, 0], () => lamp(b, cool, [0, 0, 0.115], [0.5, 0.28, 0.01]))
-          })
+        b.at([s * 0.2, 11.15, 1.508], none, () => {
+          scuff(b, 0, 0, 0, 2.4, 2.7, 0, rust, 6, 3.4)
+        })
+        b.at([s * -0.13, 8.4, 1.17], [-0.045, 0, 0], () => scuff(b, 0, 0.1, 0, 1.2, 1.5, 0, steel, 4, 3))
+        // One big lamp on each shoulder, and the red one on top
+        loft(
+          b,
+          [
+            [-0.42, 0.5, 0.3],
+            [0.42, 0.62, 0.42, gun, [0.8, 1.3]],
+          ],
+          { p: [e * 0.1, 11.2, 1.78], r: [PI / 2 - 0.35, 0, 0] }
+        )
+        b.at([e * 0.1, 11.2, 1.78], [-0.35, 0, 0], () => lamp(b, cool, [0, 0, 0.43], [0.95, 0.62, 0.02]))
+        loft(
+          b,
+          [
+            [0, 0.34, 0.34],
+            [0.3, 0.24, 0.24, gun, 1.2],
+          ],
+          { p: [s * 0.2, 13, 0] }
+        )
+        b.tube(alarm, [s * 0.2, 13.46, 0], 0.12, 0.17, 0.32, none, 6, -1)
       })
-    }
-    // Beam, walkway, light bar
-    b.at([0, 11.3, 0], [0, 0, -PI / 2], () =>
-      lattice(b, grey, [0.75, 0.8], [0.75, 0.8], -OPEN - 0.2, OPEN + 0.2, 14, 0.1, { brace: steel, k: 3 })
-    )
-    crate(b, dark, [0, 12.14, -0.1], [24, 0.06, 1.1], none, 0)
-    for (const z of [-0.62, 0.42]) {
-      for (const y of [12.65, 13.1]) rod(b, yellow, [-OPEN, y, z], [OPEN, y, z], 0.024, 4)
-      for (let i = 0; i <= 10; i++)
-        rod(b, steel, [(i - 5) * 2.4, 12.15, z], [(i - 5) * 2.4, 13.1, z], 0.024, 3)
-    }
-    crate(b, gun, [0, LOW + 0.13, 0.98], [23.6, 0.2, 0.36], none, 0.03)
-    for (let i = 0; i < 14; i++) {
-      // one lit strip wraps the front lower edge
-      const x = (i - 6.5) * 1.66,
-        P = (d, y, z) => [x + d * 0.71, LOW + y, z]
-      b.face(warm, P(-1, 0.17, 1.168), P(1, 0.17, 1.168), P(1, 0.04, 1.168), P(-1, 0.04, 1.168))
-      b.face(warm, P(-1, 0.024, 1.1), P(1, 0.024, 1.1), P(1, 0.024, 0.86), P(-1, 0.024, 0.86))
-    }
-    // Title board
-    const y = LOW + 0.93
-    crate(b, gun, [0, y, 1.2], [8, 1.86, 0.36], none, 0.05)
-    plates(b, black, 0, y, 1.385, 7.8, 1.68, 4, 1, { back: dark, gap: 0.03 })
-    const half = label === 'Io' ? 1.6 : sign(b, label, 0, y, 1.42, 7.2, 1.08) / 2
-    for (const s of sides) {
-      patch(b, 0, y + s * 0.87, 1.41, 7.9, 0.06, grey)
-      patch(b, s * 3.94, y, 1.41, 0.06, 1.76, grey)
-      for (let i = 0; i < 3; i++)
-        if (half + i * 0.5 < 3.1)
-          patch(
-            b,
-            s * (half + 0.35 + i * 0.5 + (half > 1.6 ? 0.1 : 0)),
-            y,
-            1.41,
-            0.24,
-            1.02,
-            orange,
-            [0.7, 0.7, 1.05, 1.05],
-            0.2
-          )
-      slab(b, steel, [s * 2.6, y + 0.2, 0.92], [0.14, 1.2, 0.5])
-    }
-    if (label === 'Io') title(b, 0, y, 1.42, 1.3)
-    // Chequer boards, and the start lamps below them
-    for (const s of sides) {
-      const c = 0.31,
-        w = 12 * c,
-        x = s * (4.2 + w / 2),
-        Y = LOW + 1.22,
-        f = [rect(x, Y, 1.13, w, 4 * c, black)]
-      crate(b, dark, [x, Y, 1.03], [w + 0.12, 4 * c + 0.12, 0.16], none, 0.02)
-      for (let i = 0; i < 12; i++)
-        for (let j = i % 2; j < 4; j += 2)
-          f.push(rect(x + (i - 5.5) * c, Y + (j - 1.5) * c, 1.14, c, c, pale, 0.95 - 0.4 * rnd()))
-      put(b, f)
-      b.at([x, Y, 1.15], none, () => scuff(b, 0, 0, 0, w, 4 * c, 8, pale))
-      for (let i = 0; i < 3; i++) {
-        const u = s * (4.85 + i * 1.22)
-        slab(b, gun, [u, LOW + 0.3, 1.14], [1, 0.46, 0.3])
-        for (const d of sides) {
-          lathe(
-            b,
-            [
-              [0, 0.18],
-              [0.14, 0.18, dark],
-            ],
-            { n: 8, p: [u + d * 0.24, LOW + 0.3, 1.29], r: forward }
-          )
-          b.at([u + d * 0.24, LOW + 0.3, 1.3], none, () => {
-            for (let k = 0; k < 8; k += 2)
-              b.face(
-                d < 0 ? 0x4a0f08 : amber,
-                ...[0, 1, 2].map((q) => [
-                  Math.sin(((k + q) * PI) / 4) * 0.15,
-                  Math.cos(((k + q) * PI) / 4) * 0.15,
-                  0,
-                ])
-              )
-            b.face(
-              d < 0 ? 0x4a0f08 : amber,
-              ...[0, 2, 4, 6].map((q) => [Math.sin((q * PI) / 4) * 0.15, Math.cos((q * PI) / 4) * 0.15, 0])
-            )
-          })
-        }
-      }
-    }
-    // Back of the board, seen on a look over the shoulder
-    b.at([0, 11.35, -0.9], [0, PI, 0], () => {
-      plates(b, hull, 0, -0.1, 0.05, 9, 1.5, 8, 1, { vary: 0.3 })
-      patch(b, 0, -0.7, 0.07, 9, 0.14, orange)
-      scuff(b, 0, 0, 0.065, 8.8, 1.5, 16, hull, 10)
-    })
-    for (const s of sides) {
-      crate(b, gun, [s * 7.6, 12.45, 0.1], [0.5, 0.42, 0.6], none, 0.04)
-      lathe(
-        b,
-        [
-          [0, 0.12],
-          [0.12, 0.14, black],
-        ],
-        { n: 8, p: [s * 7.6, 12.45, 0.4], r: forward }
+    // The beam swings up between them: a closed box girder, eight plates long
+    const f = [],
+      lx = (i) => -OPEN - 0.05 + ((2 * OPEN + 0.1) * i) / N,
+      Z = 0.95,
+      B = -1.05,
+      q = 0.34
+    for (let i = 0; i < N; i++) {
+      const x = lx(i),
+        w = lx(i + 1),
+        y = bow(x),
+        v = bow(w),
+        t = i % 2 ? 0.84 : 1
+      f.push(
+        quad([x, y0, Z], [w, y0, Z], [w, y0 + 0.62, Z + 0.12], [x, y0 + 0.62, Z + 0.12], rust, [
+          0.55 * t,
+          0.55 * t,
+          1.15 * t,
+          1.15 * t,
+        ]),
+        quad([x, y0 + 0.62, Z], [w, y0 + 0.62, Z], [w, v - q, Z], [x, y - q, Z], steel, [
+          0.5 * t,
+          0.5 * t,
+          1.05 * t,
+          1.05 * t,
+        ]),
+        quad([x, y - q, Z], [w, v - q, Z], [w, v, Z - q], [x, y, Z - q], steel, 1.6 * t),
+        quad([x, y, Z - q], [w, v, Z - q], [w, v, B], [x, y, B], dark, 1.2 * t),
+        quad([w, y0, B], [x, y0, B], [x, y, B], [w, v, B], steel, [0.55 * t, 0.55 * t, t, t]),
+        quad([x, y0, B], [w, y0, B], [w, y0, Z], [x, y0, Z], dark, t)
       )
     }
-    rod(b, steel, [1.2, 12.15, -0.4], [1.2, 14.2, -0.4], 0.03, 4, 1, 1, 0.012)
+    for (let i = 1; i < N; i++) {
+      const x = lx(i),
+        y = bow(x)
+      f.push(
+        [
+          [
+            [x - 0.05, y0, Z + 0.004],
+            [x + 0.05, y0, Z + 0.004],
+            [x + 0.05, y0 + 0.62, Z + 0.125],
+            [x - 0.05, y0 + 0.62, Z + 0.125],
+          ],
+          front,
+          black,
+          1,
+        ],
+        rect(x, (y0 + 0.62 + y - q) / 2, Z + 0.008, 0.09, y - q - y0 - 0.62, black)
+      )
+    } // plate joints
+    put(b, f)
+    for (const x of [-10.4, 10.6, -6.9])
+      b.at([x, 11.2, Z + 0.01], none, () => scuff(b, 0, 0.05, 0, 2.1, 1, 0, steel, 4, 2.6))
+    for (let i = 0; i < N; i++) {
+      const x = lx(i) + 0.18,
+        w = lx(i + 1) - 0.18
+      lit(
+        b,
+        [
+          [x, y0 - 0.01, Z - 0.32],
+          [w, y0 - 0.01, Z - 0.32],
+          [w, y0 - 0.01, Z - 0.02],
+          [x, y0 - 0.01, Z - 0.02],
+        ],
+        warm
+      )
+    } // light over the road
+    // Name board: heavy frame, higher in the middle than the beam behind it
+    const y = 12.36,
+      H = 1.16,
+      W = 5.35,
+      top = (x) => y + H + 0.55 - 0.55 * (x / W) ** 2,
+      F = [],
+      cols = [-W, -W / 2, 0, W / 2, W]
+    for (let i = 0; i < 4; i++) {
+      const [x, w] = [cols[i], cols[i + 1]],
+        k = 0.26
+      F.push(
+        quad(
+          [x, y - H, 1.2],
+          [w, y - H, 1.2],
+          [w, y - H + k, 1.52],
+          [x, y - H + k, 1.52],
+          steel,
+          [0.5, 0.5, 1, 1]
+        ),
+        quad(
+          [x, top(x) - k, 1.52],
+          [w, top(w) - k, 1.52],
+          [w, top(w), 1.3],
+          [x, top(x), 1.3],
+          steel,
+          [1.1, 1.1, 1.7, 1.7]
+        ),
+        quad([x, top(x), 1.3], [w, top(w), 1.3], [w, top(w), 0.8], [x, top(x), 0.8], steel, 1.3),
+        quad(
+          [x, y - H + k, 1.44],
+          [w, y - H + k, 1.44],
+          [w, top(w) - k, 1.44],
+          [x, top(x) - k, 1.44],
+          black,
+          [1.6, 1.6, 0.8, 0.8]
+        ),
+        quad([w, y - H, 0.8], [x, y - H, 0.8], [x, top(x), 0.8], [w, top(w), 0.8], gun, [0.8, 0.8, 1.2, 1.2])
+      )
+    }
+    for (const s of sides) {
+      const x = s * W,
+        k = x - s * 0.26,
+        g = [
+          [x, y - H, 1.2],
+          [x, top(x), 1.3],
+          [k, top(x) - 0.2, 1.52],
+          [k, y - H + 0.26, 1.52],
+        ],
+        h = [
+          [x, y - H, 0.8],
+          [x, y - H, 1.2],
+          [x, top(x), 1.3],
+          [x, top(x), 0.8],
+        ]
+      F.push(
+        quad(...(s > 0 ? g : [...g].reverse()), steel, s > 0 ? [0.8, 1.5, 1.3, 0.8] : [0.8, 1.3, 1.5, 0.8]),
+        quad(...(s > 0 ? h : [...h].reverse()), steel, 0.9)
+      )
+    }
+    put(b, F)
+    const Y = y + 0.13,
+      half = label === 'Io' ? 2.15 : sign(b, label, 0, Y, 1.47, 8.6, 1.42) / 2
+    if (label === 'Io') title(b, 0, Y, 1.47, 1.72)
+    for (const s of sides)
+      for (let i = 0; i < 2; i++)
+        if (half + 0.4 + i * 0.78 < 4.5)
+          patch(b, s * (half + 0.62 + i * 0.78), Y, 1.46, 0.42, 1.2, orange, [0.75, 0.75, 1.2, 1.2], 0.24)
+    // Chequers in big squares, and the start lamps in hooded boxes under them
+    for (const s of sides) {
+      const c = 0.52,
+        w = 6 * c,
+        x = s * (W + 0.32 + w / 2),
+        Q = LOW + 1.5,
+        g = [rect(x, Q, 1.26, w, 3 * c, black)]
+      crate(b, dark, [x, Q, 1.08], [w + 0.3, 3 * c + 0.3, 0.34], none, 0.08)
+      for (let i = 0; i < 6; i++)
+        for (let j = i % 2; j < 3; j += 2)
+          g.push(rect(x + (i - 2.5) * c, Q + (j - 1) * c, 1.27, c, c, pale, [0.8, 0.8, 1.1, 1.1]))
+      put(b, g)
+      for (let i = 0; i < 3; i++)
+        loft(
+          b,
+          [
+            [-0.31, 0.5, 0.2],
+            [0.31, 0.56, 0.27, gun, [1.5, 1]],
+          ],
+          { p: [s * (4.85 + i * 1.22), LOW + 0.3, 1.2] }
+        )
+    }
   })
 }
 // "Io" in backlit channel letters: capital I, small round o.
@@ -1770,112 +1849,121 @@ const aqua = 0x35dcf4,
   ice = 0xe6ffff,
   copper = 0x7d4d2b
 // Unlit polygon with a colour per corner, for anything that glows or reflects.
-function lit(b, pts, ...cols) {
+export function lit(b, pts, ...cols) {
   b.face(0, ...pts)
   const o = b.rgb.length - pts.length * 3
-  pts.forEach((_, i) =>
-    ink(cols[i % cols.length]).forEach((v, k) => {
+  pts.forEach((_, i) => {
+    const c = cols[i % cols.length]
+    ;(c.length ? c : ink(c)).forEach((v, k) => {
       b.rgb[o + i * 3 + k] = v
     })
-  )
+  })
+}
+// A colour in the light (k over 1) or going into shade, which on these moons is cold and never grey
+const vat = new Map()
+export function dye(c, k) {
+  const key = c * 64 + Math.round(k * 20)
+  if (!vat.has(key)) {
+    const [r, g, b] = ink(c),
+      s = Math.max(0, 1 - k)
+    vat.set(key, [r * k, g * k, b * k + s * 0.012 + s * b * 0.25])
+  }
+  return vat.get(key)
 }
 export function slipGate(b) {
-  const n = 32,
+  const n = 24,
     r = 3.51,
     polar = (a, q, z) => [Math.sin(a) * q, Math.cos(a) * q, z]
-  const lamps = Array.from({ length: 8 }, (_, i) => [...polar((TAU * i) / 8, 3.3, 0.45), 1.5, aqua, 1.6])
+  const lamps = Array.from({ length: 6 }, (_, i) => [...polar((TAU * i) / 6, 3.3, 0.55), 1.7, aqua, 1.6])
   prop(b, { seed: 61, base: -3.7, dust: 1.5, lamps }, () => {
-    // Box-section ring. The bore and its two chamfers are the field emitter, so it glows from both sides.
+    // A fat hoop in rust and steel. The bore is the field emitter, so it glows from both sides.
     lathe(
       b,
       [
-        [-0.26, 3.74],
-        [-0.28, 3.94, dark],
-        [0.2, 3.97, steel],
-        [0.29, 3.89, grey],
-        [0.26, 3.74, steel],
+        [-0.34, 3.72],
+        [-0.36, 3.98, dark],
+        [-0.2, 4.14, rust],
+        [0.2, 4.14, rust],
+        [0.36, 3.98, rust],
+        [0.34, 3.72, gun],
       ],
-      { n, r: forward, wear: 0.45 }
+      { n, r: forward, wear: 0.25, tone: (i, j) => (j === 4 ? 1.45 : j === 5 ? 1.5 : i % 2 ? 0.85 : 1) }
     )
     for (let i = 0; i < n; i++) {
-      const A = (TAU * i) / n + (i % 4 ? 0 : 0.022),
-        B = (TAU * (i + 1)) / n - (i % 4 === 3 ? 0.022 : 0) // dark breaks between the eight emitters
+      const g = i % 6 === 2,
+        h = i % 6 === 3,
+        A = (TAU * i) / n + (h ? 0.05 : 0),
+        B = (TAU * (i + 1)) / n - (g ? 0.05 : 0) // dark breaks under the four jaws
       const band = (q, z, Q, Z, c, d) =>
         lit(b, [polar(A, q, z), polar(B, q, z), polar(B, Q, Z), polar(A, Q, Z)], c, c, d, d)
-      band(3.74, 0.26, r + 0.1, 0.17, 0x12b4ee, aqua)
-      band(r + 0.1, 0.17, r, 0.08, ice, aqua)
-      band(r, 0.08, r, -0.1, aqua, 0x1fa9d6)
-      band(r, -0.1, 3.74, -0.26, aqua, 0x1586a8)
+      band(3.74, 0.34, r + 0.1, 0.2, 0x0b6f9c, aqua)
+      band(r + 0.1, 0.2, r, 0.06, 0xc4fbff, aqua)
+      band(r, 0.06, 3.74, -0.34, aqua, 0x0e6388)
     }
-    // Coil housings with copper windings, joined by a slack cable round the outside
-    for (let i = 0; i < 8; i++)
-      b.at(none, [0, 0, (TAU * (i + 0.5)) / 8], () => {
-        crate(b, i % 2 ? grey : hull, [0, 3.89, 0], [0.86, 0.4, 0.78], none, 0.05, { sit: true })
-        for (const s of sides) slab(b, copper, [s * 0.55, 3.85, 0], [0.17, 0.24, 0.66])
-        patch(b, 0, 3.97, 0.393, 0.76, 0.09, orange)
+    // Four jaws hold the hoop, larger than they need to be
+    for (let i = 0; i < 4; i++)
+      b.at(none, [0, 0, (TAU * (i + 0.5)) / 4], () => {
+        loft(b, [
+          [3.62, 0.42, 0.5],
+          [3.86, 0.66, 0.6, gun, [0.8, 0.7]],
+          [4.18, 0.6, 0.56, hull, [1.05, 1.5]],
+          [4.32, 0.4, 0.38, hull, [1.6, 1.2]],
+        ])
+        patch(b, 0, 4, 0.592, 0.72, 0.15, orange, 1.1)
         lit(
           b,
           [
-            [-0.12, 3.79, 0.394],
-            [0.12, 3.79, 0.394],
-            [0.12, 3.85, 0.394],
-            [-0.12, 3.85, 0.394],
+            [-0.2, 3.7, 0.545],
+            [0.2, 3.7, 0.545],
+            [0.2, 3.8, 0.585],
+            [-0.2, 3.8, 0.585],
           ],
           amber
         )
-        const p = (a) => [Math.sin(a) * 4.02, Math.cos(a) * 4.02, -0.12]
-        rod(b, black, [0.43, 3.95, -0.12], p(TAU / 16), 0.045, 3)
-        rod(b, black, p(TAU / 16), [...polar(TAU / 8 - 0.11, 3.97, -0.12)], 0.045, 3)
       })
-    // Front face only: a bolted splice over each break, and a panel seam either side of every housing
-    for (let i = 0; i < 8; i++) {
-      b.at(none, [0, 0, (TAU * i) / 8], () => {
-        put(b, [
-          rect(0, 3.818, 0.302, 0.5, 0.125, dark),
-          ...[-0.2, -0.08, 0.08, 0.2].map((x) => rect(x, 3.818, 0.308, 0.05, 0.05, pale, 1.1)),
-        ])
-      })
-      for (const s of sides)
-        b.at(none, [0, 0, (TAU * (i + 0.5)) / 8 + s * 0.2], () => patch(b, 0, 3.82, 0.3, 0.028, 0.15, black))
-    }
-    // Splayed legs run on below the surface, because the road may bank under the gate
-    for (const s of sides) {
-      rod(b, steel, [s * 2.7, -2.75, -0.1], [s * 3.9, -5, -0.1], 0.13, 5)
-      rod(b, steel, [s * 3.45, -1.5, -0.1], [s * 3.75, -4.8, -0.1], 0.07, 4)
-      slab(b, orange, [s * 2.98, -3.28, -0.1], [0.36, 0.12, 0.34], [0, 0, s * 0.49])
-    }
+    // It stands on two splayed legs that run on below the surface, because the road may bank under the gate
+    for (const s of sides)
+      loft(
+        b,
+        [
+          [-2.6, 0.3, 0.34],
+          [0, 0.24, 0.28, steel, [1, 0.8]],
+          [0.3, 0.4, 0.42, rust, [1.3, 0.9]],
+          [1.05, 0.3, 0.34, rust, [1.5, 1]],
+        ],
+        { p: [s * 3.6, -3.6, -0.02], r: [0, 0, s * 0.34] }
+      )
   })
 }
 export function powerCell(b) {
   prop(b, { seed: 67, dust: 1, k: 0, lamps: [[0, 0, 0, 1, amber, 2.2]] }, () => {
-    const n = 8,
+    const n = 6,
       P = (i, q, y) => [Math.sin((TAU * i) / n) * q, y, Math.cos((TAU * i) / n) * q]
     for (const s of sides) {
-      const at = s < 0 ? none : [PI, 0, 0] // both ends are the same turned cap
+      const at = s < 0 ? none : [PI, 0, 0] // both ends are the same heavy cap
       lathe(
         b,
         [
-          [-0.5, 0.2],
-          [-0.45, 0.31, grey],
-          [-0.33, 0.34, gun],
-          [-0.27, 0.34, yellow],
-          [-0.25, 0.2, dark],
+          [-0.52, 0],
+          [-0.52, 0.22, gun],
+          [-0.45, 0.38, grey],
+          [-0.3, 0.41, yellow],
+          [-0.24, 0.3, dark],
         ],
-        { n, r: at, wear: 0.25 }
+        { n, r: at, wear: 0.1, tone: (i, j) => [1, 1, 1.5, 1, 0.7][j] }
       )
       for (let i = 0; i < n; i++)
         lit(
           b,
-          [P(i, 0.215, s * 0.27), P(i + 1, 0.215, s * 0.27), P(i + 1, 0.28, 0), P(i, 0.28, 0)],
-          0xffa406,
-          0xffa406,
+          [P(i, 0.25, s * 0.26), P(i + 1, 0.25, s * 0.26), P(i + 1, 0.31, 0), P(i, 0.31, 0)],
+          0xff9a04,
+          0xff9a04,
           0xfff3a8,
           0xfff3a8
         )
     }
-    for (let i = 0; i < 4; i++)
-      rod(b, steel, P(i * 2 + 0.5, 0.315, -0.3), P(i * 2 + 0.5, 0.315, 0.3), 0.034, 3, 1.3)
-    can(b, dark, [0, 0.5, 0], 0.1, 0.1, none, 6)
+    for (let i = 0; i < 3; i++)
+      rod(b, steel, P(i * 2 + 0.5, 0.355, -0.3), P(i * 2 + 0.5, 0.355, 0.3), 0.06, 4, 1.4)
   })
 }
 // Builds in flat deck coordinates (x across, y over the deck, -z along the road), then lays every vertex on the
@@ -1915,7 +2003,7 @@ const up = [0, 1, 0],
     t,
   ]
 // Plated deck: seams, tyre-polished lanes, hazard edging that leans the way you drive.
-function deck(b, w, l, rows, edge, c, stripe, lean) {
+function deck(b, w, l, rows, edge, c, stripe, lean, pitch = 0.5) {
   const f = [],
     W = ((w - edge) * 2) / 3,
     H = l / rows
@@ -1933,7 +2021,7 @@ function deck(b, w, l, rows, edge, c, stripe, lean) {
         ])
       )
     }
-  const m = Math.round(l / 0.5),
+  const m = Math.round(l / pitch),
     k = l / m
   for (const s of sides)
     for (let i = 0; i < m; i++) {
@@ -1955,8 +2043,8 @@ function deck(b, w, l, rows, edge, c, stripe, lean) {
     }
   put(b, f)
 }
-function chevrons(b, w, first, step, size, c, tip) {
-  for (let k = 0; k < 3; k++)
+function chevrons(b, w, first, step, size, c, tip, n = 3) {
+  for (let k = 0; k < n; k++)
     for (const s of sides) {
       const z = first + k * step,
         P = (x, a, y) => [s * x, y, -(z + a + (1 - x / w) * size)],
@@ -1998,249 +2086,472 @@ export function jumpRamp(b, pt) {
     l,
     { seed: 71, base: -1.1, dust: 0.9, k: 0.5, lamps: [[0, 0.5, -3.5, 3.2, aqua, 0.5]] },
     () => {
-      deck(b, w, l, 6, 0.32, 0x4b5158, yellow, 0.22)
-      chevrons(b, 2.3, 0.5, 2.1, 0.95, 0x0f9fca, 0x7ff2ff)
-      put(b, [flat(-w, w, 0, 0.16, 0.03, grey, 1.3), flat(-w, w, l - 0.3, l, 0.03, orange, 0.9)])
-      lit(
-        b,
-        [
-          [-w, 0.04, -l + 0.12],
-          [w, 0.04, -l + 0.12],
-          [w, 0.04, -l],
-          [-w, 0.04, -l],
-        ],
-        ice
-      )
+      deck(b, w, l, 4, 0.46, 0x4b5158, yellow, 0.42, 1)
+      chevrons(b, 2.2, 0.75, 2.9, 1.25, 0x0f9fca, 0x7ff2ff, 2)
+      put(b, [flat(-w, w, 0, 0.26, 0.03, grey, 1.3)])
+      // A solid wedge: closed cheeks with three broad ribs, a thick lip at the top
       for (const s of sides) {
-        const x = s * (w - 0.07),
-          f = []
-        for (let i = 0; i < 4; i++) {
-          const a = (l * i) / 4,
-            d = (l * (i + 1)) / 4
+        const f = [],
+          Q = (z, y, x = 0) => [s * (w + x), y, -z],
+          F = (a, d, e, h, c, t) => f.push([[a, d, e, h], [s, 0, 0], c, t])
+        for (let i = 0; i < 3; i++) {
+          const a = (l * i) / 3,
+            d = (l * (i + 1)) / 3,
+            z = d - 0.42,
+            y = g(d) - 0.04
+          F(Q(a, 0), Q(d, 0), Q(d, g(d)), Q(a, g(a)), rust, [1.2, 1.2, 0.5, 0.6])
           f.push([
-            [
-              [s * w, 0, -a],
-              [s * w, 0, -d],
-              [s * w, -0.17, -d],
-              [s * w, Math.max(g(a), -0.17), -a],
-            ],
-            [s, 0, 0],
+            [Q(a, 0.012, 0.02), Q(d, 0.012, 0.02), Q(d, -0.13, 0.07), Q(a, -0.13, 0.07)],
+            [s * 0.9, 0.44, 0],
             grey,
-            [1.25, 1.25, 0.7, 0.7],
+            [1.6, 1.6, 0.9, 0.9],
+          ])
+          F(Q(z, -0.13, 0.1), Q(d, -0.13, 0.1), Q(d, y, 0.16), Q(z, y, 0.16), steel, [1.2, 1.2, 0.55, 0.55])
+          f.push([
+            [Q(z, -0.13, 0), Q(z, -0.13, 0.1), Q(z, y, 0.16), Q(z, y, 0)],
+            [0, 0, 1],
+            steel,
+            [1.3, 1.3, 0.6, 0.6],
           ])
         }
         put(b, f)
-        for (let i = 0; i < 2; i++)
-          rod(
-            b,
-            steel,
-            [x, g(1.4 + 2.8 * i), -1.4 - 2.8 * i],
-            [x, g(4.2 + 2.8 * i), -4.2 - 2.8 * i],
-            0.045,
-            4
-          )
-        for (let i = 1; i <= 5; i++) {
-          const z = 1.4 * i
-          rod(b, steel, [x, g(z), -z], [x, -0.1, -z], 0.05, 4, 0.7, 1.1)
-          if (i < 5) rod(b, dark, [x, g(z), -z], [x, -0.12, -z - 1.4], 0.036, 3, 1.3)
-        }
-        lit(
-          b,
-          [
-            [s * (w + 0.01), -0.13, -l + 0.8],
-            [s * (w + 0.01), -0.13, -l + 0.2],
-            [s * (w + 0.01), -0.05, -l + 0.2],
-            [s * (w + 0.01), -0.05, -l + 0.8],
-          ],
-          amber
-        )
       }
-      // Exit frame
-      rod(b, steel, [-w, -0.12, -l + 0.06], [w, -0.12, -l + 0.06], 0.06, 4)
-      rod(b, steel, [-w, g(l), -l + 0.06], [w, g(l), -l + 0.06], 0.05, 4)
-      for (const s of sides) rod(b, dark, [s * w, g(l), -l + 0.06], [0, -0.12, -l + 0.06], 0.045, 4, 1.2)
+      const lip = (y, z, Y, Z, n, c, t) => [
+        [
+          [-w, y, -z],
+          [w, y, -z],
+          [w, Y, -Z],
+          [-w, Y, -Z],
+        ],
+        n,
+        c,
+        t,
+      ]
+      put(b, [
+        lip(0.03, l - 0.5, 0.1, l - 0.34, [0, 0.9, 0.4], orange, [0.8, 0.8, 1.2, 1.2]),
+        lip(0.1, l - 0.34, 0.1, l - 0.04, up, orange, 1.3),
+        lip(0.1, l - 0.04, -0.2, l + 0.02, [0, 0.2, -1], orange, [1.2, 1.2, 0.6, 0.6]),
+        lip(-0.2, l, g(l), l, [0, 0, -1], dark, [1, 1, 0.5, 0.5]),
+      ])
+      lit(
+        b,
+        [
+          [-w + 0.3, 0.108, -l + 0.26],
+          [w - 0.3, 0.108, -l + 0.26],
+          [w - 0.3, 0.108, -l + 0.12],
+          [-w + 0.3, 0.108, -l + 0.12],
+        ],
+        ice
+      )
     }
   )
 }
 export function boostPad(b, pt) {
   const w = 2.1,
-    l = 5.2
+    l = 5.2,
+    c = 0.62
   drape(b, pt, l, { seed: 73, dust: 1, k: 0, lamps: [[0, 0.5, -2.6, 2.6, amber, 0.6]] }, () => {
-    deck(b, w, l, 8, 0.26, 0x3c3f44, orange, 0.18)
+    // A heavy plate with cut corners, set in a raised frame
+    const f = [],
+      rim = [
+        [-w + c, 0],
+        [w - c, 0],
+        [w, c],
+        [w, l / 2],
+        [w, l - c],
+        [w - c, l],
+        [-w + c, l],
+        [-w, l - c],
+        [-w, l / 2],
+        [-w, c],
+      ],
+      P = ([x, z], k, y) => [x * (1 - k / w), y, -(l / 2 + (z - l / 2) * (1 - (k * 2) / l))]
+    for (const [a, d, x, X] of [
+      [0, c, w - c, w],
+      [c, l / 2, w, w],
+      [l / 2, l - c, w, w],
+      [l - c, l, w, w - c],
+    ])
+      f.push([
+        [
+          [-x, 0.012, -a],
+          [x, 0.012, -a],
+          [X, 0.012, -d],
+          [-X, 0.012, -d],
+        ],
+        up,
+        0x34373d,
+        a < l / 2 ? [0.8, 0.8, 1, 1] : [1, 1, 1.3, 1.3],
+      ])
+    for (let i = 0; i < rim.length; i++) {
+      const a = rim[i],
+        d = rim[(i + 1) % rim.length],
+        n = [d[1] - a[1], a[0] - d[0]],
+        m = Math.hypot(...n)
+      f.push(
+        [
+          [P(a, 0, 0), P(d, 0, 0), P(d, 0.1, 0.09), P(a, 0.1, 0.09)],
+          [(n[0] / m) * 0.8, 0.6, (n[1] / m) * 0.8],
+          steel,
+          [0.7, 0.7, 1.3, 1.3],
+        ],
+        [
+          [P(a, 0.1, 0.09), P(d, 0.1, 0.09), P(d, 0.27, 0.09), P(a, 0.27, 0.09)],
+          up,
+          orange,
+          [1.25, 1.25, 0.85, 0.85],
+        ]
+      )
+      lit(
+        b,
+        [P(a, 0.27, 0.09), P(d, 0.27, 0.09), P(d, 0.36, 0.02), P(a, 0.36, 0.02)],
+        0xff9a24,
+        0xff9a24,
+        0x8a2a06,
+        0x8a2a06
+      )
+    }
+    put(b, f)
     // A single flared arrow. Three stripes 1.6 m apart used to reverse
     // brightness every frame near 160 km/h. Split the long stem so it
     // follows the banking even on the tight approaches.
     for (const side of sides) {
-      const P = (x, z, h = 0.043) => [side * x, h, -z]
+      const P = (x, z, h = 0.05) => [side * x, h, -z]
       const hot = 0xffdb54,
         amber = 0xff9322,
         red = 0xc53e0a
-      lit(b, [P(0, 0.25), P(0.65, 0.25), P(0.58, 1.61), P(0, 1.61)], red, red, amber, amber)
-      lit(b, [P(0, 1.61), P(0.58, 1.61), P(0.55, 2.6), P(0, 3.18)], amber, amber, hot, hot)
-      lit(b, [P(0, 3.18), P(1.69, 1.42), P(1.69, 2.84), P(0, 4.91)], hot, amber, amber, 0xfffa9f)
-      lit(
-        b,
-        [P(0, 4.48, 0.057), P(1.69, 2.57, 0.057), P(1.69, 2.84, 0.057), P(0, 4.91, 0.057)],
-        hot,
-        hot,
-        hot,
-        ice
-      )
+      lit(b, [P(0, 0.46, 0.03), P(0.86, 0.46, 0.03), P(0.86, 1.5, 0.03), P(0, 1.5, 0.03)], 0x120d0a)
+      lit(b, [P(0, 1.5, 0.03), P(1.74, 1.02, 0.03), P(1.74, 2.9, 0.03), P(0, 4.84, 0.03)], 0x120d0a)
+      lit(b, [P(0, 0.6), P(0.7, 0.6), P(0.7, 1.72), P(0, 1.72)], red, red, amber, amber)
+      lit(b, [P(0, 1.72), P(0.7, 1.72), P(0.7, 2.3), P(0, 2.9)], amber, amber, hot, hot)
+      lit(b, [P(0, 2.9), P(1.6, 1.28), P(1.6, 2.78), P(0, 4.62)], hot, amber, amber, 0xfffa9f)
+      lit(b, [P(0, 4.26, 0.06), P(1.6, 2.48, 0.06), P(1.6, 2.78, 0.06), P(0, 4.62, 0.06)], hot, hot, hot, ice)
     }
-    put(b, [flat(-w, w, 0, 0.12, 0.03, grey, 1.2), flat(-w, w, l - 0.12, l, 0.03, grey, 1.2)])
-    // Low side rails with a lit inner edge
-    for (const s of sides)
-      for (let i = 0; i < 2; i++) {
-        const a = (l * i) / 2,
-          d = a + l / 2,
-          x = s * (w - 0.05),
-          X = s * (w - 0.13)
-        put(b, [
-          [
-            [
-              [s * w, 0, -a],
-              [s * w, 0, -d],
-              [x, 0.09, -d],
-              [x, 0.09, -a],
-            ],
-            [s * 0.9, 0.44, 0],
-            steel,
-            1.1,
-          ],
-          [
-            [
-              [x, 0.09, -a],
-              [x, 0.09, -d],
-              [X, 0.09, -d],
-              [X, 0.09, -a],
-            ],
-            up,
-            grey,
-            1.25,
-          ],
-        ])
-        lit(
-          b,
-          [
-            [X, 0.09, -a],
-            [X, 0.09, -d],
-            [X - s * 0.05, 0.02, -d],
-            [X - s * 0.05, 0.02, -a],
-          ],
-          0xff9a24
-        )
-      }
   })
 }
-export function markerPost(b, color, height = 1.46) {
+// A lantern on a saddle that grips the rail. x runs across the road, the rail lies under y=.8
+export function markerPost(b, color, height = 1.46, free = true) {
   prop(b, { seed: 79, dust: 0.9, k: 0.8 }, () => {
     const h = height,
-      e = 0.125
-    slab(b, steel, [0, h / 2 - 0.2, 0], [0.17, h - 0.3, 0.17])
-    slab(b, grey, [0, 0.56, 0], [0.27, 0.17, 0.3]) // post and rail clamp
-    slab(b, gun, [0, h - 0.45, 0], [0.27, 0.07, 0.27])
-    slab(b, dark, [0, h - 0.03, 0], [0.29, 0.07, 0.29], [0.07, 0, 0])
-    const deep = new T.Color(color).multiplyScalar(0.5).getHex()
-    for (let i = 0; i < 4; i++)
-      b.at(none, [0, (i * PI) / 2, 0], () => {
-        // prismatic sleeve
-        lit(
-          b,
-          [
-            [-e, h - 0.42, e],
-            [e, h - 0.42, e],
-            [e, h - 0.16, e],
-            [-e, h - 0.16, e],
-          ],
-          deep,
-          deep,
-          color,
-          color
+      deep = new T.Color(color).multiplyScalar(0.42).getHex()
+    loft(
+      b,
+      [
+        ...(free
+          ? [
+              [-0.4, 0.17, 0.15],
+              [0.26, 0.17, 0.15, steel, 0.7],
+            ]
+          : []),
+        [0.3, 0.285, 0.2, free && steel, [0.7, 0.8]],
+        [0.83, 0.285, 0.2, steel, [1.1, 1.4]],
+        [0.95, 0.16, 0.14, steel, [1.6, 0.8]],
+        [h - 0.56, 0.12, 0.11, steel, [1.1, 0.7]],
+        [h - 0.47, 0.21, 0.21, gun, 1.1],
+      ],
+      { cap: false }
+    )
+    const band = (y, w, Y, W, c, d) => {
+      for (let i = 0; i < 4; i++)
+        b.at(none, [0, (i * PI) / 2, 0], () =>
+          lit(
+            b,
+            [
+              [-w, y, w],
+              [w, y, w],
+              [W, Y, W],
+              [-W, Y, W],
+            ],
+            c,
+            c,
+            d,
+            d
+          )
         )
-        lit(
-          b,
-          [
-            [-e, h - 0.15, e],
-            [e, h - 0.15, e],
-            [e, h - 0.07, e],
-            [-e, h - 0.07, e],
-          ],
-          0xf3eee0
-        )
-      })
+    }
+    band(h - 0.47, 0.175, h - 0.17, 0.215, deep, color)
+    band(h - 0.17, 0.215, h - 0.07, 0.225, 0xf3eee0, 0xfffaf0)
+    loft(b, [
+      [h - 0.07, 0.27, 0.27],
+      [h, 0.27, 0.27, gun, [1.4, 2]],
+      [h + 0.1, 0.14, 0.14, gun, [1.6, 1.6]],
+    ])
   })
 }
-// On the ice, one broad retroreflective arrow. Fault Line uses a bank of
-// suspended green lamps, Callisto a pair of separate amber paddles.
-function courseBoard(b, way, id) {
-  prop(b, { seed: 99 + id, dust: 1.4, k: 0.65 }, () => {
-    const arrow = (x, y, w, h, c, z = 0.17) => {
-      const P = (a, d) => [x + way * w * a, y + h * d, z]
-      for (const s of sides) lit(b, [P(-0.92, s), P(-0.12, s), P(0.91, 0), P(0.1, 0)], c)
-    }
-    if (id === 1) {
-      crate(b, 0x98bad6, [0, 2.33, 0], [4.2, 2.65, 0.26], none, 0.12)
-      slab(b, 0x092249, [0, 2.33, 0.14], [4, 2.44, 0.05])
-      arrow(0, 2.33, 1.7, 1.03, 0xb9fcff, 0.186)
-      for (const s of sides) {
-        slab(b, blue, [s * 1.65, 0.74, 0], [0.28, 1.2, 0.27], [0, 0, s * 0.34])
-        lamp(b, 0x24eaff, [s * 1.96, 2.33, 0.19], [0.12, 2.37, 0.11])
-        slab(b, pale, [s * 1.74, 3.66, 0], [0.73, 0.17, 0.44])
-      }
-    } else if (id === 2) {
-      crate(b, gun, [0, 2.55, 0], [5.45, 2.27, 0.28])
-      for (let i = -4; i <= 4; i++) patch(b, 0, 2.55 + i * 0.228, 0.15, 5.33, 0.19, 0x292138, 0.75)
-      for (const s of sides) {
-        arrow(s * 1.19, 2.55, 1.22, 0.88, 0x83ffd3, 0.18)
-        slab(b, 0x56369a, [s * 2.77, 2.18, 0], [0.24, 4.3, 0.32])
-        lamp(b, 0xe6a6ff, [s * 2.77, 3.96, 0], [0.27, 0.34, 0.35])
-        rod(b, steel, [s * 2.77, 2.72, -0.08], [s * 2.77, -0.3, -1.33], 0.08)
-      }
-      slab(b, grey, [0, 3.76, 0], [5.85, 0.16, 0.34])
-    } else {
-      for (const s of sides) {
-        const x = s * 1.43
-        rod(b, steel, [x, -0.5, 0], [x, 2.9, 0], 0.14, 6)
-        crate(b, 0x2c1c19, [x, 2.36, 0], [1.94, 1.94, 0.31], [0, 0, PI * 0.25], 0.06)
-        arrow(x, 2.36, 0.91, 0.75, 0xffbe37, 0.19)
-        lamp(b, warm, [x, 1.1, 0.15], [0.32, 0.17, 0.16])
-      }
-    }
-  })
-}
+// The board is an arrow itself: it says which way to go before anybody can read it. Every surface has its own paint:
+// frame, panel, light and deep side of the chevrons, lamp, how many chevrons, and its width against the widest.
+const BOARD = [
+  [grey, 0x17191d, 0xffd23c, 0xd8860a, warm, 3, 1], // sulphur and dust: amber on black
+  [0x9fb9cc, 0x0b2446, 0xc4f7ff, 0x3f9fc4, 0xbfeeff, 2, 0.71], // ice: pale blue on navy
+  [0x6b6585, 0x1d1a2b, 0xa9f3d6, 0x3a8f78, 0xd9ccff, 3, 0.92], // Ganymede: mint on slate
+  [0x8f7a62, 0x2c1c19, 0xffc65a, 0xb86a12, warm, 1, 1], // Callisto: a pair of amber paddles
+]
 export function turnSign(b, way, id = 0) {
-  if (id >= 1 && id <= 3) return courseBoard(b, way, id)
+  const [frame, panel, hi, lo, glow, count, wide] = BOARD[id] ?? BOARD[0]
+  const foot = (x, h, lean = 0) =>
+    loft(
+      b,
+      [
+        [-1, 0.34, 0.34],
+        [0.34, 0.3, 0.3, concrete, [0.8, 1.3]],
+        [0.42, 0.17, 0.17, steel, 0.6],
+        [h, 0.13, 0.13, steel, 1.1],
+      ],
+      { p: [x, -0.1, -0.3], r: [-0.05, 0, lean], cap: false }
+    )
   prop(
     b,
-    { seed: 83, dust: 2.6, k: 0.6, lamps: [-1, 1].map((s) => [s * 1.55, 3.7, 0.75, 2.6, warm, 0.9]) },
+    { seed: 83 + id, dust: 2.6, k: 0.6, lamps: [-1, 1].map((s) => [s * 1.35, 3.9, 0.85, 2.8, glow, 0.9]) },
     () => {
-      crate(b, gun, [0, 2.19, 0], [6.17, 2.34, 0.14], none, 0.03)
-      const f = []
-      for (let i = -1; i <= 1; i++) {
-        f.push(rect(i * 2.03, 2.19, 0.078, 1.98, 2.18, 0x17191d, 1 - 0.2 * rnd()))
-        const P = (x, y) => [i * 1.98 + way * x, 2.19 + y, 0.09]
+      // Flat plate with a sloping frame, from its outline. fill: triangles or quads over the corners
+      const plate = (out, Y, cx, fill) => {
+        const n = out.length,
+          k = 0.19,
+          f = [],
+          P = ([x, y], q, z) => {
+            const l = Math.hypot(x, y) || 1
+            return [cx + way * (x - (x / l) * q * 1.15), Y + y - (y / l) * q * 1.15, z]
+          }
+        const F = (g, c, q) =>
+          f.push(way > 0 ? quad(...g, c, q) : quad(...[...g].reverse(), c, [...q].reverse()))
+        for (let i = 0; i < n; i++) {
+          const a = out[i],
+            d = out[(i + 1) % n],
+            up = a[0] - d[0] > 0.05,
+            under = d[0] - a[0] > 0.05,
+            u = up ? 1.5 : under ? 0.75 : 1.05
+          F(
+            [P(a, 0, -0.14), P(d, 0, -0.14), P(d, 0, 0.08), P(a, 0, 0.08)],
+            steel,
+            under ? [0.5, 0.5, 0.8, 0.8] : [1, 1, 1.3, 1.3]
+          )
+          F([P(a, 0, 0.08), P(d, 0, 0.08), P(d, k, 0.2), P(a, k, 0.2)], frame, [u, u, u * 0.85, u * 0.85])
+        }
+        for (const g of fill) {
+          F(
+            g.map((i) => P(out[i], k, 0.15)),
+            panel,
+            g.map((i) => (out[i][1] > 0 ? 0.85 : 1.1))
+          )
+          F(
+            [...g].reverse().map((i) => P(out[i], 0, -0.14)),
+            gun,
+            g.map(() => 1)
+          )
+        }
+        put(b, f)
+      }
+      const chevron = (x, Y, h, w) => {
+        const Q = (u, v) => [way * x + way * u * w, Y + v * h, 0.19]
         for (const s of sides)
           lit(
             b,
-            [P(-0.72, s * 0.86), P(-0.02, s * 0.86), P(0.74, 0), P(0.04, 0)],
-            ...(s > 0 ? [0xffca2e, 0xffca2e] : [0xdc920a, 0xdc920a]),
-            0xffb50c,
-            0xffb50c
+            [Q(-0.62, s), Q(0.12, s), Q(0.78, 0), Q(0.04, 0)],
+            s > 0 ? hi : lo,
+            s > 0 ? hi : lo,
+            dye(hi, 0.86),
+            dye(hi, 0.86)
           )
       }
-      put(b, f)
-      scuff(b, 0, 2.19, 0.096, 6, 2.2, 16)
-      for (const s of sides) {
-        patch(b, 0, 2.19 + s * 1.12, 0.084, 6.1, 0.07, grey, 1.3)
-        rod(b, steel, [s * 2.24, -0.6, -0.12], [s * 2.24, 3.2, -0.12], 0.075, 5, 0.8, 1.1)
-        rod(b, steel, [s * 2.24, 2.7, -0.14], [s * 2.24, -0.5, -1.35], 0.05, 4, 0.7)
-        slab(b, steel, [s * 2.24, 1.45, -0.09], [0.34, 0.12, 0.1])
-        slab(b, steel, [s * 2.24, 2.95, -0.09], [0.34, 0.12, 0.1])
-        rod(b, dark, [s * 1.55, 3.3, 0], [s * 1.55, 3.62, 0.5], 0.03, 3)
-        slab(b, gun, [s * 1.55, 3.64, 0.55], [0.62, 0.08, 0.2], [0.35, 0, 0]) // hooded lamp
-        lamp(b, warm, [s * 1.55, 3.59, 0.55], [0.5, 0.02, 0.12], [0.35, 0, 0])
+      if (count === 1) {
+        for (const s of sides) {
+          plate(
+            [
+              [-1.4, 0],
+              [0, -1.4],
+              [1.4, 0],
+              [0, 1.4],
+            ],
+            2.45,
+            s * 1.43,
+            [[0, 1, 2, 3]]
+          )
+          chevron(way * s * 1.43 - 0.06, 2.45, 0.62, 0.9)
+          foot(s * 1.43, 1.6, -s * 0.05)
+          lamp(b, glow, [s * 1.43, 3.9, 0.1], [0.5, 0.13, 0.3])
+        }
+        return
       }
-      slab(b, steel, [0, 2.19, -0.1], [5.9, 0.12, 0.08])
+      plate(
+        [
+          [-3.08, -1.06],
+          [1.62, -1.3],
+          [3.08, 0.04],
+          [1.7, 1.36],
+          [-3.08, 1.08],
+          [-2.5, 0.02],
+        ].map(([x, y]) => [x * wide, y]),
+        2.3,
+        0,
+        [
+          [5, 0, 1, 2],
+          [5, 2, 3, 4],
+        ]
+      )
+      for (let i = 0; i < count; i++)
+        chevron(
+          wide * (count === 3 ? i * 1.52 - 1.72 : i * 2.2 - 1.5),
+          2.32,
+          0.86 + i * 0.03,
+          count === 3 ? wide : 1.05
+        )
+      for (const s of sides) {
+        foot(s * 1.75 * wide, 2.9)
+        loft(
+          b,
+          [
+            [0, 0.42, 0.2],
+            [0.2, 0.34, 0.32, gun, [1, 1.4]],
+          ],
+          { p: [s * 1.35 * wide, 3.62, 0.3], r: [0.25, 0, 0] }
+        )
+        lamp(b, glow, [s * 1.35 * wide, 3.6, 0.36], [0.62, 0.02, 0.36], [0.25, 0, 0])
+      }
+    }
+  )
+}
+// Sign over the road where it splits: the start gate's small brother. Left the ramp, right the way round it.
+export function forkGate(b) {
+  const N = 6,
+    X = 13.2,
+    y0 = 8.95,
+    bow = (x) => 10.35 + 0.7 * (1 - (x / X) ** 2),
+    Z = 0.62,
+    q = 0.24
+  prop(
+    b,
+    {
+      seed: 31,
+      base: -2.4,
+      dust: 5,
+      k: 0.62,
+      lamps: [-6.2, -2.6, 2.6, 6.2].map((x) => [x, 10.9, 2.2, 4.6, warm, 1.1]),
+    },
+    () => {
+      for (const s of sides)
+        b.at([s * 13.9, 0, 0], none, () => {
+          // inner face plumb at 13.1 m
+          const at = (y, w, d, c, t) => [y, w, d, c, t, s * (w - 0.8), 0]
+          loft(b, [
+            at(-3, 1.2, 1.5),
+            at(0.6, 1.2, 1.5, concrete, [0.95, 1.4]),
+            at(0.95, 1, 1.3, concrete, [1.5, 1]),
+            at(1.05, 0.86, 1.16, dark, 0.6),
+            at(2.7, 0.78, 1.05, rust, [1.1, 0.5]),
+            at(5.3, 0.64, 0.88, steel, [1.1, 0.5]),
+            at(5.36, 0.7, 0.94, dark, [0.7, 1.5]),
+            at(5.75, 0.68, 0.92, steel, [1.1, 0.5]),
+            at(5.81, 0.62, 0.84, dark, [0.5, 0.62]),
+            at(8.2, 0.56, 0.76, steel, [1.3, 0.5]),
+            at(8.55, 0.98, 1.15, rust, [0.7, 0.75]),
+            at(10.85, 0.98, 1.15, rust, [1.2, 1.55]),
+            at(11.25, 0.76, 0.92, rust, [1.6, 1.15]),
+          ])
+          b.at([s * 0.18, 0.05, 1.505], none, () => hazard(b, orange, 0, 0, 0, 2.1, 0.66, 4))
+          b.at([s * 0.18, 9.7, 1.16], none, () => scuff(b, 0, 0, 0, 1.7, 1.7, 0, rust, 4, 2.4))
+        })
+      const f = []
+      for (let i = 0; i < N; i++) {
+        const x = -X + (2 * X * i) / N,
+          w = -X + (2 * X * (i + 1)) / N,
+          y = bow(x),
+          v = bow(w),
+          t = i % 2 ? 0.84 : 1
+        f.push(
+          quad([x, y0, Z], [w, y0, Z], [w, v - q, Z], [x, y - q, Z], steel, [
+            0.5 * t,
+            0.5 * t,
+            1.05 * t,
+            1.05 * t,
+          ]),
+          quad([x, y - q, Z], [w, v - q, Z], [w, v, Z - q], [x, y, Z - q], steel, 1.6 * t),
+          quad([x, y, Z - q], [w, v, Z - q], [w, v, -Z], [x, y, -Z], dark, 1.2 * t),
+          quad([w, y0, -Z], [x, y0, -Z], [x, y, -Z], [w, v, -Z], steel, [0.55 * t, 0.55 * t, t, t]),
+          quad([x, y0, -Z], [w, y0, -Z], [w, y0, Z], [x, y0, Z], rust, 0.7 * t)
+        )
+        if (i) f.push(rect(x, (y0 + y - q) / 2, Z + 0.008, 0.1, y - q - y0, black))
+      }
+      // Two boards cut to their meaning: a block that lifts towards the ramp, and an arrow to the right
+      const mid = 1.5,
+        face = 1.12
+      for (const line of [
+        [
+          [-8.85, 5.95],
+          [-0.3, 5.85],
+          [-0.3, 10.45],
+          [-8.35, 10.65],
+        ],
+        [
+          [0.3, 5.85],
+          [7.35, 5.95],
+          [8.9, 8.25],
+          [7.35, 10.55],
+          [0.3, 10.45],
+        ],
+      ]) {
+        const cx = line.reduce((a, p) => a + p[0], 0) / line.length,
+          cy = 8.2,
+          k = 0.3,
+          n = line.length,
+          inner = line.map(([x, y]) => [
+            x + (x < cx ? k : -k) * (line.length > 4 && x > 8 ? 1.5 : 1),
+            Math.abs(y - cy) < 0.5 ? y : y + (y < cy ? k : -k),
+          ])
+        for (let i = 0; i < n; i++) {
+          const [x, y] = line[i],
+            [w, v] = line[(i + 1) % n],
+            [a, c] = inner[i],
+            [d, e] = inner[(i + 1) % n],
+            up = Math.abs(w - x) > 4 ? (w < x ? 1.7 : 0.5) : 1
+          f.push(
+            quad([x, y, 0.62], [w, v, 0.62], [w, v, face], [x, y, face], steel, up * 0.8),
+            quad([x, y, face], [w, v, face], [d, e, face + 0.1], [a, c, face + 0.1], steel, up)
+          )
+        }
+        const at = (z) => inner.map(([x, y]) => [x, y, z]),
+          g = at(face + 0.02),
+          tone = g.map((p) => (p[1] < cy ? 1.7 : 0.8))
+        f.push([[g[0], g[1], g[2], g[3]], front, black, [tone[0], tone[1], tone[2], tone[3]]])
+        if (g[4]) f.push([[g[0], g[3], g[4]], front, black, [tone[0], tone[3], tone[4]]])
+        const o = line.map(([x, y]) => [x, y, 0.62]).reverse()
+        f.push([[o[0], o[1], o[2], o[3]], [0, 0, -1], gun, 0.9])
+        if (o[4]) f.push([[o[0], o[3], o[4]], [0, 0, -1], gun, 0.9])
+      }
+      put(b, f)
+      // Paint: light at the top, deep at the bottom, like the arrows on the turn boards
+      const paint = (c, ...v) =>
+        lit(
+          b,
+          v.map(([x, y]) => [x, 8.2 + y, face + 0.05]),
+          ...v.map(([, y]) => dye(c, 0.8 + 0.22 * (y + 1.7)))
+        )
+      const blue = 0x48c8e8,
+        gold = 0xf0a21c
+      paint(blue, [-7.9, -1.62], [-4, -1.62], [-4, -0.2])
+      paint(blue, [-7.35, -0.62], [-3.35, 0.92], [-3.35, 1.7], [-7.35, 0.16])
+      paint(blue, [-3.75, 1.95], [-3.75, 0.1], [-1.05, 1.95])
+      paint(gold, [1.5, -1.62], [2.75, -1.62], [2.75, -0.45], [1.5, 0.1])
+      paint(gold, [1.5, 0.1], [2.75, -0.45], [5.1, 0.5], [5.1, 1.65])
+      paint(gold, [4.75, 2.02], [5.35, -0.45], [7.75, 0.75])
+      for (const x of [-6.2, -2.6, 2.6, 6.2])
+        (loft(
+          b,
+          [
+            [-0.14, 0.55, 0.42],
+            [0.16, 0.42, 0.3, gun, [1.5, 1]],
+          ],
+          { p: [x, 10.85, 1.35] }
+        ),
+          lit(
+            b,
+            [
+              [x - 0.42, 10.7, 1.05],
+              [x + 0.42, 10.7, 1.05],
+              [x + 0.42, 10.7, 1.65],
+              [x - 0.42, 10.7, 1.65],
+            ],
+            warm
+          ))
     }
   )
 }
