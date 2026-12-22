@@ -757,6 +757,145 @@ function curtains(at, sun, lit, shade) {
   m.userData.raw = true
   return m
 }
+// Beds of rock, drawn per pixel by height: each layer its own tone, seams and thin cracks between them
+const LAYER = 2.9,
+  layer = (x, y, z) => (y + 60 + 1.1 * sin(x * 0.031) * sin(z * 0.027)) / LAYER
+const strata = (tones) => ({
+  name: 'strata',
+  uniforms: { uBed: { value: tones.map((t) => new T.Vector3(...t)) } },
+  head: 'uniform vec3 uBed[5];\n',
+  paint: `
+  {float q=(vOn.y+60.+1.1*sin(vOn.x*.031)*sin(vOn.z*.027)+.35*(wide.g/max(mean.g,.01)-1.))/${LAYER},f=fract(q);int i=int(mod(floor(q),5.)),j=int(mod(floor(q)+1.,5.));
+  diffuseColor.rgb*=mix(uBed[i],uBed[j],smoothstep(.90,1.,f))*(1.-.30*smoothstep(.10,.0,abs(f-.37))-.22*smoothstep(.06,.0,abs(f-.68)))*(1.-.5*smoothstep(.84,.94,f)*smoothstep(1.,.95,f));}`,
+})
+// Rock faces beside the road, in ledges, with gullies and an uneven crest. rows: [side, from, to, height, metres beyond the rail, lean].
+// shade(p,n,t) gets how far up the face it is, over 1 on its back
+function flank(skin, c, ground, rows, shade) {
+  const R = 17
+  rows.forEach(([q, a, b, h, gap = 3, lean = 0.5], k) => {
+    const n = Math.round((b - a) / 2.5),
+      e = k * 7.3
+    skin.sheet(
+      n + 1,
+      R + 4,
+      (i, j_) => {
+        const j = q > 0 ? j_ : R + 3 - j_,
+          s = a + ((b - a) * i) / n,
+          way = smooth(a - 1, a + 26, s) * smooth(b + 1, b - 26, s),
+          t = min(1, j / R),
+          back = max(0, j - R),
+          foot = c.road.limit(s, q) + gap + (1 - way) * 5,
+          f = c.at(s, q * foot)
+        const H =
+            h *
+            (0.82 + 0.6 * noise(s * 0.04, e) + 0.26 * noise(s * 0.13, e + 3) + 0.1 * noise(s * 0.41, e + 5)) *
+            way,
+          y = f.y - 1 + H * t,
+          g = c.at(s, q * (foot + H * lean * t)),
+          m = layer(g.x, y, g.z),
+          d = m - floor(m),
+          ledge = (d < 0.8 ? d / 0.8 : (1 - d) / 0.2) - 0.5
+        const o = max(
+            foot - 0.3,
+            foot +
+              H * lean * (t * 0.75 + 0.25 * t * t) +
+              way *
+                smooth(0, 0.08, t) *
+                (1.9 * ledge +
+                  (3.2 * noise(s * 0.085, e) + 1.7 * noise(s * 0.24, t * 1.6 + e)) * (0.35 + 0.8 * t) +
+                  0.7 * noise(s * 0.62, y * 0.35))
+          ),
+          p = c.at(s, q * (o + [0, 1.6, 9, 24][back])),
+          low = ground.height(p.x, p.z) - 1.2
+        return [
+          p.x,
+          back > 2 ? low : back > 1 ? lerp(low, max(low, y), 0.62) : max(low, y + (back ? 0.4 : 0)),
+          p.z,
+          s / 9,
+          (H * t + back * 4) / 9,
+          t + back,
+          f.x,
+          f.z,
+        ]
+      },
+      (p, n) => shade(p, n, p[5]).map((v) => v * (0.84 + 0.3 * fbm(p[0] * 0.07 + p[2] * 0.05, p[1] * 0.11))),
+      { out: (p) => [p[0] * 2 - p[6], p[1] - 60, p[2] * 2 - p[7]] }
+    )
+  })
+}
+// Pitted blocks, half in the ground or (foot over 0) on a broad stump of layered rock: what lies under a block is not worn away with the rest.
+// Three shapes for all of them, turned and stretched. Their light is worked out per pixel, so the colours carry the normal
+function shapes(rnd, n = 3) {
+  return Array.from({ length: n }, () => {
+    const s = new Skin()
+    s.bright = []
+    body(s, [0, 0, 0], [1.25, 0.95, 1.08], {
+      seed: rnd() * 40,
+      rough: 0.15,
+      U: 30,
+      V: 44,
+      scale: 0.6,
+      pits: [...pits(rnd, 3, 0.45, 0.62, 0.3), ...pits(rnd, 20, 0.12, 0.32, 0.4)],
+      shade: (p, n, b) => {
+        s.bright.push(b)
+        return n
+      },
+    })
+    return s
+  })
+}
+function fallen(stump, cap, shape, ground, rnd, x, z, r, foot, shade) {
+  const y = ground.height(x, z) - 1.2,
+    e = rnd() * 40,
+    h = r * foot,
+    a = rnd() * TAU,
+    C = cos(a),
+    D = sin(a),
+    up = (0.9 + 0.25 * rnd()) * (rnd() < 0.5 ? -1 : 1),
+    wide = 0.9 + 0.3 * rnd(),
+    o = cap.p.length / 3,
+    Y = y + h + r * (foot ? 0.6 : 0.34)
+  if (foot)
+    stump.sheet(
+      17,
+      33,
+      (i, j) => {
+        const t = i / 16,
+          f = (-(j % 32) / 32) * TAU,
+          Y = y + t * h * 1.25,
+          m = layer(x, Y, z),
+          d = m - floor(m),
+          w =
+            r *
+            (1.42 - 0.62 * t + 0.3 * smooth(0.3, 0, t)) *
+            (1 +
+              0.08 * ((d < 0.8 ? d / 0.8 : (1 - d) / 0.2) - 0.5) +
+              0.26 * noise(cos(f) * 1.7 + e, sin(f) * 1.7 + t * 0.9) +
+              0.1 * noise(cos(f) * 5 + e, sin(f) * 5 + t * 3))
+        return [x + cos(f) * w, Y, z + sin(f) * w, (Math.round(r * 0.7) * j) / 32, (t * h) / 9, t]
+      },
+      (p, n) => shade(p, n, p[5]),
+      { wrap: true, out: (p) => [x, p[1] - r * 0.4, z] }
+    )
+  // Turned upside down it is a half turn about x as well, so that the faces keep looking outward
+  const q = up < 0 ? -1 : 1
+  for (let i = 0; i < shape.p.length; i += 3) {
+    const X = shape.p[i] * wide * r,
+      H = shape.p[i + 1] * up * r,
+      Z = shape.p[i + 2] * q * r,
+      g = shape.c[i] / wide,
+      v = shape.c[i + 1] / up,
+      w = shape.c[i + 2] * q,
+      l = 1 / hypot(g, v, w),
+      open =
+        (0.62 + 0.38 * smooth(-0.1, 0.6, (Y + H - y - 1.2) / r)) * (1 + 0.12 * shape.bright[i / 3]) * l * 0.5
+    cap.p.push(x + X * C - Z * D, Y + H, z + X * D + Z * C)
+    cap.c.push((g * C - w * D) * open + 0.5, v * open + 0.5, (g * D + w * C) * open + 0.5)
+  }
+  for (const u of shape.u) cap.u.push(u)
+  for (const k of shape.i) cap.i.push(k + o)
+  ground.stamp(x, z, r * 1.15, h + r)
+}
 // Sunlight in floating ice crystals: the ring of 22 degrees around the sun, the two mock suns beside it, a pillar, and a glow along the horizon
 function halo(sun, power = 1) {
   const h = unit(sun),
@@ -973,10 +1112,122 @@ const worlds = {
       spots.push([p.x, p.z, 0.4 + rnd() ** 5 * 7])
     }
     boulders(rock, ground, rnd, spots, (p, n, b) => glow(n, 1.1 + b))
+    // Rock faces close to the road, for the headlamps. Work lights hang on them
+    const crag = new Skin(),
+      steel = new Skin(),
+      lamps = [],
+      hang = []
+    const rows = [
+      [-1, 214, 322, 11, 3.4, 0.45],
+      [1, 352, 452, 12, 3.4, 0.45],
+      [-1, 462, 548, 10, 3.4, 0.45],
+      [1, 470, 556, 9, 3.4, 0.45],
+      [-1, 622, 724, 12, 3.4, 0.45],
+      [-1, 852, 1046, 12, 3.4, 0.45],
+      [-1, 1082, 1206, 15, 3.4, 0.4],
+      [1, 1096, 1190, 13, 3.4, 0.4],
+      [-1, 1222, 1312, 12, 3.4, 0.45],
+    ]
+    for (const [q, a, b, h] of rows)
+      for (let s = a + 30, k = 0; s < b - 24; s += 31, k++) {
+        const p = c.at(s, q * (c.road.limit(s, q) + 2.4))
+        hang.push([p.x, p.y + 4.6, p.z])
+        ground.lamp(p.x, p.z, 17)
+        bar(steel, [p.x, p.y - 0.8, p.z], [p.x, p.y + 4.7, p.z], 0.1, (n) =>
+          [0.1, 0.085, 0.07].map((v) => v * (1.3 + n[1]))
+        )
+      }
+    const warm = (p, n) => {
+      const o = [0, 0, 0]
+      for (const e of hang) {
+        const b = [e[0] - p[0], e[1] - p[1], e[2] - p[2]],
+          l = Math.sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2])
+        if (l > 30) continue
+        const k = (26 * (0.25 + 0.75 * max(0, dot(n, b) / l))) / (6 + l * l)
+        o[0] += k * 1.3
+        o[1] += k * 0.74
+        o[2] += k * 0.32
+      }
+      return o
+    }
+    flank(crag, c, ground, rows, (p, n, t) => {
+      const a = glow(n, 1.15),
+        w = warm(p, n)
+      return a.map((v, i) => v + w[i])
+    })
+    // The station in the crook of the road: four dishes that listen while the planet hides the sun. Floodlit from below
+    const [ax, ay, az] = unit([from[0], 0.42, from[2]]),
+      U = unit([-az, 0, ax]),
+      V = [ay * U[2] - az * U[1], az * U[0] - ax * U[2], ax * U[1] - ay * U[0]],
+      white = (p, n) => {
+        const l = 0.1 + 0.9 * max(0, -n[1] * 0.55 + 0.45) * exp(-max(0, p[1] - p[5]) * 0.055)
+        return [1.42 * l, 1.1 * l, 0.78 * l]
+      }
+    for (const [s, o, R, h] of c.data.dishes) {
+      const f = c.at(s, o),
+        y0 = ground.height(f.x, f.z) - 0.6,
+        C = [f.x, y0 + h, f.z],
+        on = (u, v, d) => [0, 1, 2].map((i) => C[i] + (U[i] * u + V[i] * v) * R + [ax, ay, az][i] * d * R)
+      for (const side of [1, -1])
+        steel.sheet(
+          15,
+          73,
+          (i, j) => {
+            const e = [0, 0.12, 0.16, 0.2, 0.36, 0.4, 0.44, 0.6, 0.64, 0.68, 0.82, 0.86, 0.9, 0.985, 1][i],
+              a = ((side * (j % 72)) / 72) * TAU
+            return [
+              ...on(e * cos(a), e * sin(a), 0.34 * e * e - (side > 0 ? 0.03 : 0)),
+              e,
+              (i % 3 === 2 && i < 13 ? 0.62 : 1) * (j % 6 ? 1 : 0.66) * (i === 14 ? 1.6 : 1),
+              y0,
+            ]
+          },
+          (p, n) => white(p, n).map((v, i) => v * p[4] * (side > 0 ? 0.42 + 0.75 * p[3] ** 1.5 : 0.55)),
+          { wrap: true, out: () => on(0, 0, side > 0 ? 3 : -3) }
+        )
+      for (let k = 0; k < 4; k++) {
+        const a = (k * PI) / 2 + 0.7,
+          b = on(0.82 * cos(a), 0.82 * sin(a), 0.2)
+        bar(steel, b, on(0, 0, 0.92), 0.09, (n) => white([0, b[1], 0, 0, 0, y0], n))
+      }
+      bar(steel, on(0, 0, 0.86), on(0, 0, 0.99), 0.5, (n) => white([0, C[1], 0, 0, 0, y0], n))
+      for (let k = 0; k < 4; k++) {
+        const a = (k * PI) / 2 + 0.4,
+          b = [f.x + cos(a) * R * 0.42, y0, f.z + sin(a) * R * 0.42]
+        bar(steel, b, on(0, 0, -0.05), 0.28, (n) => white([0, y0 + h * 0.4, 0, 0, 0, y0], n))
+        bar(
+          steel,
+          [b[0], y0 + h * 0.42, b[2]],
+          [f.x + cos(a + PI / 2) * R * 0.42, y0 + h * 0.42, f.z + sin(a + PI / 2) * R * 0.42],
+          0.1,
+          (n) => white([0, y0 + h * 0.4, 0, 0, 0, y0], n)
+        )
+      }
+      ground.lamp(f.x, f.z, R * 3.1)
+      lamps.push([...on(0, 0, 1.02), 1.5, 1, 0.12, 0.06])
+      for (const a of [0.3, 2.4, 4.5])
+        lamps.push([f.x + cos(a) * R * 0.8, y0 + 1, f.z + sin(a) * R * 0.8, 2.4, 1, 0.7, 0.34])
+    }
+    const gear = steel.mesh(new T.MeshBasicMaterial({ vertexColors: true, name: 'steel' }), 'steel')
+    gear.userData.raw = true
     // Outside the shadow the big moons are full. Io is a little larger than our own Moon in our sky.
     scene.add(
       ground.mesh,
       rock.mesh(stone(c), 'rock'),
+      crag.mesh(
+        stone(c, {
+          own: strata([
+            [1.05, 1, 0.95],
+            [0.62, 0.55, 0.5],
+            [1.25, 1.16, 1.05],
+            [0.8, 0.7, 0.62],
+            [0.46, 0.42, 0.4],
+          ]),
+        }),
+        'crag'
+      ),
+      gear,
+      bulbs([...lamps, ...hang.map((p) => [...p, 1.9, 1, 0.62, 0.26])]),
       discs([
         [[0.3, 0.15, 0.95], 0.95, 1.25, 1.08, 0.62],
         [[-0.12, 0.105, 0.99], 0.5, 1.05, 1.0, 0.9],
@@ -987,6 +1238,7 @@ const worlds = {
       ground,
       day: [0, 0, 0],
       dark: [0.02, 0.012, 0.01],
+      glow: [1.25, 0.72, 0.32],
       beam: 4.2,
       bend: 1 / 9000,
       dust: 700,
@@ -1138,8 +1390,8 @@ const worlds = {
   binary(scene, c, time) {
     const sun = unit([0.46, 0.56, 0.62]),
       rnd = random(5),
-      rust = daylight(sun, [1.06, 0.9, 0.8], 1.35),
-      bone = daylight(sun, [1.7, 4.6, 7.2], 1.0),
+      rust = daylight(sun, [0.9, 0.76, 0.55], 1.35),
+      bone = daylight(sun, [2.35, 2.62, 4.1], 1.0),
       [X, Y, Z, RX, RY, RZ] = c.data.lobe,
       [from, to] = c.data.bore
     const inside = (x, y, z) => ((x - X) / RX) ** 2 + ((y - Y) / RY) ** 2 + ((z - Z) / RZ) ** 2,
@@ -1176,6 +1428,24 @@ const worlds = {
     }
     const base = c.ground(X, Z),
       tilt = [(sun[0] / sun[1]) * 0.75, (sun[2] / sun[1]) * 0.75]
+    const blocks = c.data.fallen
+      .map(([s, o, r, foot = 0]) => {
+        const p = c.at(s, o)
+        return [p.x, p.z, r, foot]
+      })
+      .filter(([x, z, r, foot]) => c.project(x, z).d > r * (foot ? 1.75 : 1.6) + 12.5)
+    // How near the next block is, in its radii, on a grid of 6 m
+    const gx = c.center.x - 480,
+      gz = c.center.z - 480,
+      dusty = new Float32Array(25600).fill(9)
+    for (const [x, z, r] of blocks)
+      for (let j = -9; j <= 9; j++)
+        for (let i = -9; i <= 9; i++) {
+          const u = (((x - gx) / 6) | 0) + i,
+            v = (((z - gz) / 6) | 0) + j,
+            k = u + v * 160
+          dusty[k] = min(dusty[k], hypot(gx + u * 6 + 3 - x, gz + v * 6 + 3 - z) / r)
+        }
     const ground = land(c, {
       sun,
       material: stone(c, { tilt }),
@@ -1190,13 +1460,17 @@ const worlds = {
           8 * exp(-(((e - 0.86) / 0.14) ** 2)) * (0.7 + 0.6 * noise(x * 0.05, z * 0.05))
         )
       },
-      // Pale dust from the second body lies around the contact.
+      // Pale dust from the second body lies around the contact, and around every block of it.
       paint: (x, y, z, n) => {
+        const near = dusty[(((x - gx) / 6) | 0) + (((z - gz) / 6) | 0) * 160] ?? 9
         const e = sqrt(inside(x, y + 4, z)),
           k = (0.9 + 0.32 * fbm(x * 0.03, z * 0.03)) * (1 - 0.62 * smooth(1.12, 0.93, e)),
-          f = smooth(1.5, 0.95, e + 0.22 * fbm(x * 0.04, z * 0.04)),
+          f = max(
+            smooth(1.5, 0.95, e + 0.22 * fbm(x * 0.04, z * 0.04)),
+            near < 2.9 ? 0.8 * smooth(2.3, 1.0, near + 1.3 * fbm(x * 0.06, z * 0.06)) : 0
+          ),
           a = rust(n, 1, k),
-          b = bone(n, 1, k)
+          b = f > 0 ? bone(n, 1, k) : a
         return a.map((v, i) => lerp(v, b[i], f))
       },
     })
@@ -1305,9 +1579,9 @@ const worlds = {
         let g = 0.035
         const e = [p[0], p[1], p[2]]
         for (const h of holes) {
-          const d = hypot(e[0] - h.at[0], e[1] - h.at[1], e[2] - h.at[2]),
+          const d = Math.sqrt((e[0] - h.at[0]) ** 2 + (e[1] - h.at[1]) ** 2 + (e[2] - h.at[2]) ** 2),
             b = [h.p.x - e[0], h.p.y - e[1], h.p.z - e[2]],
-            l = hypot(...b)
+            l = Math.sqrt(dot(b, b))
           g += 0.85 * exp((-d * d) / 70) + (34 * max(0, (dot(n, b) / l) * -1)) / (30 + l * l)
         }
         const m = min(p[5] - from, to - p[5])
@@ -1316,7 +1590,7 @@ const worlds = {
         for (const q of lamps) {
           if (abs(q[0] - p[5]) > 26) continue
           const b = [q[2] - e[0], q[3] - e[1], q[4] - e[2]],
-            l = hypot(...b),
+            l = Math.sqrt(dot(b, b)),
             k = (11 * (0.25 + 0.75 * max(0, -dot(n, b) / l))) / (5 + l * l)
           w[0] += k
           w[1] += k * 0.66
@@ -1404,8 +1678,54 @@ const worlds = {
     boulders(pale, ground, rnd, near, (p, n, b) => bone(n, 1, 0.95 + b * 0.3))
     const gear = posts.mesh(new T.MeshBasicMaterial({ vertexColors: true, name: 'steel' }), 'steel')
     gear.userData.raw = true
+    // Beyond the pale body: a narrow pass through the bronze rock, then pale blocks that came down with it, each on its foot
+    const crag = new Skin(),
+      loose = new Skin(),
+      fill = (n, k) => {
+        const g = k * (0.16 * max(0, 0.75 - n[1]) + 0.05)
+        return [g, g * 0.93, g * 0.8]
+      }
+    flank(
+      crag,
+      c,
+      ground,
+      [
+        [-1, 470, 700, 16, 3.4, 0.42],
+        [1, 562, 690, 14, 3.4, 0.42],
+        [-1, 1236, 1404, 11, 3.4, 0.5],
+        [1, 1500, 1600, 10, 3.4, 0.5],
+        [-1, 1622, 1712, 12, 3.4, 0.5],
+      ],
+      (p, n, t) => rust(n, 1, t > 1 ? 1 : 0.92 + 0.5 * smooth(0.9, 1, t)).map((v, i) => v + fill(n, 0.9)[i])
+    )
+    const forms = shapes(rnd)
+    blocks.forEach(([x, z, q, foot], i) =>
+      fallen(crag, loose, forms[i % 3], ground, rnd, x, z, q, foot, (p, n, t) =>
+        rust(n, 0.55 + 0.45 * smooth(1.1, 0.8, t), 0.95).map((v, i) => v + fill(n, 1.4)[i])
+      )
+    )
     scene.add(
       ground.mesh,
+      crag.mesh(
+        stone(c, {
+          own: strata([
+            [1.12, 1.04, 0.92],
+            [0.62, 0.56, 0.5],
+            [1.32, 1.22, 1.05],
+            [0.8, 0.74, 0.66],
+            [0.42, 0.38, 0.35],
+          ]),
+        }),
+        'crag'
+      ),
+      loose.mesh(
+        rock(c, 'body', faced(sun, [2.5, 2.1, 1.55], [1.05, 0.9, 0.7], 16), {
+          options: { fog: false },
+          head: FACE,
+          body: [PALE, FACED],
+        }),
+        'rock'
+      ),
       hull,
       inner,
       well,
@@ -1443,36 +1763,49 @@ const worlds = {
   chasm(scene, c, time) {
     const sun = unit([0.55, 0.27, -0.79]),
       rnd = random(41),
-      dark = [0.05, 0.03, 0.066],
+      dark = [0.042, 0.036, 0.062],
       lit = daylight(
         sun,
-        [1.08, 0.9, 0.97],
-        4.3,
-        dark.map((x) => x * 1.6)
+        [1.1, 0.95, 0.86],
+        4.6,
+        dark.map((x) => x * 1.8)
       ),
       tilt = [(sun[0] / sun[1]) * 0.4, (sun[2] / sun[1]) * 0.4]
     // The crack as a line of [x, z, half width, normal x, normal z]. The normal points to its left: west, then north.
-    const P = c.data.crack,
-      curve = new T.CatmullRomCurve3(P.map((p) => new T.Vector3(...p))),
-      n = 170,
-      line = Array.from({ length: n + 1 }, (_, i) => {
+    const trace = (P, n) => {
+      const curve = new T.CatmullRomCurve3(P.map((p) => new T.Vector3(...p)))
+      return Array.from({ length: n + 1 }, (_, i) => {
         const p = curve.getPointAt(i / n),
           d = curve.getTangentAt(i / n),
           l = hypot(d.x, d.y)
         return [p.x, p.y, max(1, p.z), d.y / l, -d.x / l]
       })
+    }
+    const n = 170,
+      line = trace(c.data.crack, n),
+      arms = c.data.clefts.map((P) => {
+        const l = trace(P, 54),
+          X = l.map((p) => p[0]),
+          Z = l.map((p) => p[1])
+        return { l, box: [min(...X) - 52, max(...X) + 52, min(...Z) - 52, max(...Z) + 52] }
+      })
     // Metres from the lip (negative inside), the side, and how far along
-    const off = (x, z) => {
+    const from = (line, x, z) => {
+      const n = line.length - 1
       let b = 1e9,
         k = 0
-      for (let i = 0; i <= n; i += 2) {
+      const look = (i) => {
         const l = line[i],
-          d = (x - l[0]) ** 2 + (z - l[1]) ** 2
+          a = x - l[0],
+          e = z - l[1],
+          d = a * a + e * e
         if (d < b) {
           b = d
           k = i
         }
       }
+      for (let i = 0; i <= n; i += 6) look(i)
+      for (let i = max(0, k - 5), e = min(n, k + 5); i <= e; i++) look(i)
       const l = line[k],
         a = x - l[0],
         e = z - l[1],
@@ -1480,6 +1813,19 @@ const worlds = {
         u = k && k < n ? 0 : abs(a * l[4] - e * l[3])
       return [hypot(v, u) - l[2], v, k / n]
     }
+    const off = (x, z) => from(line, x, z),
+      arm = (x, z) => {
+        let b = [99, 0, 0]
+        for (let i = 0; i < 3; i++) {
+          const { l, box } = arms[i]
+          if (x > box[0] && x < box[1] && z > box[2] && z < box[3]) {
+            const o = from(l, x, z)
+            if (o[0] < b[0]) b = o
+          }
+        }
+        return b
+      },
+      lip = new Map()
     const tone = (x, z) => 0.95 + 0.3 * fbm(x * 0.03, z * 0.03)
     const ground = land(c, {
       sun,
@@ -1488,18 +1834,26 @@ const worlds = {
       // The lip across from the driver is thrown up: the left one first, the right one before the leap.
       rise: (x, z) => {
         const [o, v, k] = off(x, z),
-          far = v > 0 ? smooth(0.6, 0.45, k) : smooth(0.5, 0.6, k)
+          [a, b, e] = arm(x, z)
+        lip.set(x * 4096 + z, min(o, a))
+        const far = v > 0 ? smooth(0.6, 0.45, k) : smooth(0.5, 0.6, k)
         return (
-          (8 * fbm(x * 0.011 + 2, z * 0.011) + 2.4 * fbm(x * 0.05, z * 0.05)) * smooth(0, 40, o) +
+          (8 * fbm(x * 0.011 + 2, z * 0.011) + 2.4 * fbm(x * 0.05, z * 0.05)) * smooth(0, 40, min(o, a)) +
+          (b < 0
+            ? (9 + 5 * noise(x * 0.05, z * 0.05)) *
+              exp(-max(0, a) / 22) *
+              smooth(0, 0.14, e) *
+              smooth(1, 0.86, e)
+            : 0) +
           far * (12 + 5 * noise(x * 0.05, z * 0.05)) * exp(-max(0, o) / 38) * smooth(0, 0.12, k)
         )
       },
-      cut: (x, z) => (off(x, z)[0] < 6.4 ? 75 : 0),
+      cut: (x, z) => ((lip.get(x * 4096 + z) ?? min(off(x, z)[0], arm(x, z)[0])) < 6.4 ? 75 : 0),
       paint: (x, y, z, n) => lit([n[0] * 0.9, n[1], n[2] * 0.9], 1, tone(x, z)),
     })
     // Walls in beds of rock, lamps on both of them at two depths, black at the bottom
-    const spot = (i, q, a) => {
-        const l = line[i]
+    const spot = (i, q, a, L = line) => {
+        const l = L[i]
         return [l[0] + l[3] * q * (l[2] + a), l[1] + l[4] * q * (l[2] + a)]
       },
       lamps = []
@@ -1510,6 +1864,17 @@ const worlds = {
         [X, Z] = spot(i, q, 0)
       lamps.push([x, ground.top(X, Z) - deep, z])
     }
+    // In the arms they hang on the high side only, where the road can see them
+    const strings = arms.map(({ l }) => {
+      const o = []
+      for (let i = 4, k = 0; i < l.length - 4; i += 2, k++) {
+        const deep = k % 2 ? 1.2 : -3.4,
+          [x, z] = spot(i, -1, -0.9, l),
+          [X, Z] = spot(i, -1, 1.5, l)
+        o.push([x, ground.top(X, Z) - 4.2 - deep, z])
+      }
+      return o
+    })
     const walls = new Skin(),
       prof = [
         [13.2, 0],
@@ -1527,52 +1892,53 @@ const worlds = {
         [-7, -66],
       ],
       C = prof.length
-    walls.sheet(
-      n + 1,
-      C * 2,
-      (i, j) => {
-        const q = j < C ? 1 : -1,
-          k = j < C ? j : C * 2 - 1 - j,
-          [a, b] = prof[k],
-          l = line[i],
-          g = min(1, l[2] / 9),
-          rough =
-            k > 2
-              ? (1.7 * noise(i * 0.55 + k * 7, k * 3.1 + q * 9) + 0.7 * noise(i * 1.9, k * 5 + q)) * g
-              : 0,
-          [x, z] = spot(i, q, max(-l[2] * 0.93, a * (k > 2 ? g : 1) + rough)),
-          [X, Z] = k > 2 ? spot(i, q, 0) : [x, z]
-        return [
-          x,
-          ground.top(X, Z) + 0.1 * (k < 3) + b * (k > 2 ? 0.2 + 0.8 * g : 1),
-          z,
-          i * 0.28,
-          (k < 4 ? (j < C ? -a : a) : b) / 14,
-          l[3] * q,
-          -b,
-          l[4] * q,
-        ]
-      },
-      (p, m) => {
-        const [x, y, z, , , nx, deep, nz] = p
-        if (deep < 0.3) return lit(m, 1, tone(x, z))
-        const s = lit(m, smooth(5, 1, deep) * (nx * sun[0] + nz * sun[2] < 0 ? 1 : 0)),
-          k = 0.9 + 0.35 * noise(x * 0.3 + z * 0.3, deep * 0.6),
-          o = s.map((x) => x * 0.5)
-        for (const e of lamps) {
-          const b = [e[0] - x, e[1] - y, e[2] - z],
-            l = hypot(...b)
-          if (l > 36) continue
-          const g = (k * 105 * (0.22 + 0.78 * max(0, dot(m, b) / l))) / (9 + l * l)
-          o[0] += g * 1.25
-          o[1] += g * 0.6
-          o[2] += g * 0.17
-        }
-        const f = smooth(23, 3, deep) ** 1.4
-        return o.map((x) => x * f)
-      },
-      { out: (p) => [p[0] + p[5] * 40, p[1] - 40, p[2] + p[7] * 40] }
-    )
+    for (const [L, shine] of [[line, lamps], ...arms.map((a, i) => [a.l, strings[i]])])
+      walls.sheet(
+        L.length,
+        C * 2,
+        (i, j) => {
+          const q = j < C ? 1 : -1,
+            k = j < C ? j : C * 2 - 1 - j,
+            [a, b] = prof[k],
+            l = L[i],
+            g = min(1, l[2] / 9),
+            rough =
+              k > 2
+                ? (1.7 * noise(i * 0.55 + k * 7, k * 3.1 + q * 9) + 0.7 * noise(i * 1.9, k * 5 + q)) * g
+                : 0,
+            [x, z] = spot(i, q, max(-l[2] * 0.93, a * (k > 2 ? g : 1) + rough), L),
+            [X, Z] = k > 2 ? spot(i, q, 0, L) : [x, z]
+          return [
+            x,
+            ground.top(X, Z) + 0.1 * (k < 3) + b * (k > 2 ? 0.2 + 0.8 * g : 1),
+            z,
+            i * 0.28,
+            (k < 4 ? (j < C ? -a : a) : b) / 14,
+            l[3] * q,
+            -b,
+            l[4] * q,
+          ]
+        },
+        (p, m) => {
+          const [x, y, z, , , nx, deep, nz] = p
+          if (deep < 0.3) return lit(m, 1, tone(x, z))
+          const s = lit(m, smooth(5, 1, deep) * (nx * sun[0] + nz * sun[2] < 0 ? 1 : 0)),
+            k = 0.9 + 0.35 * noise(x * 0.3 + z * 0.3, deep * 0.6),
+            o = s.map((x) => x * 0.5)
+          for (const e of shine) {
+            const b = [e[0] - x, e[1] - y, e[2] - z],
+              l = Math.sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2])
+            if (l > 36) continue
+            const g = (k * 105 * (0.22 + 0.78 * max(0, dot(m, b) / l))) / (9 + l * l)
+            o[0] += g * 1.25
+            o[1] += g * 0.6
+            o[2] += g * 0.17
+          }
+          const f = smooth(23, 3, deep) ** 1.4
+          return o.map((x) => x * f)
+        },
+        { out: (p) => [p[0] + p[5] * 40, p[1] - 40, p[2] + p[7] * 40] }
+      )
     const rockWall = walls.mesh(stone(c, { tilt, options: { side: T.DoubleSide } }), 'crack')
     rockWall.userData.own = true
     const slab = new Skin(),
@@ -1675,11 +2041,98 @@ const worlds = {
       for (const h of [0.29, 0.57, 0.86]) tips.push([...at(k, h), 1.3, 1, 0.62, 0.22])
     }
     tips.push([fx, y0 + 37, fz, 2.6, 1, 0.16, 0.08])
+    // The belt on its trestles, high over the road, and the heap under its far end
+    const [A, B] = c.data.belt,
+      mid = c.project((A[0] + B[0]) / 2, (A[2] + B[2]) / 2),
+      Y = c.at(mid.s).y,
+      L = hypot(B[0] - A[0], B[2] - A[2]),
+      wx = (-(B[2] - A[2]) / L) * 2.1,
+      wz = ((B[0] - A[0]) / L) * 2.1,
+      run = (f, q, h) => [
+        lerp(A[0], B[0], f) + wx * q,
+        Y + lerp(A[1], B[1], f) + h,
+        lerp(A[2], B[2], f) + wz * q,
+      ],
+      K = 26
+    for (let i = 0; i < K; i++) {
+      const f = i / K,
+        g = (i + 1) / K
+      for (const q of [-1, 1]) {
+        for (const h of [0, 3.4]) bar(steel, run(f, q, h), run(g, q, h), 0.17, iron)
+        bar(steel, run(f, q, 0), run(f, q, 3.4), 0.1, iron)
+        bar(steel, run(i % 2 ? f : g, q, 0), run(i % 2 ? g : f, q, 3.4), 0.08, iron)
+      }
+      bar(steel, run(f, -1, 3.4), run(f, 1, 3.4), 0.08, iron)
+      if (i % 2) tips.push([...run(f, 0, -0.35), 1.7, 1, 0.66, 0.3])
+    }
+    slab.sheet(
+      2,
+      6,
+      (i, j) => [
+        ...run(i, [-0.8, -0.8, 0.8, 0.8, -0.8, -0.8][j], [0.1, 0.7, 0.7, 0.1, 0.1, 0.1][j]),
+        (i * L) / 6,
+        j * 0.4,
+      ],
+      (p, m) => iron(m).map((x, i) => x * [0.26, 0.3, 0.32][i]),
+      { out: (p) => run(clamp((p[0] - A[0]) / (B[0] - A[0])), 0, 0.4) }
+    )
+    for (const f of [0.06, 0.24, 0.72, 0.9]) {
+      const legs = [-1, 1].map((q) => {
+          const a = run(f, q, 0),
+            x = a[0] + wx * q * 1.1,
+            z = a[2] + wz * q * 1.1
+          return [a, [x, ground.height(x, z) - 0.6, z]]
+        }),
+        n = max(2, Math.round((legs[0][0][1] - legs[0][1][1]) / 6)),
+        pt = (q, t) => legs[q][0].map((v, i) => lerp(v, legs[q][1][i], t))
+      for (const q of [0, 1]) {
+        bar(steel, ...legs[q], 0.24, iron)
+        for (let i = 0; i < n; i++) {
+          bar(steel, pt(q, i / n), pt(1 - q, (i + 1) / n), 0.09, iron)
+          bar(steel, pt(0, (i + 1) / n), pt(1, (i + 1) / n), 0.09, iron)
+        }
+      }
+    }
+    const heap = new Skin(),
+      [hx, , hz] = run(1, 0, 0),
+      hy = ground.height(hx, hz) - 2,
+      top = min(Y + B[1] - 3, hy + 25)
+    heap.sheet(
+      18,
+      49,
+      (i, j) => {
+        const f = (-(j % 48) / 48) * TAU,
+          t = i / 17,
+          r =
+            (top - hy) *
+            1.22 *
+            t *
+            (1 + 0.1 * noise(cos(f) * 2, sin(f) * 2) + 0.05 * noise(cos(f) * 7, sin(f) * 7))
+        return [
+          hx + cos(f) * r,
+          top - (top - hy) * (t - 0.05 * exp(-t * 9)) + 0.5 * noise(cos(f) * 9 + t * 6, sin(f) * 9),
+          hz + sin(f) * r,
+          (j / 48) * 12,
+          t * 4,
+          t,
+        ]
+      },
+      (p, m) => {
+        const g = 0.42 * exp(-hypot(p[0] - hx, p[2] - hz) / 16) * max(0, m[1])
+        return lit(m, 1, 1).map((v, i) => v * [1.55, 0.92, 0.62][i] + g * [1.3, 0.8, 0.35][i])
+      },
+      { wrap: true, out: () => [hx, hy - 6, hz] }
+    )
+    ground.stamp(hx, hz, (top - hy) * 1.0, (top - hy) * 0.75)
+    for (const o of [-5, 5]) {
+      const p = c.at(mid.s, o)
+      ground.lamp(p.x, p.z, 15)
+    }
     const blocks = new Skin(),
       spots = []
     for (let k = 0; k < 420; k++) {
       const p = c.at(rnd() * c.len, (rnd() < 0.5 ? -1 : 1) * (15 + rnd() ** 1.9 * 75))
-      if (off(p.x, p.z)[0] > 9 && hypot(p.x - fx, p.z - fz) > 13)
+      if (min(off(p.x, p.z)[0], arm(p.x, p.z)[0]) > 9 && hypot(p.x - fx, p.z - fz) > 13)
         spots.push([p.x, p.z, 0.35 + rnd() ** 5 * 7])
     }
     boulders(blocks, ground, rnd, spots, (p, n, b) => lit(n, 1, 0.62 + b * 0.2))
@@ -1690,14 +2143,40 @@ const worlds = {
       m.userData.raw = true
       scene.add(m)
     }
+    // One rock face close to the road, where it turns back towards the start
+    const crag = new Skin()
+    flank(
+      crag,
+      c,
+      ground,
+      [
+        [1, 1256, 1424, 12, 3.4, 0.45],
+        [-1, 560, 676, 8, 3.4, 0.5],
+      ],
+      (p, m, t) => lit(m, 1, t > 1 ? 1 : 1 + 0.4 * smooth(0.9, 1, t))
+    )
     scene.add(
       ground.mesh,
       rockWall,
+      heap.mesh(stone(c, { tilt }), 'heap'),
+      crag.mesh(
+        stone(c, {
+          tilt,
+          own: strata([
+            [1.05, 1.0, 0.96],
+            [0.66, 0.52, 0.44],
+            [1.25, 1.16, 1.08],
+            [0.86, 0.62, 0.48],
+            [0.5, 0.46, 0.46],
+          ]),
+        }),
+        'crag'
+      ),
       blocks.mesh(stone(c, { tilt }), 'rock'),
       star(sun),
-      bulbs([...tips, ...lamps.map((l) => [...l, 2.2, 1, 0.56, 0.2])])
+      bulbs([...tips, ...[...lamps, ...strings.flat()].map((l) => [...l, 2.2, 1, 0.56, 0.2])])
     )
-    return { ground, day: [1.12, 0.98, 1.16], dark, sun, glow: [1.5, 0.8, 0.28], beam: 1.6, bend: 1 / 5200 }
+    return { ground, day: [1.14, 1.02, 0.98], dark, sun, glow: [1.5, 0.8, 0.28], beam: 1.6, bend: 1 / 5200 }
   },
 
   // Adrastea: ivory ground, shade warmed by Jupiter, and the ring from horizon to horizon. A slalom between blocks bigger than the road.

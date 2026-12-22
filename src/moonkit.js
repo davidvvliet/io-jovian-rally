@@ -71,7 +71,9 @@ export class Skin {
           y = uz * vx - ux * vz,
           z = ux * vy - uy * vx,
           o = out(p),
-          l = (x * (p[0] - o[0]) + y * (p[1] - o[1]) + z * (p[2] - o[2]) < 0 ? -1 : 1) / (hypot(x, y, z) || 1)
+          l =
+            (x * (p[0] - o[0]) + y * (p[1] - o[1]) + z * (p[2] - o[2]) < 0 ? -1 : 1) /
+            (Math.sqrt(x * x + y * y + z * z) || 1)
         n[0] = x * l
         n[1] = y * l
         n[2] = z * l
@@ -242,7 +244,8 @@ export function body(
 ) {
   const bright = new Float32Array((U + 1) * (V + 1)),
     C = cos(spin),
-    S = sin(spin)
+    S = sin(spin),
+    edge = pits.map((p) => (p[1] * 2.2 < PI ? cos(p[1] * 2.2) : -2)) // beyond its edge a crater changes nothing
   skin.sheet(
     U + 1,
     V + 1,
@@ -256,7 +259,9 @@ export function body(
             (fbm(q[0] * 1.6 + seed, q[1] * 1.6 + q[2] * 2.2 + seed) * 1.3 +
               0.34 * fbm(q[0] * 4.6 + q[2] * 3, q[1] * 4.6 + seed)),
         b = 0
-      for (const [d, w, h] of pits) {
+      for (let o = 0; o < pits.length; o++) {
+        const [d, w, h] = pits[o]
+        if (q[0] * d[0] + q[1] * d[1] + q[2] * d[2] < edge[o]) continue
         const e = Math.acos(clamp(dot(q, d), -1, 1)) / w
         if (e < 2.2) {
           k += h * (e < 1 ? -((1 - e * e) ** 1.4) + 0.2 * smooth(0.7, 1, e) : 0.2 * exp(-(e - 1) * 4.6))

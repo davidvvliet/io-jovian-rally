@@ -33,7 +33,7 @@ const LAND = {
   Amalthea: ['Red rock', 164, 74, 48],
   Thebe: ['Rust dust', 172, 94, 64],
   Himalia: ['Banded sandstone', 204, 138, 78],
-  Themisto: ['Rust and pale stone', 184, 96, 60],
+  Themisto: ['Bronze and pale stone', 150, 120, 74],
   Leda: ['Dusky slate', 128, 114, 134],
   Ersa: ['Silver dust', 158, 152, 138],
   Dia: ['Blue slate', 106, 122, 152],
