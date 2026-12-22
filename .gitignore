@@ -2,3 +2,6 @@ node_modules/
 dist/
 playtest.html
 .DS_Store
+
+# Copies made by file syncing
+* [0-9].*

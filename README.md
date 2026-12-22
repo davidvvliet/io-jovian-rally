@@ -13,6 +13,10 @@ Io is a browser kart racer that aims to look and drive like a big-budget console
 
 ## Play it
 
+**[Play in your browser](https://davidvvliet.github.io/io-jovian-rally/)**. Nothing to install. It works best on a computer in a current version of Chrome with hardware acceleration switched on. The page always has the newest version from this repository, and your progress is saved in your own browser.
+
+### Build it yourself
+
 You need Node.js 22 or later.
 
 ```sh
