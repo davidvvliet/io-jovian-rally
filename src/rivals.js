@@ -30,6 +30,7 @@ import { GUIDE_ANGLE, impactStrength, retention } from './roads.js'
 import { clamp, lerp, random, TAU } from './mesh.js'
 import { wedge } from './meteor.js'
 import { FLOOR, FUNNEL } from './eruption.js'
+import { SLOT } from './kit.js'
 
 // Numbers shared with the player's kart mirror src/physics.js. Metres, seconds, radians.
 // After a change there: update these, then run lab/rivals/field.mjs and retune LEVELS.
@@ -283,6 +284,28 @@ const LANE = 3.05 // side by side spacing
 // rate: change per second. The rest is extra effort: off the line, in one-lap races, and fading over the first half.
 const BAND = { launch: 0.35, rate: 0.035, sprint: 0.07, early: 0.08 }
 const PACE = 33 // m/s: what a second of standing still costs
+// Skill moves, the numbers of moves.js: what a surge adds, how fast it fades, and what each move is worth. MOVED: share of the chances they take
+const SURGE = { cap: 7, push: 22, fade: 0.7, small: 0.4, big: 0.8, land: 1.15, shot: 1.5, draft: 1 }
+const MOVED = { easy: 0, medium: 0, hard: 0.45, expert: 0.7 }
+// What the moves are worth to a player beyond that, as effort: over several laps, in a sprint. Only what they may do at most,
+// those who are far ahead ease off as before. Rookie and Sport go by a player who knows no moves.
+const LIFT = { easy: [0, 0], medium: [0.03, 0.03], hard: [0.18, 0.12], expert: [0.25, 0.21] }
+// A duel, one rival: he starts at base and learns slowly how fast his opponent is, between lo and hi, to be about so many metres behind (back).
+// day: he has good and bad days, up to so many metres either way, so that no course decides a duel beforehand.
+// pull: effort per metre at once, learn: per metre and second, rate: the most it changes per second
+const DUEL = {
+  easy: { base: 0.45, lo: -0.5, hi: 0.75, back: 11 },
+  medium: { base: 0.6, lo: 0, hi: 0.9, back: 5 },
+  hard: { base: 0.75, lo: 0.4, hi: 1.05, back: -2 },
+  expert: { base: 0.86, lo: 0.7, hi: 1.15, back: -4 },
+  day: 24,
+  pull: 0.012,
+  learn: 0.002,
+  rate: 0.07,
+}
+// On Rookie and Sport the last two rivals stay in reach of a player who keeps driving, however slowly.
+// from: metres ahead of him at which they let up. pull: effort per metre beyond. lo: how far.
+const COMPANY = { from: 25, pull: 0.02, lo: -1.2 }
 const ROOM = 3.2 // m between the middles of two karts in the air
 const SHOT = 0.13 // heading of the camera in Io's leap, as in view.js
 // Hunting. end: metres before the flag in which a saved bank is spent. tow: how close behind to use the slipstream.
@@ -321,7 +344,7 @@ function relax(g, d, lo, hi, w, c, sweeps, from = 0, n = g.n) {
         for (let i = 0; i < N; i++) {
           const a = (i + N - 1) % N,
             b = (i + 1) % N
-          W[i] = w[i] * clamp((2 * h) / Math.hypot(px[b] - px[a], pz[b] - pz[a]), 0.7, 3) ** 3
+          W[i] = w[i] * clamp((2 * h) / Math.hypot(px[b] - px[a] + 2 * g.step, pz[b] - pz[a]), 0.7, 3) ** 3
         }
       const j = (from + (k & 1 ? n - 1 - q : q) + N) % N,
         a = (j + N - 1) % N,
@@ -344,10 +367,21 @@ function relax(g, d, lo, hi, w, c, sweeps, from = 0, n = g.n) {
 }
 function strip(course, n) {
   const f = () => new Float64Array(n),
-    g = { n, h: course.len / n, X: f(), Z: f(), U: f(), V: f(), px: f(), pz: f(), W: f() }
+    g = {
+      n,
+      h: course.len / n,
+      step: (course.turn ?? 0) / n,
+      X: f(),
+      Z: f(),
+      U: f(),
+      V: f(),
+      px: f(),
+      pz: f(),
+      W: f(),
+    }
   for (let i = 0; i < n; i++) {
     const p = course.at(i * g.h)
-    g.X[i] = p.x
+    g.X[i] = p.x - i * g.step
     g.Z[i] = p.z
     g.U[i] = Math.cos(p.a)
     g.V[i] = Math.sin(p.a)
@@ -424,9 +458,9 @@ export function racingLine(course, T = TUNE) {
         b = (i + 1) % N,
         x = X(i),
         z = Z(i)
-      const ux = x - X(a),
+      const ux = x - X(a) + g.step,
         uz = z - Z(a),
-        vx = X(b) - x,
+        vx = X(b) - x + g.step,
         vz = Z(b) - z,
         p = Math.hypot(ux, uz),
         q = Math.hypot(vx, vz)
@@ -435,7 +469,7 @@ export function racingLine(course, T = TUNE) {
     }
     for (let i = 0; i < N; i++) K[i] = (raw[(i + N - 1) % N] + 2 * raw[i] + raw[(i + 1) % N]) / 4
     for (let i = 0; i < N; i++) {
-      ds[i] = Math.hypot(X((i + 1) % N) - X(i), Z((i + 1) % N) - Z(i))
+      ds[i] = Math.hypot(X((i + 1) % N) - X(i) + g.step, Z((i + 1) % N) - Z(i))
     }
     for (let i = 0; i < N; i++) {
       V[i] = air[i] ? Math.min(70, Math.sqrt(24 / (Math.abs(K[i]) + 1e-5))) : ceiling(Math.abs(K[i]), fall[i])
@@ -478,6 +512,7 @@ export function racingLine(course, T = TUNE) {
   function flight(j, v) {
     let s = j.s + T.rampAt + T.rampLong,
       y = course.at(s, j.x).y + T.rampLong * T.rampAngle
+    const G = pull(course, T) * (course.weight?.(v * Math.sin(course.at(s).a)) ?? 1)
     let vy =
       Math.max(3, v * T.rampAngle) +
       clamp(((course.at(s + 2, j.x).y - course.at(s, j.x).y) / 2) * v, -2.1, 2.1)
@@ -656,6 +691,8 @@ class Car {
     this.id = id
     this.driver = who
     this.name = who ? who.name : 'Player'
+    Object.assign(this, SLOT)
+    this.cut = this.surge = this.tug = 0 // power-ups and skill moves, see kit.js and moves.js
     this.s = this.side = this.x = this.y = this.z = this.a = this.speed = 0
     this.lap = 1
     this.boost = this.air = this.drift = this.steer = 0
@@ -806,7 +843,9 @@ export class Rivals {
       c.shift = c.goal = c.side - o.d
       ;[c.lo, c.hi] = this.span(c)
       c.follow = 99
-      c.forked = -9
+      c.forked = c.risk = -9
+      c.form = 0
+      c.day = cars.length === 1 ? rand() + rand() - 1 : 0
       c.launch = rand() < c.driver.start * this.level.skill
       if (c.launch) c.react = 0
       c.save = 2 + 7 * rand()
@@ -862,9 +901,9 @@ export class Rivals {
     for (let k = -4; k <= 4; k++) {
       const i = (c.node + k + N) % N,
         j = (i + 1) % N,
-        dx = X[j] - X[i],
+        dx = this.course.dx(X[j] - X[i]),
         dz = Z[j] - Z[i],
-        ex = c.x - X[i],
+        ex = this.course.dx(c.x - X[i]),
         ez = c.z - Z[i]
       const u = clamp((ex * dx + ez * dz) / (dx * dx + dz * dz)),
         d = (ex - u * dx) ** 2 + (ez - u * dz) ** 2
@@ -879,7 +918,8 @@ export class Rivals {
     c.node = idx
     c.road = a
     c.side =
-      (c.x - X[idx] - t * (X[j] - X[idx])) * Math.cos(a) + (c.z - Z[idx] - t * (Z[j] - Z[idx])) * Math.sin(a)
+      (this.course.dx(c.x - X[idx]) - t * this.course.dx(X[j] - X[idx])) * Math.cos(a) +
+      (c.z - Z[idx] - t * (Z[j] - Z[idx])) * Math.sin(a)
     c.s += near((idx + t) * h - c.s, this.course.len)
   }
 
@@ -941,6 +981,7 @@ export class Rivals {
       return
     }
     m.ghost = 0
+    m.moves = p.surge !== undefined
     const d = near(p.s - m.s, len)
     if (!this.seen) {
       m.s += d
@@ -964,6 +1005,7 @@ export class Rivals {
     if (this.tick % 6 === 1) m.wasQ = p.leap?.q
     m.fly = p.air > 0.3 && !p.crest ? 1 : 0
     m.wide = clamp(m.wide + (p.leap?.fly && this.er.touch - p.leap.t > 1.4 * p.speed ? 1.44 : -2.16) * dt)
+    if (this.cars.length === 1 && this.course.road.gate(p.s)) m.cut = this.course.road.lane(p.s, p.side) // the way he took, see think
     // Facing does not count, only travel: a spin is not a wrong way.
     const rate = d / dt
     this.reverse = this.clock < 0 ? 0 : clamp(this.reverse + (rate < -3 ? dt : rate > 2 ? -3 * dt : 0), 0, 1)
@@ -1053,7 +1095,8 @@ export class Rivals {
 
   // Tactics, ten times a second: corners, traffic, draft and how hard to try.
   think(c, dt) {
-    const { driver: w, s } = c,
+    const { course } = this,
+      { driver: w, s } = c,
       L = this.level,
       T = this.tune,
       len = this.course.len,
@@ -1087,6 +1130,19 @@ export class Rivals {
         if (c.forked !== lap) {
           c.forked = lap
           c.dare = rand() < clamp((w.push - 0.1) * 0.8) ? 1 : 0
+        }
+        const lead = this.me.s - s,
+          R = course.road
+        if (this.cars.length === 1 && !this.me.ghost && d > (c.dare ? 22 : 68) && lead > -2)
+          c.dare = (lead < d + 15 + R.island[0] - R.fork.from ? this.me.side > 2 : this.me.cut) ? 0 : 1
+        // A lane that floods: he stays out if it will be shut when he gets there. A reckless one now and then does not look, a rookie leaves it alone.
+        if (R.fork.shut) {
+          if (c.risk !== lap) {
+            c.risk = lap
+            c.bold = rand() < clamp(w.push - 0.5) * 0.3
+          }
+          if (L === LEVELS[0] || (d > 22 && !c.bold && R.fork.shut(this.clock + d / Math.max(20, v))))
+            c.dare = 0
         }
         first = !c.dare || (!!this.er && lap >= this.laps - 1)
         fork = !first && d < 70
@@ -1208,6 +1264,7 @@ export class Rivals {
         }
     }
     if (this.er?.on) this.dodge(c, left, right)
+    this.kit?.think(c, left, right)
     // Everyone has a plan for the next while: attack, sit in, or save it for later.
     if (rand() < 0.012) {
       c.mood = (rand() - 0.5) * 0.12
@@ -1219,6 +1276,7 @@ export class Rivals {
     const early = lead.ghost ? 0 : BAND.early * clamp(1 - (2 * lead.s) / (this.laps * len))
     let x = L.base + early + c.mood + (this.laps > 1 ? 0 : BAND.sprint),
       most = L.hi + early,
+      least = L.lo,
       quick = BAND.rate,
       ease = L.ease
     if (!lead.ghost && !lead.finished) {
@@ -1229,6 +1287,17 @@ export class Rivals {
       x += L.wake * clamp((lead.lost - L.grace) / 12)
       x -= over * L.pull + Math.max(0, over - 40) * L.wait + Math.min(0, over + 20) * L.chase
       ease *= clamp(over / 40, 1, 2) // faster the further they are out of reach
+      if (
+        L.grace < 99 &&
+        this.cars.length > 2 &&
+        c.place - (lead.place < c.place ? 1 : 0) > this.cars.length - 2
+      ) {
+        const far = ahead - COMPANY.from - PACE * Math.max(0, lead.lost - L.grace)
+        if (far > 0) {
+          x -= far * COMPANY.pull
+          least = Math.min(least, COMPANY.lo)
+        }
+      }
       // The hunters sit a few lengths behind a leading player, and on the last lap they go for the pass.
       // Rookies abandon the chase when the diversion closes the road.
       if (c.hunt && ahead < 4 && lead.place <= HUNT.place && !(L === LEVELS[0] && this.er?.shut)) {
@@ -1241,7 +1310,17 @@ export class Rivals {
         quick = HUNT.rate
       }
     }
-    const aim = clamp(x, L.lo, most)
+    if (this.cars.length === 1 && !lead.ghost && !lead.finished) {
+      const D = DUEL[L.name],
+        gap = s - lead.s + D.back + DUEL.day * c.day - PACE * Math.max(0, lead.lost - 2) // he does not wait for somebody who stands still
+      c.form = clamp(c.form - gap * DUEL.learn * dt, D.lo - D.base, D.hi - D.base)
+      x = D.base + c.form + 0.5 * c.mood - gap * DUEL.pull
+      least = D.lo
+      most = D.hi
+      quick = ease = DUEL.rate
+    }
+    const lift = this.me.moves && this.cars.length > 1 ? LIFT[L.name][this.laps > 1 ? 0 : 1] : 0,
+      aim = clamp(x + lift, least, most + lift)
     this.push(c, toward(c.effort, aim, (aim < c.effort ? Math.max(quick, ease) : quick) * dt))
     // A full bank is spent on a clear straight, and for a reason: to answer a pass, to get by, or to stay ahead.
     // Patience runs out in the end.
@@ -1473,10 +1552,16 @@ export class Rivals {
     let v = Math.sqrt(c.vx * c.vx + c.vz * c.vz)
     const go = v > 1 ? Math.atan2(c.vx, -c.vz) : c.a // direction of travel, the nose may differ
     const road = course.road,
-      rub = road.rub(c.s, c.side),
+      rub = road.rub(c.s, c.side, this.clock, true),
       [left, right] = this.span(c),
-      drop = (this.F[c.node] * v * v) / (16 * this.g)
-    c.load = lerp(c.load, clamp(T.crest[0] - T.crest[1] * drop, 0.35, 1), 0.24)
+      heavy = course.weight ? course.weight(c.vx) : 1,
+      g = this.g * heavy,
+      drop = (this.F[c.node] * v * v) / (16 * g)
+    c.load = lerp(
+      c.load,
+      clamp(T.crest[0] - T.crest[1] * drop, 0.35, 1) * (course.weight ? 0.3 + 0.7 * heavy : 1),
+      0.24
+    )
     const mu =
       Math.max(8, lateral(T, v, c.load, Math.abs(c.drift))) *
       (c.fly ? T.airborne : 1 - (1 - T.shoulderGrip) * rub)
@@ -1520,6 +1605,7 @@ export class Rivals {
         // full charge: cash it in
         const b = T.turbo
         if (!c.finished && c.charge >= b[0]) this.turbo(c, c.charge > b[2] ? b[3] : b[1])
+        if (!c.finished && c.charge >= b[0]) this.moved(c, c.charge > 0.94 ? SURGE.big : SURGE.small)
         c.slide = 0
         c.rest = 0.4
       }
@@ -1545,10 +1631,11 @@ export class Rivals {
       cos = Math.cos(go),
       R = c.tyre
     const draft = c.draft > 0.4 ? c.draft : 0
-    const top =
-      c.boost > 0
+    const top = c.burn
+      ? 53
+      : c.boost > 0
         ? T.boostTop * Math.min(1, (0.4 + 0.6 * c.power) * own)
-        : (T.top + draft * T.draftTop) * Math.min(1, own * c.power) * cruise
+        : (T.top + draft * T.draftTop) * Math.min(1, own * c.power) * cruise + SURGE.cap * c.surge
     let F
     if (c.fly) F = c.boost > 0 ? T.boostAccel * 0.61 * (1 - (v / top) ** 2) : 0
     else {
@@ -1556,9 +1643,10 @@ export class Rivals {
       else if (v > top) F = -T.bleed * (v - top)
       else
         F =
-          (T.accel + draft * T.draftAccel + (c.boost > 0 ? T.boostAccel : 0)) *
+          (T.accel + draft * T.draftAccel + (c.boost > 0 ? T.boostAccel : 0) + SURGE.push * c.surge) *
           (1 - (v / top) ** 2) *
           (v > limit - 0.3 ? 0.35 : 1)
+      if (c.stun) F = Math.min(F, -6)
       F -= T.shoulderDrag * rub * v
       F -=
         lerp(T.drag, T.slideDrag, Math.abs(c.drift)) *
@@ -1577,7 +1665,7 @@ export class Rivals {
     this.locate(c)
     const wall =
       (this.er && this.er.wall(c, 0)) ||
-      road.wall(c.s, c.side, c.fly ? c.y + (c.vy - this.g * dt) * dt - this.height(c) : 0)
+      road.wall(c.s, c.side, c.fly ? c.y + (c.vy - g * dt) * dt - this.height(c) : 0)
     if (wall) {
       // the energy rail turns momentum back, as it does for the player
       const q = Math.sign(wall.over),
@@ -1608,6 +1696,12 @@ export class Rivals {
         c.railed = 0.5
       }
     }
+    if (c.draft > 0.4) c.tug += dt
+    else if (c.tug) {
+      if (c.tug > SURGE.draft && v > 28) this.moved(c, SURGE.shot)
+      c.tug = 0
+    }
+    c.surge = Math.max(0, c.surge - dt / SURGE.fade)
     c.railed -= dt
     c.boost = Math.max(0, c.boost - dt)
 
@@ -1615,7 +1709,7 @@ export class Rivals {
     const floor = this.height(c)
     v = Math.sqrt(c.vx * c.vx + c.vz * c.vz)
     if (c.fly) {
-      c.vy -= this.g * dt
+      c.vy -= g * dt
       c.y += c.vy * dt
       c.fly += dt
       const high = c.y - floor
@@ -1634,6 +1728,7 @@ export class Rivals {
         if (!c.crest) c.hit = Math.max(c.hit, clamp(-c.vy / 12))
         c.vy = 0
         const kick = this.meteor?.land(c)
+        if (c.trick) this.moved(c, SURGE.land)
         if (kick) this.turbo(c, kick)
         else if (c.trick) this.turbo(c, T.trickTime + Math.min(T.trickCarry, c.boost))
         c.trick = c.crest = c.flip = false
@@ -1777,6 +1872,10 @@ export class Rivals {
     c.pace = corner(x)
     c.power = topAt(x)
   } // the three always move together
+  moved(c, x) {
+    const n = this.me.moves ? MOVED[this.level.name] : 0
+    if (n && this.rand() < n) c.surge = Math.max(c.surge, x)
+  }
   turbo(c, time) {
     c.boost = Math.max(c.boost, time * gainAt(c.effort))
   }
@@ -1880,7 +1979,7 @@ export class Rivals {
       for (let j = i + 1; j < p.length; j++) {
         const a = p[i],
           b = p[j],
-          dx = b.x - a.x,
+          dx = this.course.dx(b.x - a.x),
           dz = b.z - a.z
         if (a.leap?.fly && b.leap?.fly) continue // see overLava
         if (
@@ -1908,19 +2007,23 @@ export class Rivals {
         const nx = nf * sin + nr * cos,
           nz = nr * sin - nf * cos,
           out = (1 - q) * T.wide * Math.min(1, 14 * dt)
+        const ma = this.kit ? this.kit.mass(a) : 1,
+          mb = this.kit ? this.kit.mass(b) : 1,
+          sa = (2 * mb) / (ma + mb),
+          sb = (2 * ma) / (ma + mb) // the heavier one gives less way
         const close = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz
         const kick = close < 0 ? Math.min(6, (-close * (1 + T.bounce)) / 2) : 0
-        a.x -= (nx * out) / 2
-        a.z -= (nz * out) / 2
-        a.vx -= nx * kick
-        a.vz -= nz * kick
+        a.x -= ((nx * out) / 2) * sa
+        a.z -= ((nz * out) / 2) * sa
+        a.vx -= nx * kick * sa
+        a.vz -= nz * kick * sa
         const hit = clamp(kick / 5)
         a.hit = Math.max(a.hit, hit)
         a.w -= nr * kick * 0.05
-        b.x += (nx * out) / 2
-        b.z += (nz * out) / 2
-        b.vx += nx * kick
-        b.vz += nz * kick
+        b.x += ((nx * out) / 2) * sb
+        b.z += ((nz * out) / 2) * sb
+        b.vx += nx * kick * sb
+        b.vz += nz * kick * sb
         b.hit = Math.max(b.hit, hit)
         b.w += nr * kick * 0.05
       }

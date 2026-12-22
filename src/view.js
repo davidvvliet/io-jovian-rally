@@ -21,6 +21,7 @@ import { Shower } from './shower.js'
 import { Fracture } from './fracture.js'
 import { Blast } from './blast.js'
 import { Graphics } from './graphics.js'
+import { KitView, JETS } from './kitview.js'
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
 
 function drop(scene) {
@@ -118,6 +119,8 @@ export class View {
     this.blast?.dispose()
     this.launch?.dispose()
     this.blast = this.launch = null
+    this.kit?.dispose()
+    this.kit = null
     // The garage detaches its stage before starting. Keep the warm track.
     if (race && this.preview && c === this.c && !this.shot) {
       this.advanceIo(Infinity)
@@ -155,7 +158,7 @@ export class View {
       s === 4 ? 167 : 474
     )
     if (id > 6) scene.fog.color.lerp(new T.Color(family(id).base), 0.44)
-    this.noSky = id === 4 || c.data.sky === 'own'
+    this.noSky = !!stage?.scenery || id === 4 || c.data.sky === 'own'
     if (this.noSky) scene.background = scene.fog.color
     this.sky.planet.position.set(title ? 0.211 : 0.344, title ? 0.147 : 0.136, -1)
     if (id >= 7 && id <= 10) {
@@ -173,13 +176,14 @@ export class View {
       return
     }
     this.scenery =
-      id === 0 || (title && id === 5)
+      stage?.scenery ??
+      (id === 0 || (title && id === 5)
         ? volcanoes(scene, c, title)
         : id === 5 || id === 6
           ? bonusWorld(scene, c)
           : c.data.place
             ? wonder(scene, c)
-            : ice(scene, c, title)
+            : ice(scene, c, title))
     if (stage) {
       this.cars = []
       stage(scene)
@@ -187,7 +191,7 @@ export class View {
     }
     // Karts take their light from the course. The title and the podium keep the studio light.
     if (!title) scene.userData.course = c
-    this.cars = preview ? [] : [makeKart(scene, title ? 0 : player())]
+    this.cars = preview ? [] : [makeKart(scene, title && !this.won ? 0 : player())] // won: the career is won, your own kart stands on the title
     if (title) {
       const car = this.cars[0]
       car.shade.position.y = 0.011
@@ -204,7 +208,7 @@ export class View {
         }
         requestAnimationFrame(batch)
       }
-      for (const i of [-1, 1]) glow(car.body, 0x67ceff, i * 0.338, 0.557, 2.39, 0.821, 0.69)
+      if (!this.won) for (const i of [-1, 1]) glow(car.body, 0x67ceff, i * 0.338, 0.557, 2.39, 0.821, 0.69)
 
       return
     }
@@ -281,10 +285,14 @@ export class View {
     if (race.shelf) this.fracture = new Fracture(scene, c, race.shelf)
     if (race.eruption) this.blast = new Blast(scene, c, race.eruption)
     this.scenery.grid?.(race)
+    if (race.kit) this.kit = new KitView(this)
     this.graphics.reset()
     this.graphics.detail()
   }
-  event(type, strength = 1) {
+  // kart: whose it is, 0 or nothing the player
+  event(type, strength = 1, kart = 0) {
+    this.kit?.event(type, strength, kart)
+    if (kart) return
     const p = this.race.player,
       fx = this.effects
     const burst = (kind, n, h = 0) => fx.emit(kind, p.x, p.y + h, p.z, p.vx, 0, p.vz, n, 1, p.y, p.a)
@@ -314,7 +322,59 @@ export class View {
       burst('sparks', Math.ceil(7 * strength), 0.42)
       this.shock = Math.max(this.shock, 0.063 * strength)
     }
-    if (type === 'trick') this.whipSide = p.steer < 0 ? -1 : 1
+    if (type === 'tone') this.wheels(16, strength + 1)
+    if (type === 'snap') {
+      this.ignition = 0.2
+      this.push = 0.55 + 0.45 * strength
+      fx.emit(
+        'ignite',
+        p.x - 2.1 * sin(p.a),
+        p.y + 0.89,
+        p.z + 2.1 * cos(p.a),
+        p.vx,
+        p.vy,
+        p.vz,
+        30 * strength,
+        1,
+        p.y,
+        p.a
+      )
+    }
+    if (type === 'slipshot') {
+      this.ignition = 0.2
+      this.push = 1
+      burst('dust', 14)
+    }
+    if (type === 'link') this.wheels(8, 3)
+    if (type === 'clean') {
+      this.push = 0.7
+      burst('shock', 12, 0.05)
+      this.wheels(5, 2)
+    }
+    if (type === 'heavy') {
+      burst('shock', 44, 0.05)
+      burst('chips', 70, 0.05)
+      this.shock = 0.2
+    }
+    if (type === 'side') {
+      this.lean = strength
+      this.leant = this.race.time
+      burst('dust', 10)
+      fx.emit(
+        'boost',
+        p.x - strength * 1.1 * cos(p.a),
+        p.y + 0.5,
+        p.z - strength * 1.1 * sin(p.a),
+        p.vx,
+        0,
+        p.vz,
+        12,
+        1,
+        p.y,
+        p.a + (strength * PI) / 2
+      )
+    }
+    if (type === 'trick' || type === 'roll' || type === 'spin') this.whipSide = p.steer < 0 ? -1 : 1
     if (type === 'boost') {
       this.ignition = 0.13
       fx.emit(
@@ -344,10 +404,21 @@ export class View {
       this.jolt = this.kick = this.shock = this.hold = this.heldUntil = 0
     }
   }
+  // A flash of sparks at both rear wheels, in the colour of a drift level
+  wheels(n, level) {
+    const p = this.race.player
+    for (const i of [-1, 1]) {
+      const x = p.x + 1.29 * i * cos(p.a) - 1.33 * sin(p.a),
+        z = p.z + 1.29 * i * sin(p.a) + 1.33 * cos(p.a),
+        h = this.effects.terrain(x, z) + 0.047
+      this.effects.emit('drift', x, h + 0.11, z, p.vx, 0, p.vz, n, level, h, p.a)
+    }
+  }
   step() {
     const fx = this.effects,
       race = this.race,
       p = race.player
+    this.push = Math.max(0, (this.push || 0) - 1.6 * STEP)
     fx.step(STEP)
     this.ignition = Math.max(0, (this.ignition || 0) - STEP)
     const c = this.c
@@ -375,7 +446,7 @@ export class View {
     for (let n = 0; n < this.cars.length; n++) {
       const car = n === 0 ? p : race.cars[n - 1]
       if (n && this.cars[n].uniforms.fade.value < 0.45) continue
-      if (n && (car.x - p.x) ** 2 + (car.z - p.z) ** 2 > 83 ** 2) continue
+      if (n && c.dx(car.x - p.x) ** 2 + (car.z - p.z) ** 2 > 83 ** 2) continue
       const { a, x, y, z, vx, vz, speed } = car
       const ground = car.air < 0.1
       const dust =
@@ -400,6 +471,34 @@ export class View {
             h,
             a
           )
+        if (!n && skid && car.due < 0.35)
+          fx.emit(
+            'drift',
+            wheelX,
+            h + 0.11,
+            wheelZ,
+            vx,
+            0,
+            vz,
+            6 * (1 - car.due / 0.35),
+            car.charge >= 0.56 ? 2 : 1,
+            h,
+            a
+          )
+        if (!n && car.surge > 0.08 && !(car.boost > 0))
+          fx.emit(
+            'boost',
+            x - 2.4 * sin(a) + i * 0.57 * cos(a),
+            y + 0.81,
+            z + 2.4 * cos(a) + i * 0.57 * sin(a),
+            vx,
+            0,
+            vz,
+            2 * Math.min(1, car.surge),
+            1,
+            y,
+            a
+          )
         if (ground && speed > 12)
           fx.emit(
             'dust',
@@ -414,22 +513,26 @@ export class View {
             h,
             a - 0.6 * i
           )
-        if (car.boost > 0)
+      }
+      if (car.boost > 0) {
+        const q = this.cars[n].exits || JETS
+        for (const [u, h, w] of q)
           fx.emit(
-            'boost',
-            x - 2.4 * sin(a) + i * 0.57 * cos(a),
-            y + 0.81,
-            z + 2.4 * cos(a) + i * 0.57 * sin(a),
+            car.burn > 0 ? 'burn' : 'boost',
+            x + w * sin(a) + u * cos(a),
+            y + h,
+            z - w * cos(a) + u * sin(a),
             vx,
             0,
             vz,
-            n ? 0.48 : 2,
-            !n && this.ignition > 0 ? 2 : 1,
+            (n ? 0.96 : 4) / q.length,
+            car.burn > 1.35 || (!n && this.ignition > 0) ? 2 : 1,
             y,
             a
           )
       }
     }
+    this.kit?.step()
     this.shock *= 0.838
     const road = c.at(p.s + 5),
       ahead = c.at(p.s + 17)
@@ -441,7 +544,7 @@ export class View {
       : p.heading + 0.21 * angle(road.a - p.heading) + 0.164 * angle(ahead.a - p.heading)
     this.look += angle(heading - this.look) * 0.178
     this.roll = lerp(this.roll, -p.steer * 0.027 - p.drift * 0.024, 0.081)
-    this.boost = lerp(this.boost, p.boost ? 1 : 0, 0.12)
+    this.boost = lerp(this.boost, p.burn > 0 ? 1.7 : p.boost ? 1 : 0, 0.12)
     const near = c.ground(p.x - 4 * sin(this.look), p.z + 4 * cos(this.look))
     const far = c.ground(p.x + 13 * sin(this.look), p.z - 13 * cos(this.look))
     this.slope = lerp(this.slope, clamp((far - near) / 17, -0.22, 0.22), 0.102)
@@ -450,7 +553,11 @@ export class View {
       p.y - (this.c.data.place ? Math.min(p.air, 4) : p.air) * 0.18 * (1 - this.wide),
       0.27
     )
-    this.fov = lerp(this.fov, 54 + clamp(p.speed / 38) * 6 + this.boost * 5, 0.107)
+    this.fov = lerp(
+      this.fov,
+      54 + clamp(p.speed / 38) * 6 + this.boost * 5 + (motion.matches ? 0 : 4 * this.push),
+      0.107 + 0.1 * this.push
+    )
     // The leap on Io's last lap: swing round until Jupiter stands behind the kart, step back and zoom in, so that the
     // planet grows and the kart does not. Back in time to see the landing.
     const fly = p.leap?.fly,
@@ -494,6 +601,24 @@ export class View {
       bank * (1 - air) - 0.34 * kick - 0.125 * strike,
       'YXZ'
     )
+    const turn = p.stunt > 1 ? p.stuntAt ** 2 * (3 - 2 * p.stuntAt) : 0,
+      over = turn ? (turn - (turn > 0.5)) * 2 * PI : isPlayer ? (this.over || 0) * 0.7 : 0
+    if (isPlayer) {
+      this.over = over
+      if (turn) this.flat = p.stunt > 2
+    }
+    const lean = isPlayer && this.lean ? (this.race.time - this.leant) / 0.5 : 1
+    if (lean >= 0 && lean < 1) root.rotation.z -= 0.34 * this.lean * sin(PI * lean)
+    if (Math.abs(over) > 0.01) {
+      const q = over * (this.whipSide || 1)
+      if (isPlayer ? this.flat : p.stunt > 2) root.rotation.y += q
+      else {
+        root.rotation.z -= q
+        root.position.x += 0.55 * sin(q) * cos(a)
+        root.position.z += 0.55 * sin(q) * sin(a)
+        root.position.y += 0.55 * (1 - cos(q))
+      }
+    }
     shade.position.set(x, c.ground(x, z) + 0.414, z)
     shade.rotation.set(-PI / 2 - gradZ, 0, gradX, 'ZXY')
     shade.material.color.setHex(0x090811)
@@ -531,9 +656,11 @@ export class View {
     gl.clear()
     scroll(dt)
     this.scenery(t)
+    this.kit?.reflect()
     if (this.preview && this.shot) {
       this.shot.aim(cam, w, h, t)
       cam.updateProjectionMatrix()
+      if (this.c.turn) this.scenery.before(this, t)
       if (!this.noSky) this.sky.draw(cam, t)
       this.track(t, null)
       this.landmarks?.update(t, cam)
@@ -567,7 +694,7 @@ export class View {
     } else if (!race && this.shot) {
       this.shot.aim(cam, w, h, t)
       cam.updateProjectionMatrix()
-      this.sky.draw(cam, t)
+      if (!this.noSky) this.sky.draw(cam, t)
     } else if (!race) {
       const thin = w / h < 1.15,
         car = this.cars[0]
@@ -581,7 +708,7 @@ export class View {
       cam.setViewOffset(w, h, thin ? 0 : -0.178 * w, thin ? 0.066 * h : 0, w, h)
       car.root.rotation.y = (thin ? -0.57 : -0.783) + 0.079 * sin(t * 0.384)
       car.shade.rotation.set(-PI / 2, 0, car.root.rotation.y)
-      car.animate(t, 0.081, 0, 0, 0, 0, true)
+      car.animate(t, 0.081, 0, 0, 0, 0, this.won ? 2 : true)
     } else {
       const c = this.c,
         p = race.player
@@ -598,11 +725,11 @@ export class View {
       for (let i = 1; i < this.cars.length; i++) {
         const r = race.cars[i - 1],
           m = this.cars[i]
-        const dx = r.x - p.x,
+        const dx = c.dx(r.x - p.x),
           dz = r.z - p.z
         // A passed kart is still in the shot until it clears the camera.
         // Frustum clipping handles both directions, including on a jump.
-        m.root.visible = m.shade.visible = dx * dx + dz * dz < 168 ** 2
+        m.root.visible = m.shade.visible = dx * dx + dz * dz < (c.turn ? 700 : 168) ** 2
         if (m.root.visible) {
           // Fade the body, jets and shadows together. A kart beside us
           // stays solid. The same sight line works when looking back.
@@ -643,7 +770,7 @@ export class View {
             (c.data.place ? Math.min(p.air, 4) : p.air) * 0.006,
           -0.082,
           wide
-        ),
+        ) + (c.turn ? 0.05 + 0.08 * sin(look) ** 2 : 0),
         -look + 0.044 * kick,
         this.roll + 0.079 * kick + shake * 0.1 * sin(68 * t)
       )
@@ -655,6 +782,7 @@ export class View {
       if (!this.noSky) this.sky.draw(cam, t)
       this.landmarks?.update(t, cam)
       this.effects.draw(cam)
+      this.kit?.draw(t)
       this.aurora?.draw(cam, p)
       this.shower?.draw(gl.domElement.height)
       this.fracture?.draw(gl.domElement.height)
@@ -665,5 +793,6 @@ export class View {
       glow: race || this.preview ? ([0.75, 0.4, 1, 0.6, 1.1, 1.1, 1][this.c.id] ?? 0.8) : 1,
       rush: race && !motion.matches ? this.boost : 0,
     })
+    this.kit?.seven.over()
   }
 }

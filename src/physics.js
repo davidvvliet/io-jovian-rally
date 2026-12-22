@@ -5,15 +5,32 @@ import { Meteor, wedge } from './meteor.js'
 import { Shelf } from './shelf.js'
 import { angle, STEP as dt } from './course.js'
 import { clamp, lerp } from './mesh.js'
-import { grid, Rivals } from './rivals.js'
+import { DRIVERS, grid, Rivals } from './rivals.js'
 import { GUIDE_ANGLE, impactStrength, retention } from './roads.js'
 import { Eruption, FLOOR } from './eruption.js'
+import { Moves, MOVES } from './moves.js'
+import { Kit, SLOT } from './kit.js'
 
 const near = (d, l) => d - l * Math.round(d / l)
 const GRAVITY_SCALE = 3.5
 const EARLY = 0.8 // seconds a slide may wait for its bend
 export class Race {
-  constructor(course, mode, level, event = () => {}, seed = 932, tune = {}) {
+  constructor(
+    course,
+    mode,
+    level,
+    event = () => {},
+    seed = 932,
+    tune = {},
+    {
+      kit = false,
+      rivals = 5,
+      count = rivals.length ?? rivals,
+      drivers = rivals.map?.((k) => DRIVERS[k]) ?? DRIVERS,
+    } = {}
+  ) {
+    if (mode !== 'race') count = 0
+    const slot = count === 1 ? 2 : count // in a duel the player starts a row behind
     this.tune = {
       top: 1,
       accel: 1,
@@ -24,14 +41,19 @@ export class Race {
       slip: 1,
       boost: 1,
       shove: 1,
+      link: 1,
+      trick: 1,
+      land: 1,
       ...tune,
     }
     this.course = course
     this.mode = mode
     this.event = event
-    this.laps = course.id > 3 ? 1 : 3
+    this.laps = course.data.laps ?? (course.id > 3 ? 1 : 3)
     this.cpu = new Rivals(course, seed, {
-      count: mode === 'race' ? 5 : 0,
+      count,
+      drivers,
+      slot,
       level,
       laps: this.laps,
       countdown: 0,
@@ -52,7 +74,8 @@ export class Race {
     this.rookie = mode === 'race' && level === 0
     this.contacts = new Uint8Array(this.cars.length)
     this.player = {
-      ...grid(course, mode === 'race' ? 5 : 0),
+      ...SLOT,
+      ...grid(course, slot),
       speed: 0,
       lap: 1,
       boost: 0,
@@ -95,11 +118,13 @@ export class Race {
     this.times = []
     p.leap = null
     p.safe = 0
+    this.moves = new Moves(this)
     this.waiting = 0
     this.guided = false
     this.cooldowns = new Float32Array(course.items.length)
     this.place = this.cars.length + 1
     this.done = false
+    this.kit = this.cpu.kit = kit && mode === 'race' ? new Kit(this, seed) : null
   }
   turbo(duration, label) {
     const p = this.player
@@ -121,6 +146,8 @@ export class Race {
       f = p.leap
     p.impactFlight = false
     if (f?.fly) return // nothing to be saved from up there
+    this.moves.clear()
+    this.kit?.freed()
     this.contacts.fill(0)
     p.scrape = p.bite = p.grind = p.wallSide = 0
     Object.assign(p, this.course.at(p.s), {
@@ -179,7 +206,7 @@ export class Race {
     p.grind = Math.max(0, p.grind - dt * 7)
     p.settle = Math.max(0, p.settle - dt)
     p.whip = Math.max(0, p.whip - dt)
-    const rub = leap ? 0 : c.road.rub(p.s, p.side),
+    const rub = leap ? 0 : c.road.rub(p.s, p.side, this.time),
       off = rub > 0,
       flying = p.air > 0
     const lastS = p.s
@@ -187,6 +214,7 @@ export class Race {
     p.boost = Math.max(0, p.boost - dt)
     p.firm = Math.max(0, p.firm - dt)
     const hold = tune.grip * (p.firm && p.boost ? wedge.hold : 1)
+    this.moves.step(input, dt)
     if (start && input.launch && input.gas && !input.brake) {
       this.event('launch')
       this.turbo(0.78, 'Perfect start')
@@ -204,19 +232,21 @@ export class Race {
     )
     // Sample both axles' path over the crest. A magnetic suspension holds
     // long shallow rises but unloads progressively as normal force falls.
-    const g = c.gravity * GRAVITY_SCALE
+    const heavy = c.weight ? c.weight(p.vx) : 1,
+      g = c.gravity * GRAVITY_SCALE * heavy
     const dx = 4 * Math.sin(p.travel),
       dz = -4 * Math.cos(p.travel)
     const behind = c.ground(p.x - dx, p.z - dz),
       ahead = c.ground(p.x + dx, p.z + dz)
     const drop = ((2 * c.ground(p.x, p.z) - ahead - behind) * v * v) / (16 * g * tune.weight)
-    p.load = lerp(p.load, clamp(1.15 - 0.43 * drop, 0.35, 1), 0.24)
+    p.load = lerp(p.load, clamp(1.15 - 0.43 * drop, 0.35, 1) * (c.weight ? 0.3 + 0.7 * heavy : 1), 0.24)
     p.steer = lerp(p.steer, input.steer, dt * (input.steer ? 8 : 13))
     // Releasing a loaded slide returns stored energy in two stages.
     if (input.drift && v > 13 && !off && (Math.abs(p.steer) > 0.19 || p.drift)) {
       if (!p.drift && !flying) {
         p.drift = Math.sign(p.steer)
         p.idle = 0
+        p.charge = this.moves.slide()
       }
       // Countersteering is fine. Only bank energy on a bend in the
       // direction of the slide, never by weaving down a straight.
@@ -233,8 +263,10 @@ export class Race {
           1.65
         )
     } else if (p.drift) {
-      if (!off && !input.brake && p.charge >= 0.56)
+      if (!off && !(input.brake > 0.5) && p.charge >= 0.56) {
         this.turbo(p.charge > 0.94 ? 0.57 : 0.33, p.charge > 0.94 ? 'Super drift' : 'Drift boost')
+        this.moves.release()
+      }
       p.charge = p.drift = 0
     }
     // Direction of travel follows the steering rack with some lag. The body
@@ -248,15 +280,17 @@ export class Race {
     // Rookie eases off in the marked entries. Starting a drift, spending
     // boost or braking manually takes priority. Trials always use manual gas.
     const coast = this.rookie && v > 31 && !p.drift && !p.boost && c.road.corner(p.s + 5) > 0.3
-    const gas = input.gas && !coast
-    const transfer = input.brake ? 1.24 : !gas ? 1.12 : 1
+    const gas = coast ? 0 : Math.min(1, +input.gas || 0),
+      foot = Math.min(1, +input.brake || 0)
+    const transfer = 1 + Math.max(0.24 * foot, 0.12 * (1 - gas))
     const grip = flying ? 0.59 : (1 - 0.28 * rub) * (0.68 + 0.32 * p.load) * hold
     const align = clamp((1.54 * error + 0.95 * bend) * (1 - 0.53 * Math.abs(p.steer)), -1.3, 1.3)
-    const yaw = p.steer * (1.78 - 0.013 * Math.abs(v)) * tune.turn + (p.drift ? 0.39 * p.drift : 0)
+    const yaw =
+      p.steer * (1.78 - 0.013 * Math.abs(v)) * tune.turn * (p.burn ? 0.7 : 1) + (p.drift ? 0.39 * p.drift : 0)
     const rate = turn * yaw * grip * transfer * (1 - 0.39 * fast) + Math.abs(turn) * align * (1 - 0.24 * fast)
     const loaded = p.drift && rate * p.drift > 0
     p.bite = clamp(p.bite + dt * (loaded ? 6 : -4))
-    const lift = input.brake ? 1 : !gas && !p.boost ? 0.7 : 0
+    const lift = Math.max(foot, p.boost ? 0 : 0.7 * (1 - gas))
     const limit = flying || leap ? Infinity : c.road.lateral(p.s, v, p.bite, lift, hold) / Math.max(1, v)
     // Over the lake the jets hold the line to the landing. Steering still picks the side to come down on.
     if (sky)
@@ -281,24 +315,23 @@ export class Race {
       if (d > 3 && d < 17 && Math.abs(r.side - p.side) < 2.7) draft = 1
     }
     p.draft = lerp(p.draft, draft, dt * 4)
-    const cap = (p.boost ? 38 + 12 / Math.sqrt(tune.boost) : 38 + 2.6 * p.draft) * tune.top
-    const thrust = (17 + 3.5 * p.draft + (p.boost ? 24 / tune.boost : 0)) * tune.accel
-    const drive = gas || p.boost
-    let accel = input.brake
-      ? v > 0
-        ? -30
-        : v > -10
-          ? -11
-          : 0
-      : v > cap
-        ? -(v - cap) * 1.22
-        : drive
-          ? thrust * (1 - (v / cap) ** 2)
-          : -Math.sign(v) * Math.min(6, Math.abs(v) / dt)
+    const cap =
+      (p.burn ? 56 : p.boost ? 38 + 12 / Math.sqrt(tune.boost) : 38 + 2.6 * p.draft) * tune.top +
+      MOVES.cap * p.surge
+    const thrust =
+      (17 + 3.5 * p.draft + (p.boost ? 24 / tune.boost : 0) + (p.burn ? 20 : 0)) * tune.accel +
+      MOVES.push * p.surge
+    const drive = (gas || p.boost) && !p.stun
+    const pull = drive ? (p.boost ? 1 : gas) : 0,
+      drag = -Math.sign(v) * Math.min(6, Math.abs(v) / dt)
+    let accel =
+      v > cap ? -(v - cap) * 1.22 : drive ? pull * thrust * (1 - (v / cap) ** 2) + (1 - pull) * drag : drag
+    if (foot) accel = foot * (v > 0 ? -30 : v > -10 ? -11 : 0) + (1 - foot) * accel
     if (flying) accel = p.boost ? Math.max(0, accel) * 0.61 : 0
     else {
       accel -= v * 0.74 * rub
-      if (drive) accel -= clamp(p.vy / Math.max(5, Math.abs(v)), -0.22, 0.22) * c.gravity * GRAVITY_SCALE
+      if (drive)
+        accel -= pull * clamp(p.vy / Math.max(5, Math.abs(v)), -0.22, 0.22) * c.gravity * GRAVITY_SCALE
       accel -= Math.abs(p.steer) * v * (p.drift ? 0.117 : 0.069)
     }
     // The deck ends in a launcher, so that nobody leaves it too slowly
@@ -370,7 +403,7 @@ export class Race {
       // steering jitter from firing another hit against the same kart.
       if (along > 4 || across > 3.4 || height > 2 || r.ghost > 0) this.contacts[r.id] = 0
       if (along > 3.52 || across > 2.93 || height > 1.6 || r.ghost > 0) continue
-      const x = r.x - p.x,
+      const x = c.dx(r.x - p.x),
         z = r.z - p.z,
         vx = p.vx - r.vx,
         vz = p.vz - r.vz
@@ -378,17 +411,18 @@ export class Race {
       if (!this.contacts[r.id]) impact = Math.max(impact, clamp((closing - 0.8) / 8))
       this.contacts[r.id] = 1
       scrape = Math.max(scrape, clamp(0.27 + Math.hypot(vx, vz) * 0.09))
-      const push = ((Math.sign(dx) || 1) * (2.96 - Math.abs(dx)) * 0.62) / (1 + tune.shove),
-        give = push * tune.shove // the heavier kart gives less way
+      const shove = tune.shove * (this.kit ? this.kit.mass(p) / this.kit.mass(r) : 1)
+      const push = ((Math.sign(dx) || 1) * (2.96 - Math.abs(dx)) * 0.62) / (1 + shove),
+        give = push * shove // the heavier kart gives less way
       p.x += push * Math.cos(track.a)
       p.z += push * Math.sin(track.a)
       r.x -= give * Math.cos(track.a)
       r.z -= give * Math.sin(track.a)
       if (delta > 0 && p.speed > r.speed + 1) {
-        const impulse = ((p.speed - r.speed) * 0.64) / (1 + tune.shove)
+        const impulse = ((p.speed - r.speed) * 0.64) / (1 + shove)
         p.speed -= impulse
-        r.vx += impulse * tune.shove * Math.sin(r.a)
-        r.vz -= impulse * tune.shove * Math.cos(r.a)
+        r.vx += impulse * shove * Math.sin(r.a)
+        r.vz -= impulse * shove * Math.cos(r.a)
       }
     }
     p.scrape = lerp(p.scrape, scrape, scrape ? 0.36 : 0.15)
@@ -413,6 +447,7 @@ export class Race {
     p.damping += (-196 * p.spring - 18 * p.damping) * dt
     p.spring += p.damping * dt
     if (flying) {
+      if (input.jump) this.moves.press(p.y - floor, g)
       if (input.jump && p.rampFlight && !p.trick && p.air > 0.5 && !p.rail) {
         p.trick = true
         p.whip = 0.52
@@ -437,12 +472,13 @@ export class Race {
         p.y = floor
         p.vy = 0
         if (!p.crest) this.event('land', undefined, sky ? 2 : 1)
+        const worth = this.moves.land(input, track.a)
         if (sky) p.leap = null
         const kick = this.meteor?.land(p)
         if (kick) {
           this.turbo(kick, 'Impact boost')
           p.firm = kick
-        } else if (p.trick) this.turbo(0.42 + Math.min(0.34, p.boost), 'Trick landing')
+        } else if (p.trick && worth) this.turbo(worth + Math.min(0.34, p.boost), 'Trick landing')
         p.rampFlight = p.trick = p.crest = false
         p.settle = 0.53
       }
@@ -463,6 +499,7 @@ export class Race {
       // ramp supplies the extra energy for a trick on landing.
       p.rampFlight = launch
       if (!launch) {
+        this.moves.hop(input)
         // Divert forward thrust to the vertical jets.
         p.speed *= 0.955
         p.vx *= 0.955
@@ -541,12 +578,14 @@ export class Race {
       }
     }
     this.cpu.step(dt, p)
+    this.kit?.step(input)
     if (er?.t === 0) this.event('erupt')
     this.place = this.cpu.me.place
     if (p.s >= p.lap * L) {
       // The standings interpolate the crossing between two 60 Hz ticks.
       // Use that same instant for splits, records and the cup total.
-      const crossing = this.cpu.me.lapStart
+      const seen = this.cpu.me.lapStart,
+        crossing = seen > this.time - 2.5 * dt ? seen : this.time
       this.times.push(crossing - this.split)
       this.split = crossing
       if (p.lap >= this.laps) this.time = crossing

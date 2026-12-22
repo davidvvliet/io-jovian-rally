@@ -6,6 +6,8 @@ import { random, clamp, lerp, PI, TAU } from './mesh.js'
 import { route } from './routes.js'
 import { Road } from './roads.js'
 import { places } from './places.js'
+import { juniper, Around, banks, project, weight, near } from './juniper.js'
+import { under } from './runs.js'
 
 export const moons = [
   {
@@ -136,6 +138,7 @@ export const moons = [
   {
     name: 'Europa',
     track: 'Under the Ice',
+    ...under,
     line: [
       [0, 0],
       [0, -86],
@@ -153,7 +156,6 @@ export const moons = [
       [-23, 50],
     ],
     jumps: [0.072, 0.357, 0.692],
-    pads: [0.18, 0.287, 0.482, 0.589, 0.821, 0.91],
   },
 ]
 // The two guest runs are registered at startup. The minor satellites each have
@@ -180,6 +182,7 @@ export function registerRuns(extras) {
       ...places[sat.name],
     })
   }
+  moons.push(juniper)
 }
 export const wrap = (n, m) => ((n % m) + m) % m
 export const angle = (a) => wrap(a + PI, TAU) - PI
@@ -192,13 +195,17 @@ export class Course {
   constructor(id) {
     this.id = id
     this.data = moons[id]
+    this.turn = this.data.turn ?? 0 // metres of x once round, for a course on the inside of a cylinder (juniper.js)
+    this.weight = this.turn ? weight : null // how heavy a kart is there, from its speed in x
     this.gravity = [1.8, 1.31, 1.43, 1.24, 1.31, 1.8, 1.04][id] ?? this.data.pull
     this.data.gravity = this.gravity
     this.surface = id > 6 ? (this.data.look?.style ?? this.data.style) : id
-    const spline = new CatmullRomCurve3(
-      this.data.line.map(([x, z]) => new Vector3(x, 0, z)),
-      true
-    )
+    const spline = this.turn
+      ? new Around(this.data.line, this.turn)
+      : new CatmullRomCurve3(
+          this.data.line.map(([x, z]) => new Vector3(x, 0, z)),
+          true
+        )
     spline.arcLengthDivisions = 3000
     this.len = spline.getLength()
     this.count = Math.round(this.len / 2.5)
@@ -222,7 +229,8 @@ export class Course {
       z: 0,
     })
     if (id !== 5 && id !== 6) {
-      this.bakeBanks()
+      if (this.turn) this.bankAt = banks(this, angle)
+      else this.bakeBanks()
       this.apron = this.height(this.nodes[0].x, this.nodes[0].z)
     }
     if (id > 6 && !this.data.place) this.siteJumps()
@@ -374,7 +382,7 @@ export class Course {
   land(x, z) {
     const y = this.height(x, z)
     if (this.apron === undefined) return y
-    const dx = x - this.nodes[0].x,
+    const dx = this.dx(x - this.nodes[0].x),
       dz = z - this.nodes[0].z
     const r2 = dx * dx + dz * dz
     if (r2 > 72 * 72) return y
@@ -440,6 +448,9 @@ export class Course {
       u = clamp((d - BOWL.r0) / (BOWL.r1 - BOWL.r0))
     return d > BOWL.r1 ? 0 : BOWL.deep * (1 - u * u * (3 - 2 * u))
   }
+  dx(d) {
+    return this.turn ? near(d, this.turn) : d
+  } // difference of two x, the short way round
   at(s, offset = 0) {
     const f = wrap(s, this.len) / this.size,
       j = Math.floor(f) % this.count,
@@ -447,12 +458,18 @@ export class Course {
     const p = this.nodes[j],
       q = this.nodes[(j + 1) % this.count]
     const a = p.a + angle(q.a - p.a) * u
-    const x = lerp(p.x, q.x, u) + offset * Math.cos(a),
+    let x = lerp(p.x, q.x, u) + offset * Math.cos(a),
       z = lerp(p.z, q.z, u) + offset * Math.sin(a)
+    if (this.turn)
+      x +=
+        this.turn *
+        (Math.round((s - wrap(s, this.len)) / this.len) +
+          (f >= this.count ? 1 : j === this.count - 1 ? u : 0))
     return { x, z, y: this.ground(x, z) + 0.32, a }
   }
   // Closest segment, optionally restricted to a window around the last contact.
   project(x, z, last) {
+    if (this.turn) return project(this, x, z, last)
     const local = last !== undefined
     const start = local ? Math.floor(wrap(last, this.len) / this.size) + this.count - 12 : 0
     let best = Infinity,

@@ -7,8 +7,11 @@ import { Race } from './physics.js'
 import { clamp } from './mesh.js'
 import { TIMES, SEEDS } from './medaltimes.js'
 import { arc } from './field.js'
+import { MOVES } from './moves.js'
 // drift, extras (launch, banked boost, tricks), brake: what this driver uses. lag, every: reaction and how often they look, in ticks.
 // fresh: takes what the last lap adds, the vents, the field line or the slab. care: how much of the errors goes while doing so.
+// wise: never slides against the bend. snap, link, clean: uses that move. tricks: how many it dares in a flight, 1 to 3. slip: slipshots in a race. sure: timing error in seconds, as a standard deviation
+// hand: a last say over the input, for tests
 // nerve: how sharp a bend starts a slide. hold: charge to let go at. shaky: size of the errors
 export const WORKS = {
   drift: 1,
@@ -23,7 +26,9 @@ export const WORKS = {
   fresh: 1,
   care: 1,
 }
-export const line = (seed) => ({ ...WORKS, seed, pads: seed & 1, cut: (seed >> 1) & 1 })
+// What the works driver can do with the skill moves
+export const SKILLED = { wise: 1, hold: 1.15, snap: 1, link: 1, tricks: 3, clean: 1, sure: 0.04 }
+export const line = (seed) => ({ ...WORKS, ...SKILLED, seed, pads: seed & 1, cut: (seed >> 1) & 1 })
 const noise = (seed) => () => {
   seed = Math.imul(seed ^ (seed >>> 15), 1 | seed)
   seed ^= seed + Math.imul(seed ^ (seed >>> 7), 61 | seed)
@@ -41,13 +46,14 @@ export function drive(c, s, tune = {}, mode = 'trial', level = 1, watch) {
   }
 }
 function simulate(c, s, tune, mode, level, watch) {
-  const r = new Race(c, mode, level, () => {}, 932, tune),
+  const r = new Race(c, mode, level, s.event || (() => {}), s.race ?? 932, tune),
     p = r.player,
     er = r.eruption,
     seen = [],
     marks = [],
     rnd = noise((s.seed ?? 1) * 7919 + c.id)
-  const L2 = 2 * c.len
+  const L2 = 2 * c.len,
+    hands = s.snap || s.link || s.clean || s.tricks > 1 || s.slip || s.wise ? skilled(s, r, c) : null
   let f = null,
     steer = 0,
     drift = false,
@@ -63,7 +69,7 @@ function simulate(c, s, tune, mode, level, watch) {
   let slow = 0,
     miss = 0,
     sharp = 1 // this moment's errors: late, off line, corner misjudged
-  watch?.(p)
+  watch?.(p, r)
   for (; !r.done && n < 14400; n++) {
     if (shaky && n % 45 === 0) {
       slow = Math.round(shaky * 8 * (rnd() + 0.5))
@@ -85,7 +91,7 @@ function simulate(c, s, tune, mode, level, watch) {
               ? dodge(p, c, lane(c, p, u, s), marks)
               : f
                 ? steerTo(f, p.s - L2, u - L2, p.side, lane(c, p, u, s))
-                : lane(c, p, u, s)
+                : (hands?.lane(u) ?? lane(c, p, u, s))
           )
       const e = angle(Math.atan2(q.x - p.x, -(q.z - p.z)) - p.heading),
         bend = Math.abs(
@@ -106,7 +112,7 @@ function simulate(c, s, tune, mode, level, watch) {
     }
     const e = s.fresh && p.lap === 3 && (s.news || NEWS)[c.id]?.ease,
       easing = e && !p.air && p.s - L2 > e[0] && p.s - L2 < e[1] && p.speed > e[2]
-    r.step({
+    const inp = {
       gas: true,
       steer,
       brake: brake || !!easing,
@@ -114,8 +120,12 @@ function simulate(c, s, tune, mode, level, watch) {
       jump: !!s.extras && p.air > (f?.air || 1) && !p.trick,
       boost: !!s.extras && p.cells === 5 && !p.boost && !saves(er, p, c),
       launch: !!s.extras && !n && (!shaky || rnd() > -0.2),
-    })
-    watch?.(p)
+    }
+    const way = hands?.(inp)
+    if (way) drift = way > 0
+    s.hand?.(inp, p, n)
+    r.step(inp)
+    watch?.(p, r)
     if (p.drift && !was) slides++
     if (!p.drift && was && held < 0.56) duds++
     held = p.charge
@@ -140,6 +150,112 @@ export const NEWS = {
     air: 0.5,
     ease: [760, 800, 44],
   },
+}
+// The hands of a driver who knows the skill moves. Changes the input of this tick, returns 1 when it starts a slide of its own, -1 when it lets go of one
+export function skilled(s, r, c) {
+  const p = r.player,
+    m = r.moves,
+    rnd = noise((s.seed ?? 1) * 104729 + c.id + 77),
+    off = () => (rnd() + rnd() + rnd()) * 2 * (s.sure ?? 0)
+  let was = 0,
+    charge = 0,
+    aim = 0,
+    air = 0,
+    touch = 0,
+    guess = 0,
+    done = 0,
+    side = 0,
+    car = null
+  const hands = (i) => {
+    let way = 0
+    if (p.drift && !was) {
+      aim = MOVES.snap / 2 + off()
+    }
+    const b = p.leap ? 0 : angle(c.at(p.s + 26).a - c.at(p.s + 2).a)
+    if (
+      s.link &&
+      !p.drift &&
+      !p.air &&
+      m.free < Math.max(0.45, MOVES.link) &&
+      Math.abs(b) > 0.16 &&
+      Math.sign(b) === -m.dir
+    ) {
+      // flick: steer over, and slide once the wheels follow
+      i.steer = Math.sign(b)
+      if ((i.drift = p.steer * b > 0 && Math.abs(p.steer) > 0.19)) way = 1
+    }
+    // Nobody holds a slide against the bend, or starts one while countersteering
+    if (s.wise && b * b > 0.01 && i.drift && (p.drift ? p.drift * b < 0 : p.steer * b < 0)) {
+      i.drift = false
+      if (p.drift) way = -1
+    }
+    if (s.snap && p.drift && i.drift) {
+      const rate = (p.charge - charge) * 60
+      if (rate > 0.05 && (p.charge - 0.94) / rate >= aim) {
+        i.drift = false
+        way = -1
+      } else if (p.charge >= (s.hold ?? 1) - 0.01 && aim > 0 && (p.charge - 0.94) / Math.max(rate, 0.3) < aim)
+        i.drift = true
+    }
+    was = p.drift
+    charge = p.charge
+    if (p.air > 0) {
+      const g = c.gravity * 3.5,
+        v = (p.air - air) * 60,
+        left = air ? (v + Math.sqrt(Math.max(0, v * v + 2 * g * p.air))) / g : 9 // seconds to the ground
+      if (!air) {
+        touch = MOVES.clean / 2 + off()
+        guess = 3 * off()
+        done = 0
+      }
+      if (p.rampFlight && s.tricks > 1) {
+        if (p.trick && p.stunts < s.tricks && p.stunts) {
+          let need = m.left + MOVES.turn[p.stunts]
+          for (let k = p.stunt; k < p.stunts; k++) need += MOVES.turn[k]
+          if (m.last > MOVES.beat + 0.02 && flight(g) + guess > need + 0.15) i.jump = true
+        }
+      }
+      if (s.clean && !done && left <= touch && m.flew > 0.2) {
+        done = 1
+        i.jump = true
+      }
+    }
+    air = p.air
+    if (s.slip) draft()
+    return way
+  }
+  // Seconds to the ground from here. Whoever has driven a ramp before knows where it comes down
+  function flight(g) {
+    if (p.leap) return Math.max(0, (r.eruption.last - p.leap.t) / Math.max(20, p.speed) - 0.3)
+    for (let t = 0.1; t < 8; t += 0.1) {
+      const q = c.at(p.s + p.speed * t, p.side),
+        y = p.y + p.vy * t - (g * t * t) / 2 - 0.32
+      if (y < Math.max(c.ground(q.x, q.z), c.ground(p.x + p.vx * t, p.z + p.vz * t))) return t - 0.05
+    }
+    return 8
+  }
+  // Whoever is close behind a kart anyway stays there for the second it takes, then pulls out to the roomier side
+  function draft() {
+    car = null
+    let best = 17
+    for (const k of r.cars) {
+      const d = k.s - p.s - Math.round((k.s - p.s) / c.len) * c.len
+      if (d > 3 && d < best && !k.finished && Math.abs(k.side - p.side) < (side ? 6 : 3.6)) {
+        best = d
+        car = k
+      }
+    }
+    if (!car || (p.draftTime < 0.1 && !side)) side = 0
+    if (car && p.draftTime >= MOVES.draft + 0.05 && !side)
+      side = (p.side - car.side || -car.side) > 0 ? 1 : -1
+    if (side && car && Math.abs(car.side + side * 4.2) > (c.road?.limit(p.s, side) ?? 9) - 1.5) side = -side
+    if (side && !p.draftTime) side = 0
+  }
+  hands.lane = (u) =>
+    car && (side || p.draftTime > 0.25) && Math.abs(angle(c.at(p.s + 34).a - c.at(p.s).a)) < 0.3
+      ? clamp(car.side + side * 4.2, 2 - (c.road?.limit(u, -1) ?? 9), (c.road?.limit(u, 1) ?? 9) - 2)
+      : undefined
+  return hands
 }
 const ease = (q) => {
   q = clamp(q)
@@ -206,7 +322,7 @@ export const warm = (prefs, id) => {
 function run(c) {
   const log = [],
     { time } = drive(c, line(SEEDS[c.id]), {}, 'trial', 1, (p) => log.push([p.s, p.x, p.y, p.z, p.a]))
-  const goal = TIMES[c.id][3],
+  const goal = TIMES[c.id]?.[3],
     out = []
   if (!Number.isFinite(time) || !goal) return
   for (let i = 0; i / 10 <= goal + 0.1; i++) {

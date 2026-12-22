@@ -197,7 +197,7 @@ function portrait(id) {
 
 let list, groups, jove
 function survey() {
-  list = moons.map((m, id) => id).filter((id) => id > 6)
+  list = moons.map((m, id) => id).filter((id) => id > 6 && moons[id].place !== 'juniper') // Juniper Heights stands with the bonus runs
   groups = FAMILIES.map((f, k) =>
     list.filter((id) => orbit(id).f === k).sort((a, b) => moons[a].sat.km - moons[b].sat.km)
   )
@@ -344,16 +344,26 @@ export class MoonMap {
       ground(id)[0] +
       '</b>terrain</span><span><b>' +
       (o.best(id) || '—') +
-      '</b>best</span></div>' +
+      '</b>best</span>' +
+      (o.fast?.(id) ? '<span><b>' + o.fast(id) + '</b>power-ups</span>' : '') +
+      '</div>' +
       medalRow(o.prefs, id) +
       (o.level
-        ? '<div class="choice"><span>Difficulty</span><button data-cmd="map-easier" aria-label="Lower difficulty">' +
+        ? '<div class="choices"><div class="choice"><span>Difficulty</span><button data-cmd="map-easier" aria-label="Lower difficulty">' +
           icon('left') +
           '</button><b>' +
           o.level(0) +
           '</b><button data-cmd="map-harder" aria-label="Raise difficulty">' +
           icon('right') +
-          '</button></div>'
+          '</button></div>' +
+          (o.kit
+            ? '<button data-cmd="map-kit" class="switch' +
+              (o.kit() ? ' lit' : '') +
+              '">Power-ups <b>' +
+              (o.kit() ? 'On' : 'Off') +
+              '</b></button>'
+            : '') +
+          '</div>'
         : '') +
       '<div class="menuList"><button data-cmd="map-go" class="action on"><span>' +
       icon('play') +
@@ -411,6 +421,12 @@ export class MoonMap {
         this.host.sound('select')
         this.show()
       }
+    } else if (k === 'kit') {
+      if (this.o.kit) {
+        this.o.kit(1)
+        this.host.sound('select')
+        this.show()
+      }
     } else if (k[0] === 'g') {
       if (orbit(this.id).f !== +k[1]) this.enter(+k[1])
     } else if (k[0] === 'f') {
@@ -433,6 +449,7 @@ export class MoonMap {
     if (c === 'Escape' || c === 'KeyP') return this.command('map-back')
     if (c === 'Enter' || c === 'Space') return this.command('map-go')
     if (c === 'Tab') return this.command('map-tab')
+    if (c === 'KeyU') return this.command('map-kit')
     if (c === 'Minus' || c === 'BracketLeft') return this.command('map-easier')
     if (c === 'Equal' || c === 'BracketRight') return this.command('map-harder')
     if (c === 'ArrowRight' || c === 'KeyD') this.step(1)

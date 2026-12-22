@@ -1269,7 +1269,7 @@ const personShader = {
         float y=rig.w<.5?floors.x:rig.w<1.5?floors.y:rig.w<2.5?floors.z:floors.w;
         q-=beam*(max(0.,q.y-y)/beam.y);q.y=y+.006;
       }
-      gl_Position=projectionMatrix*viewMatrix*vec4(q,1.);
+      vec4 mvPosition=viewMatrix*vec4(q,1.);gl_Position=projectionMatrix*mvPosition;
     }`,
   fragmentShader: `
     uniform sampler2D map;uniform float flat_,flash,lamp;uniform vec3 sun;
@@ -1643,6 +1643,116 @@ function foil(scene, show, tint) {
   const mesh = new T.Mesh(geo, foilMaterial(show))
   mesh.frustumCulled = false
   scene.add(mesh)
+}
+
+// The cup alone, for a kart's nose: returns place(world, own), two matrices
+export function prize(scene) {
+  const geo = new T.BufferGeometry(),
+    table = new Float32Array(16 * 12),
+    at = m4()
+  for (const _ of made(6));
+  for (const [k, [A, size, name]] of Object.entries(packed))
+    geo.setAttribute(
+      name,
+      new T.BufferAttribute(
+        k === 'rig' ? cast[6][k].map((v, i) => (i % 4 === 3 ? 0 : v)) : cast[6][k],
+        size,
+        !(A === Float32Array || k === 'rig')
+      )
+    )
+  const m = new T.Mesh(
+    geo,
+    personMaterial({
+      bones: { value: table },
+      map: { value: null },
+      flash: { value: 0 },
+      lamp: { value: 0.55 },
+      floors: { value: new T.Vector4() },
+      beam: { value: V(0, 1, 0) },
+      sun: { value: V(0.5, 0.7, 0.5).normalize() },
+      flat_: { value: 0 },
+    })
+  )
+  // On a lit street gold mirrors the lamps all round, most of all the nearest one
+  m.material.fragmentShader = m.material.fragmentShader.replace(
+    'sat(1.-gloss));',
+    'sat(1.-gloss))+vec3(1.5,1.08,.62)*(.30+lamp*.34*smoothstep(-.25,.75,dot(R,sun)));'
+  )
+  m.frustumCulled = false
+  m.name = 'cup'
+  scene.add(m)
+  return (world, own) =>
+    settle(table, 0, pose({ cup: [0, 0, 0], hold: [1] }), at.multiplyMatrices(world, own), true)
+}
+// A still for the menus, as a data URL: a driver by kart number, head and shoulders, or the trophy in 'gold', 'silver' or 'bronze'
+export function portrait(gl, what) {
+  const id = typeof what === 'number' ? what : 6,
+    scene = new T.Scene(),
+    geo = new T.BufferGeometry(),
+    n = 320,
+    rt = new T.WebGLRenderTarget(n, n, { samples: 4 }),
+    table = new Float32Array(16 * 12)
+  for (const _ of made(id));
+  for (const [k, [A, size, name]] of Object.entries(packed))
+    geo.setAttribute(
+      name,
+      new T.BufferAttribute(
+        k === 'rig' ? cast[id][k].map((v, i) => (i % 4 === 3 ? 0 : v)) : cast[id][k],
+        size,
+        !(A === Float32Array || k === 'rig')
+      )
+    )
+  const map = boards(new T.Scene(), ['', '', '']),
+    mat = personMaterial({
+      bones: { value: table },
+      map: { value: map },
+      flash: { value: 1 },
+      lamp: { value: 1.2 },
+      floors: { value: new T.Vector4() },
+      beam: { value: V(-0.42, 0.9, 0.25) },
+      sun: { value: SUN },
+      flat_: { value: 0 },
+    })
+  const m = new T.Mesh(geo, mat),
+    cam = new T.PerspectiveCamera(id < 6 ? 15.5 : 13.5, 1, 0.1, 30)
+  m.frustumCulled = false
+  scene.add(m)
+  settle(
+    table,
+    0,
+    id < 6 ? mixed(hips, pose({ head: [-0.04, 0.12, 0] }), 0.35) : pose({ cup: [0, 0, 0], hold: [1] }),
+    m4().makeRotationY(id < 6 ? -0.5 : -0.3),
+    id === 6
+  )
+  if (id < 6) {
+    cam.position.set(-0.35, 1.95, 3.9)
+    cam.lookAt(0, 1.86, 0)
+  } else {
+    cam.position.set(0, 0.98, 3.1)
+    cam.lookAt(0, 0.375, 0)
+  }
+  const was = gl.getRenderTarget(),
+    alpha = gl.getClearAlpha(),
+    px = new Uint8Array(n * n * 4)
+  gl.setRenderTarget(rt)
+  gl.setClearAlpha(0)
+  gl.clear()
+  gl.render(scene, cam)
+  gl.readRenderTargetPixels(rt, 0, 0, n, n, px)
+  gl.setRenderTarget(was)
+  gl.setClearAlpha(alpha)
+  const g = makeCanvas(n, n),
+    img = g.createImageData(n, n)
+  for (let y = 0; y < n; y++) img.data.set(px.subarray((n - 1 - y) * n * 4, (n - y) * n * 4), y * n * 4)
+  if (what === 'silver' || what === 'bronze')
+    for (let i = 0, d = img.data; i < d.length; i += 4) {
+      const l = d[i] * 0.4 + d[i + 1] * 0.45 + d[i + 2] * 0.15,
+        k = what === 'silver' ? [0.98, 1.03, 1.1] : [1.12, 0.76, 0.52]
+      for (let j = 0; j < 3; j++) d[i + j] = Math.min(255, l * k[j])
+    }
+  g.putImageData(img, 0, 0)
+  for (const x of [rt, geo, mat, map]) x.dispose()
+  return g.canvas.toDataURL()
 }
 
 const HOLD = 6.7 // seconds before the standings come up

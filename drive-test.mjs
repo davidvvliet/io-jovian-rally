@@ -25,8 +25,8 @@ const round = (n) => +n.toFixed(2)
 // For two wide cross sections at a bend, circles around the centre
 // samples may overlap even when the actual ribbon is well separated.
 // Test separation along each section's tangent before accepting it.
-function separated(a, b) {
-  const x = b.x - a.x,
+function separated(c, a, b) {
+  const x = c.dx(b.x - a.x),
     z = b.z - a.z
   const along = x * Math.sin(a.a) - z * Math.cos(a.a)
   const cross = Math.sin(a.a - b.a)
@@ -63,7 +63,7 @@ function geometry(c) {
   for (let i = 0; i < count; i++) {
     const p = nodes[i],
       q = nodes[(i + 1) % count]
-    assert(Math.abs(Math.hypot(p.x - q.x, p.z - q.z) - size) < 0.05, tag + ' degenerate segment')
+    assert(Math.abs(Math.hypot(c.dx(p.x - q.x), p.z - q.z) - size) < 0.05, tag + ' degenerate segment')
     const bend = angle(q.a - p.a)
     rotation += bend
     const width = road.half(i * size),
@@ -80,11 +80,11 @@ function geometry(c) {
     // an extra full sample spacing for features between the test points.
     for (let j = i + 16; j <= Math.min(count - 1, count + i - 16); j++) {
       const r = nodes[j]
-      const d2 = (p.x - r.x) ** 2 + (p.z - r.z) ** 2,
+      const d2 = c.dx(p.x - r.x) ** 2 + (p.z - r.z) ** 2,
         b = spans[j]
       closest2 = Math.min(closest2, d2)
       if (d2 <= (a.max + b.max + size) ** 2)
-        assert(separated(a, b) || separated(b, a), tag + ' overlapping branches ' + i + ' and ' + j)
+        assert(separated(c, a, b) || separated(c, b, a), tag + ' overlapping branches ' + i + ' and ' + j)
     }
     // Include the start seam, shoulder offsets and a continuous second lap.
     const s = i * size + len
@@ -146,7 +146,7 @@ function geometry(c) {
       }
     }
   }
-  assert(Math.abs(Math.abs(rotation) - 2 * Math.PI) < 0.001, tag + ' open or tangled spline')
+  assert(Math.abs(Math.abs(rotation) - (c.turn ? 0 : 2 * Math.PI)) < 0.001, tag + ' open or tangled spline')
   return { radius, gap }
 }
 
@@ -309,7 +309,7 @@ function cornerPace(courses) {
       const q = r.eruption?.aim(p, Math.max(9, p.speed * 0.55)) || c.at(p.s + Math.max(9, p.speed * 0.55))
       const e = angle(Math.atan2(q.x - p.x, p.z - q.z) - p.heading)
       const bend = Math.abs(angle(c.at(p.s + 30).a - c.at(p.s).a))
-      slide = style === 'slide' && (slide ? p.charge < 1 && bend > 0.12 : bend > 0.45)
+      slide = style === 'slide' && (slide ? p.charge < 1.15 && bend > 0.12 : bend > 0.45)
       const brake = style === 'brake' && c.road.corner(p.s + 4) > 0.36 && bend > 0.29 && p.speed > 30.5
       r.step({ gas: true, steer: Math.abs(e) > 0.05 ? Math.sign(e) : 0, brake, drift: slide })
     }
@@ -690,7 +690,7 @@ function progression(courses) {
       id < 4
         ? 8
         : [
-              7, 8, 9, 10, 11, 13, 14, 16, 22, 23, 24, 25, 33, 35, 37, 45, 49, 50, 61, 70, 81, 85, 96, 104,
+              4, 7, 8, 9, 10, 11, 13, 14, 16, 22, 23, 24, 25, 33, 35, 37, 45, 49, 50, 61, 70, 81, 85, 96, 104,
               108, 110, 111, 113,
             ].includes(id)
           ? 7
@@ -759,7 +759,7 @@ assert.deepEqual(
   moons.slice(7).map((m) => [m.name, m.seed, m.line]),
   routes
 )
-assert.equal(routes.length, satellites.length - 4)
+assert.equal(routes.length, satellites.length - 4 + moons.filter((m) => m.turn).length)
 assert.equal(new Set(routes.map((x) => x[1])).size, routes.length)
 const courses = moons.map((_, i) => new Course(i))
 progression(courses)

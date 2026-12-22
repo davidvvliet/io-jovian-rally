@@ -1,6 +1,6 @@
 // Bronze, silver and gold on every course, in single races, cups and time trials alike. Above gold, for experts, iridium.
 //   won(prefs,id)                 0 none, 1 bronze, 2 silver, 3 gold, 4 iridium. Kept in prefs.medals[id]
-//   earn(prefs,id,time,rookie)    stores a better medal and returns it, or 0. A race on Rookie gives silver at best
+//   earn(prefs,id,time,rookie,kit)  stores a better medal and returns it, or 0. A race on Rookie gives silver at best, one with power-ups gold
 //   medalRow(prefs,id)            the three target times, for course select
 //   medalLine(prefs,id,time,got)  the medal and the next target, for the results
 //   present(view,course,rank,first,time,sound)   the award: a shot like those in finale.js, with .card and .done
@@ -8,6 +8,7 @@
 import * as T from 'three'
 import { TIMES } from './medaltimes.js'
 import { moons } from './course.js'
+import { chart } from './juniper.js'
 import { PI, clamp, makeCanvas } from './mesh.js'
 import { format } from './ui.js'
 export const RANKS = ['', 'Bronze', 'Silver', 'Gold', 'Iridium']
@@ -16,8 +17,8 @@ export const rankOf = (id, time) => {
   return time <= t[3] ? 4 : time <= t[2] ? 3 : time <= t[1] ? 2 : time <= t[0] ? 1 : 0
 }
 export const won = (prefs, id) => prefs.medals?.[id] || 0
-export function earn(prefs, id, time, rookie) {
-  const r = Math.min(rankOf(id, time), rookie ? 2 : 4) // Rookie eases off by itself in the bends, so gold starts at Sport
+export function earn(prefs, id, time, rookie, kit) {
+  const r = Math.min(rankOf(id, time), rookie ? 2 : kit ? 3 : 4) // Rookie eases off by itself in the bends, so gold starts at Sport. A lucky vent must not decide about iridium
   if (r <= won(prefs, id)) return 0
   ;(prefs.medals ??= {})[id] = r
   return r
@@ -51,6 +52,7 @@ export function medalStyle() {
 export function medalRow(prefs, id) {
   medalStyle()
   const have = won(prefs, id)
+  if (!TIMES[id]) return '' // a course without measured times yet: no medals to show, nothing to crash
   // Iridium shows itself once you hold gold
   return (
     '<div class="medals">' +
@@ -68,10 +70,10 @@ export function medalRow(prefs, id) {
     '</div>'
   )
 }
-export function medalLine(prefs, id, time, got, rookie) {
+export function medalLine(prefs, id, time, got, rookie, kit) {
   medalStyle()
   const r = won(prefs, id),
-    next = TIMES[id][r]
+    next = TIMES[id]?.[r]
   return (
     '<div class="medalLine">' +
     coin(r) +
@@ -82,7 +84,13 @@ export function medalLine(prefs, id, time, got, rookie) {
         : r
           ? 'Medal held · ' + RANKS[r]
           : 'No medal yet') +
-    (next ? '<em>' + RANKS[r + 1] + ' ' + (rookie && r > 1 ? 'from Sport up' : format(next)) + '</em>' : '') +
+    (next
+      ? '<em>' +
+        RANKS[r + 1] +
+        ' ' +
+        (rookie && r > 1 ? 'from Sport up' : kit && r > 2 ? 'without power-ups' : format(next)) +
+        '</em>'
+      : '') +
     '</div>'
   )
 }
@@ -122,7 +130,7 @@ const METAL = [0, [0.8, 0.33, 0.13], [0.68, 0.74, 0.82], [1, 0.62, 0.1], [0.4, 0
 function relief(course, rank) {
   const S = 512,
     g = makeCanvas(S, S),
-    pts = course.nodes,
+    pts = course.turn ? course.nodes.map(chart) : course.nodes,
     xs = pts.map((n) => n.x),
     zs = pts.map((n) => n.z)
   const a = Math.min(...xs),

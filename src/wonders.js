@@ -175,6 +175,13 @@ function lens(scene, u, night, mist) {
 // shaders of karts and effects follow. One set of all of them is kept, so the next moon and every race find them ready.
 let spare
 export function warm(gl, scene, cam, tick) {
+  if (tick.build) {
+    tick.busy = () => {
+      if (!tick.build(9)) warm(gl, scene, cam, tick)
+      return true
+    }
+    return
+  } // a town goes up in bites, then its shaders
   const programs = (s) => {
     const all = new Set()
     for (const m of gl.compile(s, cam, scene)) {
@@ -201,7 +208,7 @@ export function warm(gl, scene, cam, tick) {
     }
     if (++frame < 8) return false
     if (!list) {
-      const night = (tick.night ? 1 : 0) + (tick.mist ? 2 : 0)
+      const night = tick.set ?? (tick.night ? 1 : 0) + (tick.mist ? 2 : 0)
       spare ??= []
       if (spare[night]) {
         tick.busy = null
@@ -286,7 +293,7 @@ function dust(count, time, u) {
 }
 // Ice that shows the world upside down. The picture comes from tick.before(); the ice adds depth: cracks at four levels, frost on top.
 let web
-function cracks() {
+export function cracks() {
   // red: scratches on the surface, green: cracks, blue: clouds of bubbles. Repeats
   if (web) return web
   const N = 512,
@@ -4186,7 +4193,11 @@ const worlds = {
 
 import { worlds as far } from './wonders-far.js'
 Object.assign(worlds, far)
+import { worlds as runs } from './wonders-runs.js'
+Object.assign(worlds, runs)
+import { town } from './wonders-juniper.js'
 export function wonder(scene, c) {
+  if (c.turn) return town(scene, c)
   const start = performance.now(),
     time = { value: 0 },
     w = (worlds[c.data.place] ?? road[c.data.place] ?? codex[c.data.place])(scene, c, time),
@@ -4241,7 +4252,7 @@ export function wonder(scene, c) {
         if (!k) break
         const up = k.y - c.ground(k.x, k.z)
         lampAt[i].set(k.x + 1.2 * sin(k.a), k.y + 1.0, k.z - 1.2 * cos(k.a), i ? 0.5 : 1)
-        lampTo[i].set(sin(k.a), -0.045 - min(0.12, up * 0.006), -cos(k.a), i ? 26 : 38)
+        lampTo[i].set(sin(k.a), -0.045 - min(0.12, up * 0.006), -cos(k.a), (i ? 26 : 38) * (w.reach ?? 1))
       }
     w.tick?.(t, race)
   }

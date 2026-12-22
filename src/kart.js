@@ -3109,7 +3109,7 @@ const minor = [
 ]
 function lightOf(c) {
   if (!c) return studio
-  if (c.id < 7) return { ...studio, ...worlds[c.id] }
+  if (c.id < 7) return { ...studio, ...worlds[c.id], ...c.data.light }
   if (c.data.light) return { ...studio, ...c.data.light }
   const q = new T.Color(family(c.id)?.base ?? 0x808080)
   // The same hue at even brightness tints whatever the ground would light: skyline, rim and fill
@@ -3422,7 +3422,7 @@ export function makeKart(parent, id = 0, { empty = false } = {}) {
     own.boost.value += ((boost ? 1 : 0) - own.boost.value) * (title ? 1 : Math.min(1, dt * 14))
     own.time.value = t
     own.spin.value = clamp(v * 2.2 - 0.4)
-    own.lamp.value = title ? 0 : 1
+    own.lamp.value = title === true ? 0 : 1
     own.power.value = title ? 0 : (boost ? 0.62 : 0.5 * fire) * (0.92 + 0.08 * sin(t * 71))
     own.reach.value = (boost ? 1.15 : 0.22 + 0.55 * fire) * (0.93 + 0.07 * sin(t * 69 + id))
     // Shade follows the heading; its normal is the road's

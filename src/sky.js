@@ -102,7 +102,7 @@ function paintStars(noise) {
 // A hand-picked strip from north to south. Each pair is a cloud belt's
 // starting latitude and color. Warp it around a handful of smaller eddies
 // and steer the bands either side of the Great Red Spot.
-const belts = [
+export const belts = [
   [-1, 0x766554],
   [-0.92, 0x8d7a61],
   [-0.86, 0xa99778],

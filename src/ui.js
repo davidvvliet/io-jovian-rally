@@ -2,6 +2,8 @@ import { teams } from './kart.js'
 import { KARTS, player, kartOf } from './karts.js'
 import { moons } from './course.js'
 import { clamp } from './mesh.js'
+import { chart, R } from './juniper.js'
+import { Slot } from './slot.js'
 const paths = {
   flag: 'M4 22V3M4 4c5-5 11 5 17 0v11c-6 5-12-5-17 0M10 3v11m5-9v11M4 9c5-5 11 5 17 0',
   cup: 'M7 3h10v7a5 5 0 1 1-10 0ZM7 5H3c0 5 1 7 5 7m9-7h4c0 5-1 7-5 7m-4 3v5m-5 1h10',
@@ -21,6 +23,8 @@ const paths = {
   home: 'M3 11l9-8 9 8v10h-7v-7h-4v7H3Z',
   map: 'M3 5l6-2 6 3 6-2v15l-6 2-6-3-6 2zm6-2v15m6-12v15',
   check: 'M3 12l6 6L21 6',
+  orbit:
+    'M12 8.5a3.5 3.5 0 1 1 0 7a3.5 3.5 0 0 1 0-7M4.5 17.5C1 15 4 9 10.500 6S22 4.500 20.800 8.500S15 17 9 18.600M18.200 14.500h.1',
 }
 export const icon = (k) =>
   '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="' +
@@ -35,14 +39,21 @@ export const format = (t) => {
 }
 export const place = (n) => n + (['th', 'st', 'nd', 'rd'][n] || 'th')
 const coords = (c) => {
-  const xx = c.nodes.map((n) => n.x),
-    zz = c.nodes.map((n) => n.z)
+  const flat = c.turn ? chart : (n) => n,
+    nodes = c.nodes.map(flat),
+    xx = nodes.map((n) => n.x),
+    zz = nodes.map((n) => n.z)
   const a = Math.min(...xx),
     b = Math.min(...zz),
     w = Math.max(...xx) - a,
     h = Math.max(...zz) - b
   const scale = 292 / Math.max(w, h)
-  return (n) => [180 + (n.x - a - w / 2) * scale, 180 + (n.z - b - h / 2) * scale]
+  return c.turn
+    ? (n) => {
+        n = chart(n)
+        return [180 + (n.x - a - w / 2) * scale, 180 + (n.z - b - h / 2) * scale]
+      }
+    : (n) => [180 + (n.x - a - w / 2) * scale, 180 + (n.z - b - h / 2) * scale]
 }
 const cut = (c, xy, color) =>
   c.road.path
@@ -82,9 +93,12 @@ export function wrongWay(r) {
 }
 
 export class Hud {
-  constructor(race, touch) {
+  constructor(race, touch, controls, learn) {
     this.race = race
     this.touch = touch
+    this.controls = controls
+    this.learn = learn
+    this.slot = new Slot(race, touch)
     const c = race.course
     this.xy = coords(c)
     this.route = new Path2D()
@@ -116,21 +130,7 @@ export class Hud {
           )
           .join('')
       : ''
-    el('hints').innerHTML =
-      key('W') +
-      ' Gas ' +
-      key('A D') +
-      ' Steer ' +
-      key('S') +
-      ' Brake ' +
-      key('Shift') +
-      ' Drift ' +
-      key('Space') +
-      ' Hop ' +
-      key('E') +
-      ' Boost ' +
-      key('Esc') +
-      ' Pause'
+    this.strip = this.plate = null
     this.notes = {}
     this.sore = 0
     this.say('')
@@ -145,7 +145,7 @@ export class Hud {
     }
     el('slide').hidden = el('pass').hidden = true
   }
-  // kind is the game event behind the words: lap, crash, diversion or boost
+  // kind is the game event behind the words: lap, crash, diversion or boost. move and bad: skill moves and power-ups
   note(text, kind = 'lap') {
     const now = this.race.time
     this.notes[kind] = { text, until: now + 1.04, last: now + 3 }
@@ -156,7 +156,7 @@ export class Hud {
     if (msg.className !== kind) msg.className = kind
   }
   // One line at a time: the first that applies. What needs an answer comes before news, and news before praise.
-  message(trick, tier) {
+  message(trick, tier, tip) {
     const r = this.race,
       p = r.player,
       now = r.time,
@@ -165,11 +165,20 @@ export class Hud {
     if (p.rail || p.hit || p.grind || p.scrape > 0.2) this.sore = now + 1.6
     const lap = this.notes.lap,
       urgent = wrongWay(r) ? 'Wrong way' : note('diversion')
-    if ((urgent || trick) && note('lap')) lap.until = Math.min(lap.last, now + 1.04) // the lap waits its turn
-    if (urgent) return [urgent, 'bad loud']
+    if ((urgent || trick || tip) && note('lap')) lap.until = Math.min(lap.last, now + 1.04) // the lap waits its turn
+    if (urgent) {
+      this.learn.hush()
+      return [urgent, 'bad loud']
+    }
+    if (tip) return [''] // a hint stands on the plate: nothing else speaks
     if (trick) return [trick, 'cue']
     if (note('lap')) return [note('lap'), 'big']
     if (note('crash')) return [note('crash'), 'bad']
+    // Moves and power-ups share a line: the later one speaks
+    const move = note('move'),
+      bad = note('bad')
+    if (bad && !(move && this.notes.move.until > this.notes.bad.until)) return [bad, 'bad']
+    if (move) return [move, 'move']
     if (tier >= 0) return [['Drift', 'Release', 'Super drift'][tier], 'tier' + tier]
     if (p.air < 0.5 && !p.leap && r.course.road.rub(p.s, p.side) > 0.5) return ['Off track', 'bad']
     if (note('boost')) return [note('boost'), 'big']
@@ -308,7 +317,7 @@ export class Hud {
     if (this.cells !== p.cells || this.pad !== pad) {
       this.pad = pad
       el('reserve').hidden = !ready || this.touch
-      el('reserve').textContent = (pad ? 'B' : 'E') + ' · BOOST'
+      el('reserve').innerHTML = this.controls.hint('boost') + ' · BOOST'
       el('cells').classList.toggle('full', ready)
       if (this.touch) el('touch').querySelector('[data-hold=KeyE]').classList.toggle('ready', ready)
       this.cells = p.cells
@@ -318,9 +327,9 @@ export class Hud {
     el('count').classList.toggle('armed', !!r.armed)
     if (!count) this.rookieTip = false
     el('rookieTip').hidden = !this.rookieTip
-    el('hints').hidden = pad || r.time > 4.6 || (r.time > 1.2 && p.steer !== 0)
-    el('launch').textContent =
-      count > 0 ? (r.time === 0 ? (r.armed ? 'Launch set' : 'Gas on 1') : 'Resume') : ''
+    const strip = this.learn.strip()
+    if (this.strip !== strip) el('hints').innerHTML = this.strip = strip
+    el('hints').hidden = !strip || r.time > 4.6 || (r.time > 1.2 && p.steer !== 0)
     const burn = el('burn')
     burn.hidden = !p.boost
     if (p.boost) {
@@ -329,9 +338,10 @@ export class Hud {
       burn.firstChild.style.transform = 'scaleX(' + clamp(p.boost / (p.burnTime || 1.68)) + ')'
       burn.classList.toggle('covered', p.action > 0 && p.label === 'Boost active')
     }
-    const gauge = el('slide'),
-      hint = this.touch ? 'Hop' : pad ? 'A' : 'Space'
-    const trick = p.trick ? 'Trick locked' : p.air > 0.5 && p.rampFlight && !p.rail ? hint + ' · Trick' : ''
+    const gauge = el('slide')
+    const trick = p.trick
+      ? (this.learn.speaks('roll') && ['', '', 'Barrel roll', 'Full spin'][p.stunt || 0]) || 'Trick locked'
+      : ''
     // Nothing charges in the air, so the bar leaves the line below it to the trick
     const tier = !p.drift || p.rampFlight || p.air > 0.5 ? -1 : p.charge > 0.94 ? 2 : p.charge >= 0.56 ? 1 : 0
     gauge.hidden = tier < 0
@@ -342,8 +352,14 @@ export class Hud {
         gauge.dataset.tier = tier
       }
     }
-    this.say(...(count > 0 ? [''] : this.message(trick, tier)))
-    if (el('msg').textContent) el('hints').hidden = true
+    this.say(...(count > 0 ? [''] : this.message(trick, tier, this.learn.line)))
+    const plate = this.learn.plate(count, r.armed, this.rookieTip)
+    if (this.plate !== plate) {
+      el('launch').innerHTML = this.plate = plate
+      el('hud').classList.toggle('tip', !!plate && !count)
+    }
+    this.slot.update(this.touch ? '' : this.controls.hint('fire'))
+    if (el('msg').textContent || plate) el('hints').hidden = true
     const g = el('map').getContext('2d')
     g.clearRect(0, 0, 360, 360)
     g.lineJoin = 'round'
@@ -381,7 +397,7 @@ export class Hud {
     }
     g.save()
     g.translate(px, py)
-    g.rotate(p.heading)
+    g.rotate(p.heading + (r.course.turn ? p.x / R : 0))
     g.beginPath()
     g.moveTo(0, -22)
     g.lineTo(17, 18)

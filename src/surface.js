@@ -1915,7 +1915,7 @@ function grain() {
 // The fast line, as metres right of the centre, with how hard the road is worked there (corners most). Relaxed for least
 // curvature on 15 m stations, then on 7.5 m. One float texel per 2.5 m of course, read by the vertex shader at v = s/8.7.
 const lines = new Map()
-function raceLine(id) {
+export function raceLine(id) {
   if (!lines.has(id)) {
     const c = new Course(id),
       EDGE = 6.2
@@ -1924,7 +1924,7 @@ function raceLine(id) {
       const m = Math.round(c.len / step),
         P = Array.from({ length: m }, (_, i) => {
           const p = c.at((i * c.len) / m)
-          return [p.x, p.z, Math.cos(p.a), Math.sin(p.a)]
+          return [p.x - (i * c.turn) / m, p.z, Math.cos(p.a), Math.sin(p.a)]
         })
       const old = d,
         o = n
@@ -2023,7 +2023,7 @@ const wearOf = (id, f) =>
 // Open ground on Europa is snow bright. An 8-bit map cannot say that under the game's .5-.9 vertex light, so the
 // material multiplies it back up. Growth creeping in from both road edges: sRGB colour, amount.
 const GAIN = { ground1: 1.95, shoulder1: 1.4 },
-  EDGE = { 0: [0xb08a3e, 0.72], 3: [0xb4cddd, 0.8], 4: [0x7f8a70, 0.6] }
+  EDGE = { 0: [0xb08a3e, 0.72], 3: [0xb4cddd, 0.8], 4: [0x8b949a, 0.5] }
 // The stock basic shader plus one fetch of the macro map at 1/10 scale, turned about 37 deg.
 export function surfaceMaterial(id, kind) {
   const key = kind + id
@@ -2159,7 +2159,7 @@ function roadShader(s, id, w, growth, low, high) {
       w.caustic
         ? `// Sunless, but the vents flicker: a slow web where two drifting noises agree.
     vec2 q=vMapUv*.85;float a=texture2D(uMacro,q+vec2(uTime*.011,uTime*.007),1.5).r+texture2D(uMacro,q.yx*1.27-vec2(uTime*.009,-uTime*.012),1.5).r-1.;
-    float web=exp(-abs(a)*15.);diffuseColor.rgb*=1.+web*1.1;`
+    float web=exp(-abs(a)*15.);diffuseColor.rgb*=1.+web*.5;`
         : ''
     }
     // Sheen: nothing underfoot, a soft reflection of the low sky where the road runs to the horizon, a streak below the sun.

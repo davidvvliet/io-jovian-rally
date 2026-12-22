@@ -278,7 +278,10 @@ export class Garage {
     const k = player(),
       list = (what ? helmets : liveries)(k),
       { prefs } = this.host
-    i = (i + list.length) % list.length
+    const n = list.length,
+      d = i < this.look[what] ? n - 1 : 1
+    i = (i + n) % n
+    while (list[i].secret && !list[i].done(prefs)) i = (i + d) % n // prizes of the career stay out of sight until won
     if (i === this.look[what]) return
     this.look[what] = i
     this.idle = 0
@@ -329,15 +332,8 @@ export class Garage {
         '</button>'
       )
     }
-    return (
-      liveries(k)
-        .map((x, i) => chip(x, 0, i))
-        .join('') +
-      '<span class="gap"></span>' +
-      helmets(k)
-        .map((x, i) => chip(x, 1, i))
-        .join('')
-    )
+    const show = (what) => (x, i) => (x.secret && !x.done(prefs) ? '' : chip(x, what, i))
+    return liveries(k).map(show(0)).join('') + '<span class="gap"></span>' + helmets(k).map(show(1)).join('')
   }
   note() {
     const k = player(),

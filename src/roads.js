@@ -5,7 +5,8 @@
 //   half(s)        tarmac, metres from the centre line to its edge
 //   limit(s,q)     how far the middle of a kart may go on side q (-1 left, 1 right), always positive
 //   wall(s,side,air) null or {over,back,turn,guide}: signed penetration, safe offset, slant, soft airborne return
-//   rub(s,side)    0 on tarmac, 1 on the shoulder, between on crust. Scales drag and loss of grip
+//   rub(s,side,t,rival)  0 on tarmac, 1 on the shoulder, between on crust. Scales drag and loss of grip. A fork may bring its own rub(s,metres from the lane's middle,t);
+//                  t is the time of the race, missing when a line is planned; rival is true when a rival asks for himself
 //   lane(s,side)   0 main road, 1 on the cut of a fork
 //   heading(s,l)   where lane l points at s, for steering help
 //   rate(s,l)      metres of s per metre driven in lane l, for looking ahead
@@ -429,12 +430,15 @@ export class Road {
     }
     return w
   }
-  rub(s, side) {
+  rub(s, side, time, rival) {
     if (Math.abs(side) <= this.half(s)) return 0
     if (this.data && this.kind(s, side) === 'apron') return 0 // paved, for slides that end wide
     if (this.fork && side > 0) {
       const c = this.mix(this.C, s)
-      if (c && Math.abs(side - c) < this.fork.hi + 1) return this.fork.rub
+      if (c && Math.abs(side - c) < this.fork.hi + 1) {
+        const r = this.fork.rub
+        return typeof r === 'function' ? r(s, side - c, time, rival) : r
+      }
     }
     return 1
   }

@@ -8,6 +8,7 @@ import { CUPS, trophy } from './cups.js'
 import { KARTS, player } from './karts.js'
 import { dress } from './kart.js'
 import { moons } from './course.js'
+import { LIDS, PAINTS } from './career.js'
 export const count = (p, r) => Object.values(p.medals || {}).filter((x) => x >= r).length
 const step = (how, n, have) => ({
   how,
@@ -86,6 +87,10 @@ function build() {
       lid('Contrail', 6, 0x1d1436, 0xbfa2ff, 0xff8a3c, iridium(10)),
     ],
   }
+  for (let k = 0; k < KARTS.length; k++) {
+    made.LIVERIES[k].push(...PAINTS)
+    made.HELMETS[k].push(...LIDS)
+  } // from the career
 }
 // Built on first use: the cups and the bonus runs have to be there first
 const all = (k) => {
@@ -120,7 +125,7 @@ export function news(prefs) {
       const key = k + '-' + x.id
       if (x.id !== 'team' && !seen.has(key) && x.done(prefs)) {
         prefs.seen.push(key)
-        got.push(q.name + ' ' + x.name + (x.id === 'special' ? ' helmet' : ''))
+        got.push(q.name + ' ' + x.name + (LIDS.includes(x) || x.id === 'special' ? ' helmet' : ''))
       }
     })
   )

@@ -234,7 +234,7 @@ function roadObjects(scene, c, b) {
       m.visible =
         !race ||
         (race.cooldowns[i] <= race.time &&
-          (race.player.x - m.position.x) ** 2 + (race.player.z - m.position.z) ** 2 < 132 ** 2)
+          c.dx(race.player.x - m.position.x) ** 2 + (race.player.z - m.position.z) ** 2 < 132 ** 2)
       m.position.y = m.userData.h + Math.sin(t * 3 + i) * 0.177
       m.rotation.y = t * 2.5 + i
     })
@@ -519,7 +519,7 @@ export function* layTrack(scene, c) {
     }
     yield
     // Hot rifts outside the safety fence, limited to isolated runs.
-    if (id === 0 || id === 1 || id === 4)
+    if (id === 0 || id === 1)
       for (let k = 0; k < 7; k++) {
         const start = ((k + 0.21 * rand()) * L) / 7
         if (

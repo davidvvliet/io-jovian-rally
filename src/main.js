@@ -15,15 +15,25 @@ import { MoonMap } from './moonmap.js'
 import { haunt, warm } from './works.js'
 import { news, wear } from './liveries.js'
 import { earn, medalRow, medalLine, medalCount, present } from './medals.js'
+import { Controls, cap } from './controls.js'
+import { Options } from './options.js'
+import { words } from './slot.js'
+import { trim, shut } from './bench.js'
+import { DRIVERS } from './rivals.js'
+import { Learn } from './learn.js'
+import { Career, slide, tally, meet } from './career.js'
 registerRuns(bonusData)
+// Three lists: circuits, bonus runs, small moons. Juniper Heights has the last number but belongs to the bonus runs
+const lists = [[], [], []]
+moons.forEach((m, i) => lists[i < 4 ? 0 : i < 7 || m.place === 'juniper' ? 1 : 2].push(i))
+const where = (m) => (m.place === 'juniper' ? 'Jupiter orbit' : m.name)
+const listOf = (i) => lists.findIndex((l) => l.includes(i)),
+  laps = (i) => (i < 4 || moons[i].place === 'juniper' ? 3 : 1)
 const menu = el('menu'),
   utility = el('utility'),
   hud = el('hud')
-const sound = new Sound(),
-  held = new Set()
+const sound = new Sound()
 const touch = matchMedia('(pointer:coarse)').matches
-const fingers = new Map(),
-  pressed = new Set()
 let prefs = { music: 80, effects: 100, muted: false, level: 1, records: {}, cups: {} }
 try {
   Object.assign(prefs, JSON.parse(localStorage.getItem('io-v1') || '{}'))
@@ -61,6 +71,7 @@ function sliders() {
   )
 }
 menu.addEventListener('input', (e) => {
+  if (options.slide(e)) return
   const name = e.target.dataset.volume
   if (!name) return
   prefs[name] = e.target.valueAsNumber
@@ -93,6 +104,9 @@ let sel = 0,
   tab = 0,
   shown = -1,
   jump = false,
+  item = false,
+  itemBack = false,
+  stage = null,
   previous,
   acc = 0,
   worldTime = 0,
@@ -106,6 +120,18 @@ const sounds = (k) => {
   sound.unlock()
   sound.fx(k)
 }
+// Every key, button and finger comes in here. While driving, an action; in the menus, the code of a key
+const controls = new Controls({
+  prefs,
+  save,
+  touch,
+  driving: () => state === 'drive',
+  press,
+  act,
+  wake: () => sound.unlock(),
+  tabs: () => ['pick', 'garage', 'map', 'help', 'career'].includes(state),
+})
+const learn = new Learn({ prefs, save, controls, touch })
 const button = (task, text, attr = '') => '<button data-cmd="' + task + '" ' + attr + '>' + text + '</button>'
 const action = (cmd, svg, text, on = false) =>
   button(cmd, '<span>' + icon(svg) + text + '</span>', 'class="action' + (on ? ' on' : '') + '"')
@@ -121,11 +147,7 @@ function tools() {
       : '')
 }
 function screen(s, html, selected = 0) {
-  if (s !== 'drive' && fingers.size) {
-    for (const btn of fingers.values()) btn.classList.remove('held')
-    fingers.clear()
-    pressed.clear()
-  }
+  if (s !== 'drive') controls.lift()
   state = s
   sel = selected
   menu.innerHTML = html
@@ -142,10 +164,12 @@ function background(idx = 0, preview = false) {
   view.load(course, null, preview)
   view.draw(worldTime, 0)
 }
+// Rows of the title screen: Career is on top once it is there
+const row = (k) => k + (career.open ? 1 : 0)
 function home(target = 0) {
-  grand = null
+  grand = stage = null
   race = null
-  background(0)
+  if (shown > -2) background(0)
   sound.mode('title')
   sound.warm()
   warmSmoke(() => state === 'home' || (state === 'pick' && id === 0))
@@ -154,6 +178,13 @@ function home(target = 0) {
     '<div class="home"><div class="logo">' +
       el('brand').innerHTML +
       '</div><div class="menuList">' +
+      (career.open
+        ? action(
+            'career',
+            'orbit',
+            'Career' + (career.line?.() ? '<small>' + career.line() + '</small>' : '')
+          )
+        : '') +
       action('race', 'flag', 'Single race') +
       action('prix', 'cup', 'Grand Prix') +
       action('trial', 'clock', 'Time trial') +
@@ -165,6 +196,7 @@ function home(target = 0) {
       '</div>',
     target
   )
+  career.home?.(menu.querySelector('.home'))
 }
 function panel(label, title, body, wide = false) {
   return (
@@ -194,6 +226,42 @@ const openGarage = (head, back, go) => (
   mode === 'trial' && warm(prefs, id),
   garage.open({ head, go: state === 'pick' && mode === 'trial' ? 'Start trial' : 'Race', back, start: go })
 )
+// What the career may use of the game. play({id} or {cup}, rivals 5 or [k], need, done(result), leave()) runs one stop
+const career = new Career({
+  view,
+  touch,
+  screen,
+  prefs,
+  save,
+  sound: (k) => sounds(k),
+  music: (n) => sound.mode(n),
+  learn: (name, song) => sound.learn?.(name, song),
+  panel,
+  action,
+  button,
+  back: backBtn,
+  audio: sound,
+  home: (k, keep) => {
+    shown = keep ? -2 : -1
+    home(k)
+  }, // keep: the picture on screen stays behind the title until another one is loaded
+
+  garage(head, back, go, k) {
+    background(k, true)
+    openGarage(head, back, go)
+  },
+  courseName: (k) => (moons[k].sat ? moons[k].name : moons[k].track),
+  difficulty: () => difficulty(),
+  play(spec) {
+    stage = { ...spec, rivals: Array.isArray(spec.rivals) ? spec.rivals : null }
+    mode = 'race'
+    score = []
+    round = 0
+    grand = spec.cup || null
+    id = grand ? grand.courses[0] : spec.id
+    start()
+  },
+})
 const map = new MoonMap({ screen, touch, sound: (k) => sounds(k) })
 const openMap = () =>
   map.open({
@@ -210,7 +278,17 @@ const openMap = () =>
       const t = prefs.records[recordKey(i)]
       return t && format(t)
     },
+    fast: kitBest,
     back: () => pick(0),
+    kit:
+      mode === 'race' &&
+      ((turn) => {
+        if (turn) {
+          prefs.kit = !learn.kit()
+          save()
+        }
+        return learn.kit()
+      }),
     level:
       mode === 'race' &&
       ((d) => {
@@ -222,51 +300,16 @@ const openMap = () =>
       }),
     go(k) {
       id = k
-      tab = 2
+      tab = listOf(k)
       background(k, true)
       openGarage(moons[k].name, () => pick(k), start)
     },
   })
 let returnTo
+const options = new Options({ screen, touch, controls, learn, sound: (k) => sounds(k), back })
 function instructions() {
   returnTo = { s: state, pos: sel }
-  screen(
-    'help',
-    panel(
-      KARTS[player()].name + ' ' + KARTS[player()].num,
-      'Controls',
-      '<div class="help">' +
-        (touch
-          ? '<p><strong>Left thumb</strong> · Slide between the arrows to steer. Lift to straighten.</p>' +
-            '<p><strong>Right thumb</strong> · Hold Gas. Slide up to Drift and back to Gas to release. Drift and Hop keep the throttle open.</p>' +
-            '<p>Hold Brake to slow down and reverse. Tap the pause button to stop the race.</p>'
-          : [
-              ['Accelerate / brake & reverse', 'W / S', '↑ / ↓'],
-              ['Steer', 'A / D', '← / →'],
-              ['Hold to drift through a turn', 'Shift'],
-              ['Thruster hop', 'Space'],
-              ['Look back / time trial ghost', 'Q / G'],
-              ['Reset to track', 'R'],
-              ['Pause / mute / fullscreen', 'Esc / M / F'],
-            ]
-              .map(
-                ([k, ...v]) => '<div><span>' + k + '</span><span>' + v.map(key).join(' ') + '</span></div>'
-              )
-              .join('')) +
-        '<p>Press gas on <strong>1</strong> for a fast start. Brake or drift at the <strong>amber bars</strong>. Rookie eases off for you. Release a drift on gold sparks for a boost or blue for a longer burst.</p>' +
-        '<p>Bank <strong>5 yellow cells</strong> and ' +
-        (touch ? 'tap Boost' : 'press ' + key('E')) +
-        ' to spend them. After a blue ramp, ' +
-        (touch ? 'tap Hop' : 'press Space') +
-        ' in the air to earn a landing boost.</p>' +
-        (touch
-          ? ''
-          : '<p class="dim">Gamepad · Left stick to steer, RT to drive, LT to brake, X to drift, A to hop or trick, B to boost, Start to pause.</p>') +
-        '</div>' +
-        action('back', 'back', 'Back'),
-      true
-    )
-  )
+  options.open()
 }
 const difficulty = () =>
   '<div class="choice"><span>Difficulty</span>' +
@@ -276,40 +319,48 @@ const difficulty = () =>
   '</b>' +
   button('harder', icon('right'), 'aria-label="Raise difficulty"') +
   '</div>'
+// Difficulty and power-ups share a line
+const kitSwitch = (on) =>
+  '<button class="switch' +
+  (on ? ' lit' : '') +
+  '" data-cmd="kit" role="switch" aria-checked="' +
+  on +
+  '">Power-ups <b>' +
+  (on ? 'On' : 'Off') +
+  '</b></button>'
+const kitKey = () => button('kit', key(controls.pad ? 'X' : 'U') + ' Power-ups', 'class="keys"')
+const settings = () => '<div class="choices">' + difficulty() + kitSwitch(learn.kit()) + '</div>'
 function championship() {
   background(CUPS[cupAt].courses[0], true)
   screen(
     'prix',
     cupScreen(prefs, cupAt, {
       level: prefs.level,
-      difficulty: difficulty(),
+      difficulty: settings(),
       action: action('startCup', 'flag', 'Choose kart'),
-      back: backBtn(),
+      back: backBtn() + kitKey(),
     })
   )
 }
 function pick(next = id) {
   id = next
-  tab = id < 4 ? 0 : id < 7 ? 1 : 2
+  tab = listOf(id)
   if (tab === 2) return openMap()
   const m = moons[id]
   background(id, true)
-  const n = tab === 0 ? 0 : 4,
-    end = tab === 0 ? 4 : 7
-  const items = moons
-    .slice(n, end)
-    .map((q, i) =>
+  const items = lists[tab]
+    .map((k, i) =>
       button(
-        'pick' + (n + i),
-        diagram(n + i === id ? course : new Course(n + i), n + i === id ? '#141e2a' : '#99b2da') +
+        'pick' + k,
+        diagram(k === id ? course : new Course(k), k === id ? '#141e2a' : '#99b2da') +
           '<span><small>' +
-          q.name +
+          where(moons[k]) +
           '</small>' +
-          q.track +
+          moons[k].track +
           '</span><em>0' +
           (i + 1) +
           '</em>',
-        'class="selectable' + (n + i === id ? ' on' : '') + '"'
+        'class="selectable' + (k === id ? ' on' : '') + '"'
       )
     )
     .join('')
@@ -333,76 +384,70 @@ function pick(next = id) {
       '<div class="details"><span>' +
       (course.len / 1000).toFixed(2) +
       ' KM &nbsp; / &nbsp; ' +
-      (id <= 3 ? '3 LAPS' : '1 LAP') +
+      (laps(id) > 1 ? laps(id) + ' LAPS' : '1 LAP') +
       '</span><span>Best &nbsp;' +
       (prefs.records[recordKey()] ? format(prefs.records[recordKey()]) : '—') +
+      (kitBest(id) && ' &nbsp;·&nbsp; Power-ups &nbsp;' + kitBest(id)) +
       '</span></div>' +
       medalRow(prefs, id) +
       (mode === 'trial'
-        ? '<p class="trialtip">Race your own ghost. Gold unlocks the works ghost. Press G to switch.</p>'
-        : difficulty()) +
+        ? '<p class="trialtip">Race your own ghost. Gold unlocks the works ghost. Press ' +
+          cap(controls.keys.ghost[0]) +
+          ' to switch.</p>'
+        : settings()) +
       '<div class="menuList">' +
       action('start', 'play', 'Choose kart') +
       '</div></section>' +
       '<div class="route">' +
       diagram(course) +
       '<div class="head">' +
-      (m.sat ? m.sat.km.toLocaleString('en-US') + ' km from Jupiter' : m.name) +
+      (m.sat ? m.sat.km.toLocaleString('en-US') + ' km from Jupiter' : where(m)) +
       '</div><h2>' +
       (m.sat ? m.name : m.track) +
       '</h2></div>' +
       '<div class="footer">' +
       backBtn() +
       button('nextTab', key('Tab') + ' Series', 'class="keys"') +
+      (mode === 'trial' ? '' : kitKey()) +
       '</div>'
   )
 }
-function recordKey(i = id) {
-  return mode + '-' + i + '-r' + recordVersion(i)
+function recordKey(i = id, kit = false) {
+  return (kit ? 'kit' : mode) + '-' + i + '-r' + recordVersion(i)
+}
+const kitBest = (i) => {
+  const t = mode === 'race' && prefs.records[recordKey(i, true)]
+  return t ? format(t) : ''
 }
 const courseName = () => (course.data.sat ? course.data.name : course.data.track)
-// Short pulses for the final lap expire
-// on their own, even when a pad disconnects or the tab loses focus.
-const pulses = {
-  erupt: [320, 0.54, 0.16],
-  leap: [115, 0.19, 0.42],
-  bomb: [175, 0.44, 0.67],
-  touchdown: [190, 0.71, 0.28],
-  fracture: [185, 0.28, 0.47],
-  calve: [290, 0.36, 0.11],
-  storm: [185, 0.15, 0.42],
-  induction: [320, 0.08, 0.53],
-  impact: [330, 0.65, 0.3],
-}
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
-function pulse(cue) {
-  const motor = pad?.vibrationActuator
-  if (!motor?.playEffect || reducedMotion.matches) return
-  const [duration, strongMagnitude, weakMagnitude] = pulses[cue]
-  try {
-    motor.playEffect('dual-rumble', { duration, strongMagnitude, weakMagnitude })?.catch(() => {})
-  } catch {} // Some browsers expose the actuator without dual-rumble support.
-}
-function gameEvent(k, label, strength) {
+// kart: whose it is, undefined for the player, else 1 to 5
+function gameEvent(k, label, strength, kart) {
   if (k === 'lap' && race.laps > 1 && race.player.lap === race.laps) sound.finalLap()
   if (k === 'lap' || k === 'crash' || k === 'diversion' || label === 'Super drift') overlay.note(label, k)
+  const [text, colour] = words(race, k, label, kart)
+  learn.event(k, label, kart)
+  if (text && learn.speaks(k)) overlay.note(text, colour)
   const cue =
     k === 'crash' && label === 'Lava bomb' ? 'bomb' : k === 'land' && strength === 2 ? 'touchdown' : k
-  if (pulses[cue]) pulse(cue)
-  view.event(k, strength)
-  sound.fx(cue, strength)
+  if (!kart) controls.pulse(cue)
+  view.event(k, strength, kart)
+  sound.fx(cue, strength, kart)
 }
 function start() {
   shown = -1
   course = view.preview && view.c.id === id ? view.c : new Course(id)
+  const duel = stage?.rivals
+  meet(duel ? duel[0] : -1)
   race = new Race(
     course,
     mode,
     prefs.level,
     gameEvent,
     __TEST__ ? 932 : Math.floor(Math.random() * 999999),
-    KARTS[player()].tune
+    KARTS[player()].tune,
+    { kit: mode === 'race' && learn.kit(), ...(duel && { count: 1, drivers: [DRIVERS[duel[0]]] }) }
   )
+  if (__TEST__) window.fakeKit?.(race)
   if (mode === 'trial') {
     race.tape = new Tape(course)
     race.tape.kart = prefs.tapes?.[id]
@@ -410,14 +455,16 @@ function start() {
     race.tape.record(race.player)
   }
   view.load(course, race)
-  overlay = new Hud(race, touch)
+  touch ? shut() : trim() // the workshop of the small pictures: a phone has few contexts to spare
+  learn.begin(race)
+  overlay = new Hud(race, touch, controls, learn)
   if (race.rookie && course.road.data?.turns && !prefs.rookieTip) {
     overlay.rookieTip = true
     prefs.rookieTip = true
     save()
   }
   count = race.count = 3
-  jump = boost = launch = wasGas = false
+  jump = boost = launch = wasGas = item = itemBack = false
   sound.grid(player())
   sound.mode('drive', [0, 1, 2, 2, 1, 0, 2][id] ?? id % 3, id)
   screen('drive', '')
@@ -428,8 +475,8 @@ function start() {
 }
 function pause() {
   if (state !== 'drive') return
-  held.clear()
-  jump = boost = launch = wasGas = false
+  controls.held.clear()
+  jump = boost = launch = wasGas = item = itemBack = false
   sound.mode('pause')
   screen(
     'pause',
@@ -440,7 +487,7 @@ function pause() {
         action('resume', 'play', 'Resume') +
         action('start', 'restart', 'Restart race') +
         action('help', 'pad', 'Controls') +
-        action('quit', 'home', grand ? 'Leave cup' : 'Select course') +
+        action('quit', 'home', grand ? 'Leave cup' : stage ? 'Leave' : 'Select course') +
         '</div>' +
         action('graphics', 'screen', 'Graphics <b>' + view.graphics.mode + '</b>') +
         sliders()
@@ -459,17 +506,21 @@ function resume() {
 function finish() {
   const r = race,
     trial = mode === 'trial',
-    pb = prefs.records[recordKey()]
+    kit = !!race.kit,
+    mine = recordKey(id, kit),
+    pb = prefs.records[mine]
   const best = !pb || pb > r.time
   if (best) {
-    prefs.records[recordKey()] = r.time
+    prefs.records[mine] = r.time
     if (race.tape) {
       race.tape.save()
       ;(prefs.tapes ??= {})[id] = player()
     }
   }
+  tally(prefs, r, player())
+  learn.end()
   const first = !medalCount(prefs),
-    got = earn(prefs, id, r.time, r.rookie)
+    got = earn(prefs, id, r.time, r.rookie, kit)
   save()
   new Finale(view, r)
   screen('finish', view.shot.card)
@@ -530,11 +581,31 @@ function finish() {
         )
         .join('')
     save()
-    const again = grand
-      ? round < 3
-        ? action('next', 'flag', 'Next circuit')
-        : action('prix', 'cup', 'New cup')
-      : action('start', 'restart', 'Race again')
+    const last = !grand || round === 3,
+      won = (grand ? cupPlace : r.place) <= (stage?.need || 1)
+    if (stage && last)
+      stage.result = {
+        place: grand ? cupPlace : r.place,
+        time: grand ? score.find((s) => s.name === 'You').time : r.time,
+        won,
+        points: grand ? score.find((s) => s.name === 'You').pt : 0,
+        race: r,
+        level: prefs.level,
+      }
+    const on = action('continue', 'play', 'Continue'),
+      retry = action('retry', 'restart', 'Try again')
+    const again =
+      stage && last
+        ? won
+          ? on
+          : retry +
+            (prefs.level ? action('retryEasier', 'restart', 'Try again on ' + levels[prefs.level - 1]) : '') +
+            on
+        : grand
+          ? round < 3
+            ? action('next', 'flag', 'Next circuit')
+            : action('prix', 'cup', 'New cup')
+          : action('start', 'restart', 'Race again')
     const overall = grand && round === 3 ? score.find((s) => s.name === 'You') : null
     const time = overall ? overall.time : r.time
     const caption = overall
@@ -545,9 +616,13 @@ function finish() {
           : 'PB ' + format(pb)
         : !pb
           ? 'Race time'
-          : best
-            ? 'New race PB'
-            : 'Race PB ' + format(pb)
+          : kit
+            ? best
+              ? 'New PB with power-ups'
+              : 'PB with power-ups ' + format(pb)
+            : best
+              ? 'New race PB'
+              : 'Race PB ' + format(pb)
     const unlocked = news(prefs)
     save()
     const show = () =>
@@ -565,7 +640,7 @@ function finish() {
             '</h2><span class="head">' +
             caption +
             '</span></div>' +
-            (overall ? '' : medalLine(prefs, id, r.time, got, r.rookie)) +
+            (overall ? '' : medalLine(prefs, id, r.time, got, r.rookie, kit)) +
             unlocked +
             total +
             '<div class="table">' +
@@ -573,7 +648,13 @@ function finish() {
             '</div>' +
             '<div class="menuList">' +
             again +
-            action('quit', grand ? 'home' : 'map', grand ? 'Main menu' : 'Select course') +
+            (stage && last
+              ? ''
+              : action(
+                  'quit',
+                  grand ? 'home' : 'map',
+                  grand && !stage ? 'Main menu' : stage ? 'Leave' : 'Select course'
+                )) +
             '</div>'
         )
       )
@@ -628,14 +709,13 @@ function back() {
     } else home(returnTo.pos)
   } else if (state === 'drive') pause()
   else if (state === 'pause') resume()
-  else if (state === 'pick' || state === 'prix') home(state === 'prix' ? 1 : mode === 'trial' ? 2 : 0)
+  else if (state === 'pick' || state === 'prix') home(row(state === 'prix' ? 1 : mode === 'trial' ? 2 : 0))
   else if (state === 'results') command('quit')
 }
 function advance(dir) {
   if (state === 'pick') {
-    const n = [0, 4, 7][tab],
-      len = [4, 3, moons.length - 7][tab]
-    pick(n + wrap(id - n + dir, len))
+    const l = lists[tab]
+    pick(l[wrap(l.indexOf(id) + dir, l.length)])
     return
   }
   if (state === 'prix') {
@@ -649,7 +729,7 @@ function advance(dir) {
   rows[sel].classList.add('on')
 }
 function command(k) {
-  if (!k || garage.command(k) || map.command(k)) return
+  if (!k || career.command?.(k) || options.command(k) || garage.command(k) || map.command(k)) return
   if (k === 'mute') {
     prefs.muted = !prefs.muted
     sound.mute(prefs.muted)
@@ -666,6 +746,10 @@ function command(k) {
   sounds(k === 'start' || k === 'startCup' ? 'start' : 'select')
   if (k === 'back') back()
   if (k === 'advance') advance(1)
+  if (k === 'career' && career.open) {
+    shown = -1
+    career.open()
+  }
   if (k === 'race' || k === 'trial') {
     mode = k
     grand = null
@@ -690,8 +774,14 @@ function command(k) {
     cupAt = +k.slice(3)
     championship()
   }
-  if (k.startsWith('tab')) pick([0, 4, 7][+k.slice(3)])
-  if (k === 'nextTab' && state === 'pick') pick([4, 7, 0][tab])
+  if (k.startsWith('tab')) pick(lists[+k.slice(3)][0])
+  if (k === 'nextTab' && state === 'pick') pick(lists[(tab + 1) % 3][0])
+  if (k === 'kit') {
+    prefs.kit = !learn.kit()
+    save()
+    if (state === 'prix') championship()
+    else if (state === 'pick') pick()
+  }
   if (k.startsWith('pick')) pick(+k.slice(4))
   if (k === 'harder' || k === 'easier') {
     prefs.level = wrap(prefs.level + (k === 'harder' ? 1 : -1), levels.length)
@@ -706,7 +796,7 @@ function command(k) {
     if (!touch) menu.querySelector('[data-volume]').focus()
   }
   if (k === 'start') {
-    if (state === 'pick') openGarage(course.data.track + ' • ' + course.data.name, () => pick(), start)
+    if (state === 'pick') openGarage(course.data.track + ' • ' + where(course.data), () => pick(), start)
     else start()
   }
   if ((k === 'graphics' || k === 'graphicsBack') && state === 'pause') {
@@ -724,7 +814,35 @@ function command(k) {
   }
   if (k === 'pause') pause()
   if (k === 'resume') resume()
+  if (k === 'continue' && stage) {
+    const s = stage
+    grand = stage = null
+    shown = -1
+    s.done(s.result)
+    return
+  }
+  if (k === 'retryEasier' && stage) {
+    prefs.level--
+    save()
+    k = 'retry'
+  }
+  if (k === 'retry' && stage) {
+    score = []
+    round = 0
+    if (grand) id = grand.courses[0]
+    start()
+    return
+  }
   if (k === 'quit' && grand && (state === 'pause' || (state === 'results' && round < 3))) return confirmExit()
+  if ((k === 'quit' || k === 'abandon') && stage) {
+    const s = stage
+    restoreCup = null
+    grand = stage = null
+    shown = -1
+    sound.mode('title')
+    s.leave()
+    return
+  }
   if (k === 'quit' || k === 'abandon') {
     restoreCup = null
     if (grand) {
@@ -741,26 +859,31 @@ function command(k) {
   }
 }
 
+// One press of an action while driving, from a key, a button or a thumb
+function act(name) {
+  if (name === 'ghost' && race.tape?.best) {
+    overlay.note(race.tape.turn())
+    save()
+    view.summon()
+  }
+  if (name === 'reset' && count <= 0) race.reset()
+  if (count) return
+  if (name === 'hop') jump = true
+  if (name === 'boost') boost = true
+  if (name === 'fire') item = true
+}
 function press(code) {
   if (code === 'KeyM') return command('mute')
-  if (code === 'KeyF') return command('full')
+  if (code === 'KeyF' && state !== 'drive') return command('full')
+  if (state === 'ending') return career.press?.(code)
   if (state === 'finish') return view.shot.skip()
-  if (garage.press(code) || map.press(code)) return
+  if (career.press?.(code) || options.press(code) || garage.press(code) || map.press(code)) return
   if (code === 'Escape' || code === 'KeyP') return command('back')
-  if (state === 'drive') {
-    if (code === 'KeyG' && race.tape?.best) {
-      overlay.note(race.tape.turn())
-      save()
-      view.summon()
-    }
-    if (code === 'KeyR' && count <= 0) race.reset()
-    if (!count && code === 'Space') jump = true
-    if (!count && code === 'KeyE') boost = true
-    return
-  }
+  if (state === 'drive') return
   if (code === 'Enter' || code === 'Space') command('accept')
   if (code === 'Tab' && state === 'pick') command('nextTab')
   if (code === 'KeyH' && state === 'home') command('help')
+  if (code === 'KeyU' && (state === 'prix' || (state === 'pick' && mode !== 'trial'))) command('kit')
   if (code === 'KeyV' && state === 'home') command('audio')
   if (['ArrowDown', 'KeyS', 'ArrowUp', 'KeyW'].includes(code)) {
     sounds('select')
@@ -777,57 +900,48 @@ function press(code) {
     }
   }
 }
-document.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return
-  if (e.target.type === 'range' && e.code !== 'Escape' && e.code !== 'Enter') return
-  if (
-    ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Enter'].includes(e.code) ||
-    (e.code === 'Tab' && (state === 'pick' || state === 'garage' || state === 'map'))
-  )
-    e.preventDefault()
-  if (e.repeat || held.has(e.code)) return
-  sound.unlock()
-  held.add(e.code)
-  press(e.code)
-})
-document.addEventListener('keyup', (e) => held.delete(e.code))
-// Capture the finger, but let it roll onto another control without lifting.
-// Keep touch separate so releasing a key can't cancel a second input.
-function hold(id, btn) {
-  const prev = fingers.get(id)
-  if (prev === btn) return
-  if (btn) fingers.set(id, btn)
-  else fingers.delete(id)
-  if (prev) {
-    let active = false
-    for (const other of fingers.values()) if (other === prev) active = true
-    if (!active) {
-      pressed.delete(prev.dataset.hold)
-      prev.classList.remove('held')
-    }
-  }
-  if (btn) {
-    btn.classList.add('held')
-    const code = btn.dataset.hold
-    if (!pressed.has(code)) press(code)
-    pressed.add(code)
+// The slot under a thumb: a tap fires, sliding away from it fires behind
+let shot = null
+function fire(back) {
+  if (!count && state === 'drive') {
+    item = true
+    itemBack = back
   }
 }
 document.addEventListener('pointerdown', (e) => {
   sound.unlock()
+  if (state !== 'drive') return
+  if (e.target.closest('#slot')) {
+    e.preventDefault()
+    shot = { id: e.pointerId, x: e.clientX, y: e.clientY }
+    return
+  }
   const btn = e.target.closest('[data-hold]')
-  if (!btn || state !== 'drive') return
+  if (!btn) return
   e.preventDefault()
   btn.setPointerCapture(e.pointerId)
-  hold(e.pointerId, btn)
+  controls.finger(e.pointerId, btn)
 })
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-  document.addEventListener(type, (e) => hold(e.pointerId))
+  document.addEventListener(type, (e) => {
+    if (shot?.id === e.pointerId) {
+      if (type === 'pointerup') fire(false)
+      shot = null
+    }
+    controls.finger(e.pointerId)
+  })
 }
 document.addEventListener('pointermove', (e) => {
-  if (fingers.has(e.pointerId)) {
+  if (shot?.id === e.pointerId) {
+    if (Math.hypot(e.clientX - shot.x, e.clientY - shot.y) > 26) {
+      shot = null
+      fire(true)
+    }
+    return
+  }
+  if (controls.fingers.has(e.pointerId)) {
     const btn = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-hold]')
-    if (btn) hold(e.pointerId, btn)
+    if (btn) controls.finger(e.pointerId, btn)
     return
   }
   if (e.pointerType !== 'mouse' || state === 'pick') return
@@ -837,56 +951,27 @@ document.addEventListener('pointermove', (e) => {
   sel = list.indexOf(target)
   for (const b of list) b.classList.toggle('on', b === target)
 })
-document.addEventListener('click', (e) =>
-  state === 'finish' ? view.shot.skip() : command(e.target.closest('[data-cmd]')?.dataset.cmd)
-)
+document.addEventListener('click', (e) => {
+  if (state === 'finish') return view.shot.skip()
+  if (state === 'ending') return career.press?.('Pointer')
+  options.clicked = +(e.target.closest('[data-slot]')?.dataset.slot || 0)
+  command(e.target.closest('[data-cmd]')?.dataset.cmd)
+})
 window.addEventListener('resize', () => {
   view.resize()
   view.draw(worldTime, 0)
 })
 window.addEventListener('blur', () => {
-  held.clear()
+  controls.held.clear()
   pause()
 })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) pause()
   previous = performance.now()
 })
-let buttons = [],
-  pad = null
-function gamepad() {
-  try {
-    pad = navigator.getGamepads?.()[0]
-  } catch {
-    pad = null
-  }
-  if (!pad) {
-    buttons = []
-    return
-  }
-  const down = pad.buttons.map((b) => b.pressed)
-  for (const [i, k] of [
-    [0, state === 'drive' ? 'Space' : 'Enter'],
-    [1, state === 'drive' ? 'KeyE' : 'Escape'],
-    [9, 'Escape'],
-    [12, 'ArrowUp'],
-    [13, 'ArrowDown'],
-    [14, 'ArrowLeft'],
-    [15, 'ArrowRight'],
-    [5, 'Tab'],
-    ...(state === 'map'
-      ? [
-          [6, 'BracketLeft'],
-          [7, 'BracketRight'],
-        ]
-      : []),
-  ])
-    if (down[i] && !buttons[i]) press(k)
-  buttons = down
-}
-const hit = (a, b) => held.has(a) || held.has(b) || pressed.has(a) || pressed.has(b)
 function step() {
-  const gas = hit('KeyW', 'ArrowUp') || !!pad?.buttons[7]?.pressed
+  const hands = controls.read(),
+    gas = !!hands.gas
   if (count > 0) {
     if (!gas) launch = false
     else if (!wasGas && count <= 1 + 1e-6 && race.time === 0) launch = true
@@ -897,26 +982,26 @@ function step() {
     if (count < 0.00001) count = 0
     race.count = count
     if (Math.ceil(count) !== Math.ceil(t)) sound.fx(count ? 'select' : 'start')
-    jump = false
+    jump = item = false
     return
   }
   race.armed = false
-  const axis = pad?.axes[0] || 0
-  const steer = (hit('KeyD', 'ArrowRight') ? 1 : 0) - (hit('KeyA', 'ArrowLeft') ? 1 : 0)
-  const brake = hit('KeyS', 'ArrowDown') || pad?.buttons[6]?.pressed
-  const assist = !brake && (pressed.has('ShiftLeft') || pressed.has('Space') || pressed.has('KeyE'))
   race.step({
-    gas: gas || assist,
-    brake,
+    gas: hands.gas || hands.assist,
+    brake: hands.brake,
     boost,
     launch,
-    steer: steer || (Math.abs(axis) > 0.15 ? axis : 0),
-    drift: hit('ShiftLeft', 'ShiftRight') || pad?.buttons[2]?.pressed,
+    steer: hands.steer,
+    drift: hands.drift,
     jump,
+    item,
+    back: hands.back || itemBack,
   })
+  slide(race)
+  learn.step(hands.back || itemBack)
   race.tape?.record(race.player)
   view.step()
-  jump = boost = launch = false
+  jump = boost = launch = item = itemBack = false
   if (race.done) finish()
 }
 function coast(dt) {
@@ -934,9 +1019,9 @@ function render(dt) {
     preparePodium(view)
   if (state !== 'map' && (live || view.shot || !view.race)) {
     worldTime += dt
-    view.draw(worldTime, dt, held.has('KeyQ') || pad?.buttons[4]?.pressed)
+    view.draw(worldTime, dt, live && (controls.is('back') || controls.button('back')))
   }
-  if (live) overlay.update(count, !!pad)
+  if (live) overlay.update(count, !!controls.pad)
   if (live || state === 'finish') {
     const p = race.player
     const rumble = live && !count ? (view.blast?.rumble ?? view.fracture?.rumble) : 0
@@ -955,7 +1040,9 @@ function frame(now) {
   if (frozen || document.hidden) return
   const dt = clamp((now - (previous ?? now)) / 1000, 0, 0.13)
   previous = now
-  gamepad()
+  controls.poll(now)
+  options.frame(now)
+  if (state === 'career' || state === 'ending') career.frame?.(dt)
   if (state === 'drive') {
     if (count < 2.85) view.sample(dt)
     acc += dt
@@ -995,6 +1082,12 @@ if (__TEST__) {
     get count() {
       return count
     },
+    get hud() {
+      return overlay?.slot
+    },
+    controls,
+    options,
+    learn,
     get sound() {
       return sound
     },

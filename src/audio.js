@@ -2,6 +2,7 @@
 // sixteen steps. Lowercase starts at C4, uppercase at C5. x is Bb, y is G#.
 // A dash ties the previous step and a dot cuts it. Each cue transposes the
 // whole chart, including the bass and the answering parts, from C / A minor.
+import { forge, KitSound } from './kitsound.js'
 const harmony = {
   // Bass, then four keyboard voices
   C: [36, 55, 59, 62, 64],
@@ -536,6 +537,7 @@ function bank(ctx, queue) {
     const bell = 0.19 * sin(2381 * r) + 0.15 * sin(3127 * r) + 0.11 * sin(4591 * r) + 0.08 * sin(5083 * r)
     return bell * exp(-17 * t) + 0.86 * hiss() * exp(-10 * t)
   })
+  forge(sample, noise)
   return samples
 }
 
@@ -636,7 +638,7 @@ function rivalMix(sound) {
         v.gap = 0
         continue
       }
-      const dx = r.x - p.x,
+      const dx = race.course.dx(r.x - p.x),
         dy = r.y - p.y,
         dz = r.z - p.z
       const d2 = dx * dx + dy * dy + dz * dz
@@ -864,12 +866,17 @@ export class Sound {
     if (this.ctx) this.master.gain.setTargetAtTime(value ? 0 : 0.82, this.ctx.currentTime, 0.018)
   }
 
+  // A song of its own for a place outside the race: from then on mode(name) plays it. A name nobody has taught plays the title
+  learn(name, song) {
+    ;(this.known ??= {})[name] = compile(song)
+  }
+
   mode(state, moonIndex = 0, courseId = 0) {
     this.state = state
-    if (state === 'title') this.lift = -1
+    if (state !== 'drive' && state !== 'pause') this.lift = -1
     // Pause keeps the current arrangement running quietly under the menu.
     const track = courseId >= 7 ? sprints[(courseId - 7) % sprints.length] : cues[1 + moonIndex] || cues[1]
-    const next = state === 'pause' ? this.cue : state === 'title' ? cues[0] : track
+    const next = state === 'pause' ? this.cue : state === 'drive' ? track : this.known?.[state] || cues[0]
     if (next !== this.cue) {
       this.cue = next
       if (this.ctx) {
@@ -902,6 +909,7 @@ export class Sound {
     const pack = drive && !this.muted && race?.cars.length ? race : null
     if (pack && !this.rivals) this.rivals = rivalMix(this)
     this.rivals?.(pack, t)
+    ;(this.kit ??= new KitSound(this)).update(drive && !this.muted && race ? race : null, t) // also in a time trial: the moves are there
     const v = Math.max(0, Math.min(Math.abs(speed), 1))
     const track = drive ? race?.course : null,
       p = race?.player
@@ -1117,8 +1125,9 @@ export class Sound {
     }
   }
 
-  fx(name, strength = 1) {
-    if (!this.ctx || this.muted) return
+  // kart: whose it is, 0 or nothing the player
+  fx(name, strength = 1, kart = 0) {
+    if (!this.ctx || this.muted || (this.kit ??= new KitSound(this)).fx(name, strength, kart) || kart) return
     const t = this.ctx.currentTime + 0.004,
       bus = this.mix.fx,
       key = this.cue.key
