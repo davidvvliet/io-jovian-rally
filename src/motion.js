@@ -12,6 +12,7 @@
 // Few pieces, and each moves by its own law: numbers fall onto the glass, the place is a drum, results shoot in.
 // Big only while nobody has to steer: on the grid and after the flag. In between small, at the edge, and gone at once.
 // Reduced motion: the same slabs in the same places, nothing flies and nothing flashes.
+import { belt } from './dose.js'
 import { Metal } from './metal.js'
 import { place, format, el } from './ui.js'
 import { clamp } from './mesh.js'
@@ -599,7 +600,7 @@ export class Motion {
     const have = p.store ?? (this.tank ? p.boost / (p.burnTime || 1.68) : p.cells / 5),
       lit = p.lit ?? p.boost > 0,
       red = p.red || 0,
-      zone = r.course.hot?.length || r.wave ? 5 : 0
+      zone = p.red !== undefined && (belt(r.course) || r.course.hot?.length) ? 5 : 0
     const was = this.fuel
     this.fuel += (have - was) * min(1, dt * 18)
     this.glow = max(0, min(1, this.glow + (this.fuel - was) * 14) - dt * 2.6)
