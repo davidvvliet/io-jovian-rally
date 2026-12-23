@@ -18,6 +18,7 @@
 // structures follow the road if it changes.
 import * as T from 'three'
 import { HALF } from './course.js'
+import { Geyser } from './shelf.js'
 import { finishBuild, clamp, lerp, random, PI, TAU } from './mesh.js'
 import { surfaceMaterial, METRES } from './surface.js'
 import { pad, deckAt, OFF, LOW } from './launchpad.js'
@@ -2723,15 +2724,15 @@ const PLAN = [
     ['pad', 0, OFF, 27, { level: LOW }],
   ],
   [
-    ['launch', 0.05, 24, 20, { on: ['trough', 60], gate: 1 }],
+    ['launch', 0.05, 24, 20, { on: ['trough', 90, -2, 0, -1], gate: 1 }],
     ['drill', 0.08, -25, 24, { seed: 1 }],
     ['domes', 0.165, -19.6, 30, { R: 13 }],
-    ['ropeway', 0.215, 0, 64, { on: ['ridge', 62, -111, 0, 29], ends: [91, 58], gate: 1 }],
+    ['ropeway', 0.215, 0, 64, { on: ['ridge', 90, -110, 0, 29], ends: [92, 58], gate: 1 }],
     ['station', 0.405, 0, 40],
-    ['spheres', 0.445, -17.5, 24],
+    ['spheres', 0.522, 29, 24],
     ['drill', 0.48, 24, 24, { seed: 2 }],
-    ['antenna', 0.52, -20, 17],
-    ['rack', 0.68, 0, 24, { sign: 2 }],
+    ['antenna', 0.625, -24, 17],
+    ['rack', 0.592, 0, 24, { sign: 2 }],
     ['domes', 0.705, -19.6, 30, { R: 11 }],
     ['launch', 0.567, 29, 20],
     ['crane', 0.866, 0, 22],
@@ -2793,7 +2794,7 @@ const LINES = [
   [
     [0.1, 0.14, -18.6],
     [0.52, 0.555, 18.6],
-    [0.8, 0.86, 18.6],
+    [0.829, 0.869, 18.6],
   ],
   [
     [0.2985, 0.352, -19.8, 9.5],
@@ -2837,6 +2838,16 @@ export function landmarkSites(course) {
         const p = on(course, lerp(pts[i - 1][0], pts[i][0], j / 3), lerp(pts[i - 1][1], pts[i][1], j / 3))
         if (course.project(p.x, p.z).d > NEAR) more.push({ x: p.x, z: p.z, r: 5 })
       }
+  if (course.id === 1) {
+    const P = Geyser.path(course)
+    for (let t = 36; t < P.touch - 12; t += 11) more.push({ x: P[t].x, z: P[t].z, r: 15 })
+    const r = course.road.routes?.list.find((r) => r.d.deep)
+    if (r)
+      for (let u = 26; u < 186; u += 8) {
+        const p = r.point(u, 0, {})
+        more.push({ x: p.x, z: p.z, r: u < 44 ? 8 : 13 })
+      }
+  } // nothing under the flight, nothing where the crevasse opens
   return sites.concat(more)
 }
 

@@ -1138,6 +1138,7 @@ function frame(now) {
       acc -= STEP
     }
   } else acc = 0
+  view.tidy(state === 'drive')
   coast(dt)
   if (MENUS.has(state) && !sketch()) view.idle()
   render(dt)

@@ -283,11 +283,21 @@ export class Place {
     this.last = -9
   }
   // The echo stands ready before the start. Two rooms, each an answer of its own; only plugged in while it is heard. A weak device gets the two taps of audio.js instead
-  build() {
+  // Without air only what is in the ice comes back, the kart and its wheels; what he hears in his helmet does not. Two short rooms, light enough for a phone
+  build(ice) {
     const c = this.c,
       S = this.r.s.samples,
-      R = this.r
-    if (this.rooms || !S.iBore || !S.iHall || !c.createConvolver) return
+      R = this.r,
+      want = ice
+        ? [
+            ['near', 'xNear'],
+            ['wide', 'xWide'],
+          ]
+        : [
+            ['bore', 'iBore'],
+            ['hall', 'iHall'],
+          ]
+    if (this.rooms?.[want[0][0]] || want.some(([, n]) => !S[n]) || !c.createConvolver) return
     // At the rate of the device, and of one strength: what comes back is as strong as what goes in
     const fit = (b) => {
       const n = Math.round(b.duration * c.sampleRate),
@@ -308,16 +318,13 @@ export class Place {
       }
       return o
     }
-    const feed = c.createGain(),
-      wet = c.createGain()
-    this.feed = feed
+    const first = !this.rooms,
+      feed = (this.feed ??= c.createGain()),
+      wet = (this.home ??= c.createGain())
     this.wet = wet
-    wet.connect(R.dip)
-    this.rooms = {}
-    for (const [k, n] of [
-      ['bore', 'iBore'],
-      ['hall', 'iHall'],
-    ]) {
+    if (first) wet.connect(R.dip)
+    this.rooms ??= {}
+    for (const [k, n] of want) {
       const v = c.createConvolver(),
         g = c.createGain()
       v.normalize = false
@@ -327,7 +334,16 @@ export class Place {
       v.connect(wet)
       this.rooms[k] = { v, g, on: false, off: 0 }
     }
-    for (const n of [R.s.chassis, R.world, R.hits, R.s.mix.fx]) n.connect(feed)
+    if (first) {
+      for (const n of [R.s.chassis, R.world]) n.connect(feed)
+      this.loose = [R.hits, R.s.mix.fx].map((n) => {
+        const g = c.createGain()
+        g.gain.value = ice ? 0 : 1
+        n.connect(g)
+        g.connect(feed)
+        return g
+      })
+    }
   }
   // Nobody drives any more, or somewhere else: no room answers, not even the clicks of the menu
   empty() {
@@ -387,8 +403,17 @@ export class Place {
       this.any = list.some((r) => r.roof?.length)
       this.cave = volcano(c)
       this.tube = this.cave?.T ?? null
+      this.frozen = c.id === 2 && list.length > 0
+      for (const g of this.loose ?? []) g.gain.setTargetAtTime(this.frozen ? 0 : 1, t, 0.05)
+      if (this.frozen) {
+        this.room('bore', 0, t)
+        this.room('hall', 0, t)
+      } else {
+        this.room('near', 0, t)
+        this.room('wide', 0, t)
+      }
     }
-    if (this.any && !R.weak) this.build()
+    if (this.any && (!R.weak || this.frozen)) this.build(this.frozen)
     const w = (this.here = this.way(c, p)),
       roof = (this.roof = this.covered(w)),
       high = roof ? (w.r.ceil?.(w.u) ?? 0) : 0,
@@ -399,16 +424,23 @@ export class Place {
       for (const [x, z, r] of this.cave.sky) out = max(out, 0.6 * (1 - hypot(p.x - x, p.z - z) / (r + 3.5))) // the hole in the roof
     this.out += (out - this.out) * k
     this.hall += (wide - this.hall) * k
-    const inside = 1 - this.out
+    const inside = 1 - this.out,
+      ice = R.rift
+    ice.shape(t, p, c, w, race)
     this.breeze = 1 - 0.45 * (roof ? 1 : 0)
     // Under water the ceiling is far away. Only where such a way is hardly wider than a kart, rock answers from both sides
     const slit = w?.r.d.under ? 1 - go(w.r.half(w.u), 1.8, 4.2) : 0
-    if (this.any) {
+    if (this.frozen) {
+      if (this.any) {
+        this.room('near', roof ? 0.16 : ice.near, t)
+        this.room('wide', roof ? 0 : ice.wide, t)
+      }
+    } else if (this.any) {
       const fly = p.air > 0.1 ? 1.25 : 1,
         air = w ? pressure(w.r, w.u) : 1
       this.room('bore', roof && !wide ? 0.135 * air : 0.12 * slit, t)
       this.room('hall', roof ? (wide ? 0.135 * fly : 0.035) : 0, t)
-      if (!this.rooms) R.s.send.gain.setTargetAtTime(roof ? (wide ? 0.42 : 0.55) : 0.45 * slit, t, 0.05)
+      if (!this.rooms?.bore) R.s.send.gain.setTargetAtTime(roof ? (wide ? 0.42 : 0.55) : 0.45 * slit, t, 0.05)
     }
     const o = this.out
     this.far.gain.setTargetAtTime(0.16 + 0.84 * o, t, 0.05)

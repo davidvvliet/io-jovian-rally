@@ -4,6 +4,7 @@ import { Field } from './field.js'
 import { Meteor, wedge } from './meteor.js'
 import { fly, aloft } from './flight.js'
 import { Shelf } from './shelf.js'
+import { ENTRY } from './lines.js'
 import { angle, STEP as dt } from './course.js'
 import { clamp, lerp } from './mesh.js'
 import { DRIVERS, grid, Rivals } from './rivals.js'
@@ -79,12 +80,12 @@ export class Race {
     this.cars = this.cpu.cars
     // Io's last lap, see eruption.js
     course.deck = null
-    this.eruption =
-      this.cpu.er =
-      course.leap =
-        course.id === 0 && this.laps > 1
-          ? new Eruption(course, mode === 'trial' ? 0 : seed, mode === 'race' && level === 0)
-          : null // a trial has the same bombs every time
+    const io = (this.eruption =
+      course.id === 0 && this.laps > 1
+        ? new Eruption(course, mode === 'trial' ? 0 : seed, mode === 'race' && level === 0)
+        : null) // a trial has the same bombs every time
+    this.way = this.cpu.er = course.leap = io || this.shelf?.way || null
+    if (this.shelf) this.shelf.laps = this.laps
     if (course.tide) course.tide.last = this.eruption ? this.laps - 1 : 1e9
     this.rookie = mode === 'race' && level === 0
     this.contacts = new Uint8Array(this.cars.length)
@@ -289,15 +290,15 @@ export class Race {
       wound: 0,
     })
     if (f) {
-      const q = this.eruption.at(f.t)
+      const q = this.way.at(f.t)
       p.x = q.x
       p.z = q.z
       p.a = q.a
       p.y = this.course.ground(q.x, q.z) + 0.32
       f.q = 0
     }
-    if (this.eruption?.atTurn(p)) {
-      this.eruption.realign(p)
+    if (this.way?.atTurn(p)) {
+      this.way.realign(p)
       this.guided = true
     }
     this.waiting = 0
@@ -342,12 +343,15 @@ export class Race {
       c = this.course,
       L = c.len,
       v = p.speed,
-      er = this.eruption,
+      er = this.way,
       R = c.road.routes
     let lead = p.s
     for (let i = 0; i < this.cars.length; i++) lead = Math.max(lead, this.cars[i].s)
     R?.tick(this.time, Math.max(0, Math.floor(lead / L)))
-    const lapCue = this.shelf?.step(dt, p) || this.field?.step(dt, p) || this.meteor?.step(dt, p)
+    const lapCue =
+      this.shelf?.step(dt, p, this.cpu.pack, this.time, this.laps) ||
+      this.field?.step(dt, p) ||
+      this.meteor?.step(dt, p)
     if (lapCue) this.event(lapCue)
     const leap = p.leap,
       sky = leap?.fly
@@ -360,6 +364,24 @@ export class Race {
     const rub = leap ? 0 : c.road.rub(p.s, p.side, this.time),
       off = rub > 0,
       flying = p.air > 0
+    const W = this.shelf?.water(p),
+      wet = !!W?.wet
+    let dip = 0
+    const draw = this.shelf?.guide(p, dt, input.steer)
+    if (draw) {
+      p.travel = angle(p.travel + draw)
+      p.heading = angle(p.heading + draw)
+    }
+    if (wet && !p.wet) {
+      this.event('splash')
+      const q = this.shelf.ride.entry(p, p.a)
+      dip = this.shelf.ride.dip(v, q) - v
+      if (q < ENTRY.bad) this.event('heavy')
+      p.trick = false
+      p.vy *= 0.5
+      p.rampFlight = false
+    }
+    p.wet = wet
     const lastS = p.s
     p.hit = Math.max(0, p.hit - dt)
     p.boost = Math.max(0, p.boost - dt)
@@ -381,7 +403,7 @@ export class Race {
       icy = (icy + feel.ice) / 2
       carry = (carry + feel.carry) / 2
     }
-    if (flying || leap) {
+    if (flying || leap || wet) {
       front = rear = pace = 1
       sand = icy = carry = 0
     }
@@ -507,7 +529,7 @@ export class Race {
     const align = clamp((1.54 * error + 0.95 * bend) * (1 - 0.53 * Math.abs(p.steer)), -1.3, 1.3)
     const yaw =
       p.steer * (1.78 - 0.013 * Math.abs(v)) * tune.turn * (p.burn ? 0.7 : 1) + (p.drift ? 0.39 * p.drift : 0)
-    const slip = p.drift && !flying && !leap,
+    const slip = p.drift && !flying && !leap && !wet,
       into = clamp(p.steer * p.drift, -1, 1)
     const own = slip
       ? turn *
@@ -515,8 +537,11 @@ export class Race {
         Math.min(SLIDE.most, (total(v) / Math.max(9, Math.abs(v))) * arcOf(into)) *
         tune.turn *
         (p.burn ? 0.8 : 1)
-      : flying || leap
-        ? turn * yaw * (flying ? 0.59 : 1) * (1 - 0.39 * fast)
+      : flying || leap || wet
+        ? turn *
+          yaw *
+          (wet ? 1.1 : flying ? (this.shelf ? this.shelf.agile(p) : 0.59) : 1) *
+          (1 - 0.39 * fast)
         : turn *
           (yaw * (1 - 0.39 * fast) +
             p.steer *
@@ -526,7 +551,8 @@ export class Race {
                   (1.78 - 0.013 * Math.abs(v)) * (1 - 0.39 * fast)
               ))
     let rate =
-      own + Math.abs(turn) * align * (1 - 0.24 * fast) * (flying || leap || this.rookie ? 1 : GRIP.guide)
+      own +
+      Math.abs(turn) * align * (1 - 0.24 * fast) * (flying || leap || wet || this.rookie ? 1 : GRIP.guide)
     if (slip && rate * p.drift < 0) rate = 0
     p.bite = clamp(p.bite + dt * (p.drift ? SLIDE.bite[1] : -4))
     const hold = total(v, 1, grip),
@@ -534,7 +560,7 @@ export class Race {
     p.a = angle(p.a - p.twist) // where it would point without a knock
     let gone = 0,
       side = rate
-    if (!flying && !leap) {
+    if (!flying && !leap && !wet) {
       const t = corner(
         p,
         dt,
@@ -595,6 +621,7 @@ export class Race {
         pace +
       CARRY.cap * (carry < 0 ? CARRY.back : 1) * carry +
       MOVES.cap * p.surge +
+      (wet ? W.top - 4 : 0) +
       (p.boost ? FIRE.push[0] * p.red : 0)
     const thrust =
       ((17 +
@@ -612,7 +639,7 @@ export class Race {
     let accel = v > cap ? -(v - cap) * 1.22 : drive ? pull * thrust * fade(v, cap) + (1 - pull) * drag : drag
     if (drive) accel = Math.min(accel, 1.5 * hold * rear)
     if (foot) accel = foot * (v > 0 ? -stop : v > -10 ? -stop : 0) + (1 - foot) * accel
-    if (flying) accel = p.boost ? Math.max(0, accel) * 0.61 : 0
+    if (flying && !wet) accel = p.boost ? Math.max(0, accel) * 0.61 : 0
     else {
       accel -= v * (0.74 * rub + sand) + Math.sign(v) * (loose.scrub + gone)
       if (drive)
@@ -647,7 +674,13 @@ export class Race {
       accel += out
       p.wound = Math.max(0, p.wound - out * v * dt - p.wound * WIND.leak * dt)
     }
-    p.speed = clamp(v + dt * accel, -10, 58)
+    p.speed = clamp(v + dt * accel + dip, -10, 58)
+    if (wet && !leap) {
+      const s = Math.sin(p.travel),
+        k = Math.cos(p.travel)
+      p.speed += (W.ax * s - W.az * k) * dt
+      p.travel = angle(p.travel + ((W.ax * k + W.az * s) * dt) / Math.max(9, p.speed))
+    }
     const high = flying && p.side > 500 ? R.strip(p.side) : null
     if (high?.d.sky && (p.thrown > 0 || high.hole(high.metre(p.s)))) {
       fly(p, high, input.steer || 0, input.brake > 0.3 ? -1 : p.boost > 0 ? 1 : 0, dt)
@@ -669,7 +702,7 @@ export class Race {
       p.s = track.s
       p.side = track.side
     }
-    if (er && !(p.side > 500) && er.follow(p, L)) {
+    if (er && (er.any || !(p.side > 500)) && er.follow(p, L)) {
       track = er.at(p.leap.t)
       p.s = p.leap.base + track.s
       p.side = p.leap.q
@@ -781,7 +814,7 @@ export class Race {
       }
       p.under = c.tide.under(p.s, p.side, this.time) // which way the low road lies, for a kart that is on it beside a block
     }
-    const ground = c.floor(p.side, p.x, p.z) + 0.32
+    const ground = (p.leap && er.any ? er.bed(p.leap, p.x, p.z) : c.floor(p.side, p.x, p.z)) + 0.32
     let ramp = 0,
       launch = !!p.leap && !p.leap.fly && p.leap.t >= er.lip,
       runway = !!p.leap
@@ -794,6 +827,9 @@ export class Race {
         if (d >= -7 && d <= 0) ramp = (7 + d) * 0.15
         if (d > 0 && d <= p.s - lastS && v > 8) launch = true
       }
+    const edge = !leap && this.shelf?.edge(lastS, p)
+    if (edge) launch = true
+    if ((this.shelf?.sunk && !leap && this.shelf.lower(p.s)) || this.shelf?.lipped(p)) runway = true
     const kicker = !flying && this.meteor?.take(p, lastS, v)
     if (kicker) launch = true
     else if (this.meteor) ramp = Math.max(ramp, this.meteor.rise(p))
@@ -822,7 +858,8 @@ export class Race {
     if (R && p.crest && p.y - floor > 0.8 && (was > 500 || p.side > 500)) p.crest = false // off a crest and over an edge: nothing pulls him back down
     p.damping += (-196 * p.spring - 18 * p.damping) * dt
     p.spring += p.damping * dt
-    if (flying) {
+    if (flying && !(launch && er?.any)) {
+      // the geyser takes a kart that floats as well
       if (p.under && !p.over && p.y - floor > 1.8 && deep(this.time) > 0.3) {
         p.over = true
         p.rampFlight = true
@@ -834,10 +871,12 @@ export class Race {
         this.event('trick')
       }
       if (sky && p.leap) {
+        if (er.settle) p.speed = er.settle(p.leap, p.speed, dt)
         p.y = er.height(p.leap) + 0.32
         p.vy = er.climb(p.leap, p.speed)
       } else {
-        p.vy -= g * dt
+        if (wet) this.shelf.sink(p, g, dt, W)
+        else p.vy -= (this.shelf?.pull(p, g) ?? g) * dt
         p.y += p.vy * dt
       }
       if (p.crest) {
@@ -853,7 +892,10 @@ export class Race {
         p.vy = 0
         if (!p.crest) this.event('land', undefined, sky ? 2 : 1)
         const worth = this.moves.land(input, track.a)
-        if (sky) p.leap = null
+        if (sky) {
+          p.leap = null
+          if (this.shelf) this.event('column')
+        }
         const kick = this.meteor?.land(p)
         if (kick) {
           this.turbo(kick, 'Impact boost')
@@ -876,6 +918,11 @@ export class Race {
         p.rampFlight = p.trick = p.crest = false
         p.settle = 0.53
       }
+    } else if (wet && W.ay && !leap) {
+      p.vy = 6
+      p.y = Math.max(floor, p.y + p.vy * dt)
+      p.rampFlight = true
+      this.event('upwell')
     } else if (launch || (input.jump && v > 4 && p.thrust >= 0.99)) {
       const hx = p.vx * 0.07,
         hz = p.vz * 0.07,
@@ -885,19 +932,24 @@ export class Race {
             : c.floor(p.side, p.x + hx, p.z + hz) - ground + 0.32) / 0.07
       p.vy = (launch ? Math.max(3, v * (kicker ? wedge.slope : 0.15)) : 3.73) + clamp(slope, -2.1, 2.1)
       if (!launch && R) p.vy = jets(slope, v)
+      if (edge) {
+        p.vy = -v * this.shelf.steep()
+        this.event('drop')
+      }
       const lift = launch && c.data.jet?.(p, this.time)
       if (lift) this.turbo(lift, 'Geyser lift')
-      p.y = Math.max(floor, p.y) + p.vy * dt
+      p.y = (edge ? p.y : Math.max(floor, p.y)) + p.vy * dt
       if (launch && p.leap) {
         p.speed = er.launch(p)
         p.y = er.height(p.leap) + 0.32
         p.vy = er.climb(p.leap, p.speed)
         p.drift = p.charge = 0
         this.event('leap')
+        if (this.shelf) this.event('gasp')
       }
       // Button hops use the thruster to clear obstacles. Only a
       // ramp supplies the extra energy for a trick on landing.
-      p.rampFlight = launch
+      p.rampFlight = launch && !edge
       if (!launch) {
         this.moves.hop(input)
         // Divert forward thrust to the vertical jets.
@@ -916,7 +968,7 @@ export class Race {
       // Over an edge: the end of a route, its open side, a gap, the side of a ramp. He keeps the way he was going, and falls
       p.crest = false
       p.rampFlight = !!track.leap && v > 20
-      p.vy = clamp(p.vy, -9, 0.3 * Math.max(8, Math.abs(v))) - g * dt
+      p.vy = clamp(p.vy, this.shelf?.lipped(p) ? -11.5 : -9, 0.3 * Math.max(8, Math.abs(v))) - g * dt
       p.y += p.vy * dt
       if (track.leap) this.event('jump')
     } else if (drop > 2.25 && !off && !runway && v > 25 && !p.settle && !p.rail) {
@@ -945,8 +997,7 @@ export class Race {
       p.boost = current
       p.burnTime = current
     }
-    const vent = this.shelf?.cross(p, lastS)
-    if (vent) this.turbo(vent, vent > 0.5 ? 'Twin vents' : 'Ice vent')
+    // (no vents in the road: what rises in the ocean carries, see Shelf.water)
     if (!flying)
       for (const pad of c.pads) {
         const d = near(p.s - pad.s, L)

@@ -6,6 +6,7 @@ import { finishBuild, Batch, PI, TAU, random, clamp, lerp, part, makeCanvas, sha
 import { angle, HALF } from './course.js'
 import { surfaceMaterial } from './surface.js'
 import { trackside } from './edges.js'
+import { stripes } from './iceways.js'
 import { mouths, lowered, crossed, routesLook } from './routes-look.js'
 import { carve } from './cave.js'
 import { dip, drifts, taken } from './launchpad.js'
@@ -179,6 +180,7 @@ function roadObjects(scene, c, b) {
       const x = side * (4.85 + i * 1.22)
       const light = glow(lights, 0xff3201, x, 10.5, 1.49, 2.36, 1)
       const lamp = new T.Mesh(new T.BoxGeometry(0.9, 0.4, 0.083), new T.MeshBasicMaterial())
+      lamp.name = 'start lamp'
       lights.add(lamp)
       lamp.position.set(x, 10.5, 1.47)
       lamps.push({ lamp, light, step: i + 1 })
@@ -345,6 +347,7 @@ export function* layTrack(scene, c) {
       sheet: (w, h, m, n, fn, type) => groundSheet(scene, c.id, w, h, m, n, fn, type),
     })
   yield
+  if (c.id === 1 && road.routes) stripes(c, b)
   if (road.fork && !c.id) forkSign(b, c)
   const hole = c.id === 0 ? dip(c) : null // room for the launch site
   if (c.data.floor !== false)

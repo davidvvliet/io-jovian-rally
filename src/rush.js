@@ -18,6 +18,7 @@ import { Hull, steel } from './hull.js'
 import { Rain, shower } from './rain.js'
 import { Sea, deep as sea } from './sea.js'
 import { Moon, motor as rail } from './moon.js'
+import { Rift, glow } from './rift.js'
 const SR = 44100,
   PI = Math.PI,
   TAU = 2 * PI,
@@ -28,13 +29,13 @@ const SR = 44100,
 // Sounds that only some maps need: they are baked when such a map is on show and dropped when another one is. What is not in this list is there on every map
 const HOME = {
   0: 'bRock bChug gAsh gSlag gSkin gSmooth gCrust gSear gSand gGravel gPour pVolcano pDraught pLake pRun pShut',
-  1: 'bStep bReese eSea eStream eBub eSmoke eSing eGroan eSplash eSpout eGasp eFall fRoar fRattle',
-  2: 'bFunk',
+  1: 'bStep bReese eSea eStream eBub eSmoke eSing eGroan eSplash eSpout eGasp eFall fRoar fRattle gPour',
+  2: 'bFunk gAsh gGravel gCrust oGrate fRoar fRattle xWool xTone xLamp xSlip xGrain xNear xWide gPour',
   3: 'bRock gSand gGravel oGrate eFall jRail fRoar fRattle',
   4: 'bFunk bReese',
   5: 'bTribe bChug',
   6: 'bStep bReese',
-  118: 'bBrush bUpright bTap bVibes bThere tTrain tSpray tFount tGong wRain wGlass wRoof wTyre wCreek wDoor wHome wHum oJoint oSill oDeck oGrate gLawn gFord',
+  118: 'bBrush bUpright bTap bVibes bThere tTrain tSpray tFount tGong wRain wGlass wRoof wTyre wCreek wDoor wHome wHum oJoint oSill oDeck oGrate gLawn gFord gGravel gSand gPlank gMud',
 }
 const homes = new Map()
 for (const id in HOME) for (const n of HOME[id].split(' ')) homes.set(n, (homes.get(n) || new Set()).add(+id))
@@ -418,6 +419,7 @@ export function brew(samples, queue, ctx) {
   shower(tools)
   sea(tools)
   rail(tools)
+  glow(tools)
   const next = () => (first.jobs.length ? first : front.length ? front[0].q : rest.jobs.length ? rest : null)
   const bake = (ms) => {
     const end = performance.now() + ms
@@ -505,6 +507,11 @@ const DARK = new Set([
   'rCoil',
   'fRoar',
   'fRattle',
+  'xTone',
+  'xLamp',
+  'xSlip',
+  'xNear',
+  'xWide',
 ])
 const PEAK = { rPost: 0.045, rWhoosh: 0.15, rGate: 0.17 }
 
@@ -685,6 +692,7 @@ export class Rush {
     this.rain = new Rain(this)
     this.sea = new Sea(this)
     this.moon = new Moon(this)
+    this.rift = new Rift(this)
     const still = s.still
     if (still)
       s.still = (...a) => {
@@ -724,6 +732,7 @@ export class Rush {
     this.rain?.clear()
     this.sea?.clear()
     this.moon?.clear()
+    this.rift?.clear()
   }
   seat = []
   // How many voices there may be, and who may still come in when it gets full. Rank 3: boost, stage of a slide, countdown, warnings. They always come.
@@ -1132,6 +1141,7 @@ export class Rush {
     this.rain.update(t, p, c, race, go, v)
     this.sea.update(t, p, race, go, v)
     this.moon.update(t, p, c, this.place.here, go)
+    this.rift.update(t, p, race, go)
     this.tyres(p, c, t, v, air, go, flow)
     if (go) this.beside(p, c, t, v * slow)
     this.field(race, t, pace, flow)

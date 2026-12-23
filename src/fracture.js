@@ -6,6 +6,7 @@ import * as T from 'three'
 import { makeCanvas as canvas, random, clamp, lerp, TAU } from './mesh.js'
 import { line, half, seams } from './shelf.js'
 import { gapShape } from './clefts.js'
+import { HOLE, HOLEV } from './ocean.js'
 
 const motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
 const ease = (x) => {
@@ -974,18 +975,28 @@ export class Fracture {
               key = a.customProgramCacheKey()
             b.onBeforeCompile = (s, gl) => {
               was.call(a, s, gl)
-              Object.assign(s.uniforms, RIFT)
+              Object.assign(s.uniforms, RIFT, HOLE)
               s.vertexShader =
-                'varying vec3 vRift;\n' +
+                'varying vec3 vRift;varying float vGone;' +
+                HOLEV +
+                '\n' +
                 s.vertexShader.replace(
                   '#include <project_vertex>',
-                  '#include <project_vertex>\nvRift=(modelMatrix*vec4(transformed,1.)).xyz;'
+                  `#include <project_vertex>\nvRift=(modelMatrix*vec4(transformed,1.)).xyz;vGone=0.;
+            if(holeT>=0.){vec4 h_=hole(vRift.xz);vGone=h_.y;float d_=h_.x*9.*smoothstep(0.,1.6,holeT)+(h_.y>.5&&holeT<2.2?2.6*holeT*holeT:0.);mvPosition.xyz-=mat3(viewMatrix)*vec3(0.,d_,0.);gl_Position=projectionMatrix*mvPosition;vRift.y-=d_;}`
                 )
               s.fragmentShader =
+                'varying float vGone;' +
+                HOLEV +
                 COLD +
-                s.fragmentShader.replace(
-                  '#include <dithering_fragment>',
-                  `if(riftOn>0.||riftT>=0.){
+                s.fragmentShader
+                  .replace(
+                    'void main() {',
+                    'void main() {\nif(holeT>=0.?hole(vRift.xz).y>.5&&(holeT>2.2||vRift.y<-40.):holeO>.5&&hole(vRift.xz).z>.5)discard;'
+                  )
+                  .replace(
+                    '#include <dithering_fragment>',
+                    `if(riftOn>0.||riftT>=0.){
               ${road || ice || ground ? '' : 'float hi_=max(gl_FragColor.r,max(gl_FragColor.g,gl_FragColor.b)),paint_=smoothstep(.40,.75,(hi_-min(gl_FragColor.r,min(gl_FragColor.g,gl_FragColor.b)))/max(hi_,.02))*step(gl_FragColor.b,gl_FragColor.r);'}
               gl_FragColor.rgb=cold(gl_FragColor.rgb,${road ? '.45' : ice || ground ? '1.' : '.66*(1.-paint_)'});
               float far_=smoothstep(fogNear,fogFar,vFogDepth),up_=abs(normalize(cross(dFdx(vRift),dFdy(vRift))).y);
@@ -993,7 +1004,7 @@ export class Fracture {
               ${cut ? `gl_FragColor.rgb=rift(gl_FragColor.rgb,vRift,vFogDepth,${road ? '0.' : '1.'},${ice ? 'up_' : '1.'},far_);` : ''}
             }
             #include <dithering_fragment>`
-                )
+                  )
             }
             b.customProgramCacheKey = () => 'rift' + cut + ice + road + !a.map + key
             lit.set(a, b)

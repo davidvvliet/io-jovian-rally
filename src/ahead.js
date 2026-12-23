@@ -19,6 +19,7 @@ import { icing } from './ice.js'
 import { wonder } from './wonders.js'
 import { layTrack } from './road.js'
 import { surfaceMaterial, paintSurface, raceLine } from './surface.js'
+import { crust } from './deep.js'
 import { melting } from './fault.js'
 import { finishBuild } from './mesh.js'
 import { TideView, teach } from './tide-view.js'
@@ -65,6 +66,7 @@ function* world(job) {
   if (c.id > 3) return
   raceLine(c.id)
   yield
+  if (c.id === 1) crust()
   yield // what the shaders of a road ask for: 40 to 110 ms
   yield* first(job)
 }
@@ -140,6 +142,7 @@ function* once(view, scene, hurry) {
         for (const v of [m.map, m.lightMap, ...Object.values(m.uniforms ?? {}).map((u) => u.value)])
           if (v?.isTexture && !v.isRenderTargetTexture && !v.isDepthTexture) pictures.add(v)
       }
+  if (scene === view.scene) for (const v of view.ocean?.maps ?? []) pictures.add(v) // Europa's second map of holes comes into the shader only when the shelf breaks under somebody
   for (const v of pictures)
     if (gl.properties.get(v).__version !== v.version) {
       if (hurry()) return
@@ -158,6 +161,60 @@ function* once(view, scene, hurry) {
     drawn.add(o)
     yield
   }
+}
+// THE BROWSER CLEARS ITS MEMORY BEFORE IT TAKES LONG. When there has been no full collection for 100 s, Chrome does a thorough one that stands for 40 to 60 ms: in every race that is longer than that.
+// An ordinary one takes 5 to 12 ms. A page cannot ask for it, but it comes when enough memory has been handed out. So, 30 s after the last one, the race takes an empty array every 2 s until it has been: never written to,
+// they take no room. Slowly, because the browser allows the more until the next one the faster it was asked. It took 2 to 14 of them.
+// PIECES: then it has not worked, and nothing more is tried in this race. Only on computers with a mouse and 8 GB or more, and only where the browser says that something was collected
+const PIECE = 2 ** 25,
+  PIECES = 25,
+  EVERY = 2000
+let old = {},
+  since = 0,
+  held = [],
+  given = 0,
+  next = 0
+const vain = new WeakSet() // the races in which it has not worked
+const clears =
+  navigator.deviceMemory >= 8 &&
+  navigator.userAgentData?.mobile === false &&
+  !navigator.maxTouchPoints &&
+  typeof FinalizationRegistry === 'function'
+const collected = clears
+  ? new FinalizationRegistry(() => {
+      since = performance.now()
+      old = {}
+      collected.register(old)
+      held = []
+      given = 0
+    })
+  : null
+if (clears) {
+  collected.register(old)
+  addEventListener('visibilitychange', () => {
+    held = []
+  })
+}
+// race: the one that is being driven, once nothing is being made ready any more. In every picture, also of a menu: then without one, and nothing is held
+export function tidy(race) {
+  if (!clears) return
+  if (!race) {
+    if (held.length) held = []
+    return
+  }
+  const now = performance.now()
+  if (now - since > 20000) old = null // by now it is with the old things, which only a full collection takes away: when it goes, there was one
+  if (now - since < 30000 || now < next || vain.has(race)) return
+  next = now + EVERY
+  try {
+    held.push(new ArrayBuffer(PIECE))
+    if (++given === PIECES) throw 0
+    if (held.length > 5) held.shift()
+  } catch {
+    vain.add(race)
+    held = []
+    given = 0
+  } // every second one brings about a small collection, and what has outlived two of them counts as old: only that brings on the full one
 }
 function* tide({ scene, course }) {
   const v = new TideView(scene, course, true)
@@ -309,6 +366,7 @@ function* rehearse(view, job) {
     chase: { reset() {} },
     graphics: { reset() {}, detail() {} },
   })
+  yield* models([player()], true)
   v.cars = [makeKart(set, player())]
   yield
   yield* v.lineUp(c, race)

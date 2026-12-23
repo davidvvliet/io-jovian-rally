@@ -319,6 +319,7 @@ export class Way {
         : ceiling(Math.abs(K[i]), fall[i], on[i])
       C[i] = K[i]
     }
+    r.d.planned?.(this, air)
     V[n - 1] = Math.min(V[n - 1], after.V(r.to + (n - 1 - b) * h))
     V[0] = Math.min(V[0], before.V(r.from - lead))
     for (let i = n - 1; i--;) {

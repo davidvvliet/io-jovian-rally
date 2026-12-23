@@ -41,7 +41,7 @@ export function streak(scene) {
             T.ShaderChunk.map_fragment.replace('texture2D( map,', 'runTex( map,')
           )
           .replaceAll('texture2D(uGrain,', 'runTex(uGrain,')
-          .replace(/void main\(\)\s*\{/, 'void main(){runs();')
+          .replace(/void main\(\)\s*\{/, 'void main() {runs();')
     }
     m.customProgramCacheKey = () => 'runs' + key
     m.userData.runs = true

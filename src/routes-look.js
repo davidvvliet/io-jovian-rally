@@ -12,6 +12,7 @@ import { boostPad } from './props.js'
 import { surfaceMaterial, METRES } from './surface.js'
 import { Road } from './roads.js'
 import { caves } from './cave.js'
+import { iceways } from './iceways.js'
 const TOP = 0.32 // the picture of the road lies that much above course.ground
 const REACH = 13,
   STEP = 2 // metres of fine ground beside a lane; metres between two cross sections
@@ -20,7 +21,8 @@ const REACH = 13,
 const broad = (r, u, q) => (r.drawn ? r.drawn(u, q) : r.wide(u, q)),
   wide = broad
 const wrap = (n, m) => ((n % m) + m) % m,
-  list = (c) => c.road.routes?.list ?? []
+  list = (c) => c.road.routes?.list ?? [],
+  long = (r) => (r.d.deep ? r.d.lip : r.d.under ? -1 : r.long)
 // Legs or a body down to the ground: an author may say so, otherwise what stands higher than 3 m has legs
 const ROCK = ['tube', 'rafts', 'lakebed'],
   stands = (r) => r.d.body ?? (r.kind === 'master' || ROCK.includes(r.id) ? 'rock' : 'legs')
@@ -38,7 +40,7 @@ function gates(c) {
   }
   for (const r of list(c)) {
     for (const m of r.mouths) for (let s = m.s0; s <= m.s1; s++) mark(s, m.side)
-    for (let u = 0; u <= r.long; u += 1) {
+    for (let u = 0; u <= long(r); u += 1) {
       const p = r.point(u, 0, o),
         m = c.project(p.x, p.z, r.s(u)),
         q = m.side < 0 ? -1 : 1,
@@ -122,6 +124,7 @@ export const mouths = (c) =>
 // Every strip near (x,z): f(strip,u,q)
 const around = (c, x, z, m, f) => {
   for (const r of list(c)) {
+    if (r.d.under) continue
     const b = r.box
     if (!c.turn && (x < b[0] - m || x > b[1] + m || z < b[2] - m || z > b[3] + m)) continue
     r.find(x, z)
@@ -149,7 +152,7 @@ export function crossed(c) {
   // Its own distances: r.find knows only what lies near a lane, and the foot of a crater reaches 70 m
   const dots = []
   for (const r of list(c))
-    for (let u = 0; u <= r.long; u += 3) {
+    for (let u = 0; u <= long(r) * (r.d.deep ? 1.8 : 1); u += 3) {
       const m = r.point(u, 0, {})
       if (r.roofed(u) && c.ground(m.x, m.z) - m.y > 10) continue
       dots.push([m.x, m.z, Math.max(wide(r, u, 1), wide(r, u, -1))])
@@ -345,8 +348,9 @@ const normal = (a, b, c) => {
 }
 const loose = (v, p) => (0.08 + sunny(v) * 0.86) * (0.94 + 0.1 * Math.sin(p[0] * 0.7 + p[2] * 0.4))
 export function* routesLook(scene, c, batch) {
-  const R = list(c)
+  const R = list(c).filter((r) => !r.d.under)
   if (!R.length || scene.userData.ownRoutes) return null // ownRoutes: this map draws its routes itself (Juniper Heights)
+  if (c.id === 1) return iceways(scene, c, R) // Europa too
   const g = new Paint(caves(c)),
     road = c.road,
     o = {}

@@ -872,7 +872,14 @@ export class Band {
       m = s.mix,
       { notes, chord, row, response, bridge, fill } = bar,
       race = this.race,
-      n = (name, l, o) => this.note(name, t, l, o)
+      calm = this.r.rift.calm,
+      rest = 1 - calm,
+      on = (name, l, o) => this.note(name, t, l, o),
+      n = calm
+        ? (name, l, o) => {
+            if (rest > 0.03) on(name, l * rest, o)
+          }
+        : on // rift.js: a place where the theme rests. The pad and the low voice go on
     const counting = !this.started && (!race || race.count > 0)
     // One step up for the last lap, on the first beat of a bar, together with the crash. Before that a cymbal that is sucked into it
     if (lift && !this.up) {
@@ -933,8 +940,8 @@ export class Band {
     if (!(i & 3) && !(rolling && !S.walk) && !(bridge && !S.under && !S.walk)) {
       const L = s.samples[S.loop],
         part = ((row % 2) * 16 + i) * 0.1
-      if (L)
-        this.note(S.loop, t, S.drums * (bridge ? 0.6 : 1), {
+      if (L && rest > 0.03)
+        this.note(S.loop, t, S.drums * (bridge ? 0.6 : 1) * rest, {
           rate: 0.1 / step,
           from: part,
           len: step * 4 - 0.004,
@@ -970,7 +977,7 @@ export class Band {
         let len = 1
         while (line[i + len] === '-') len++
         const root = chord[0] - (chord[0] > 44 ? 12 : 0)
-        n(S.bass, S.low * (q === '0' ? 1 : 0.82), {
+        on(S.bass, S.low * (q === '0' ? 1 : 0.82) * (1 - 0.25 * calm), {
           midi: root + (q === 'h' ? 12 : +q),
           len: step * (len - 0.15),
           tail: 0.03,
@@ -1000,8 +1007,8 @@ export class Band {
         for (const k of [1, 2, 4]) n('bPluck', 0.17, { bus: m.keys, midi: chord[k] + 12, rank: 1 })
     }
     if (!i)
-      for (const k of bridge || S.pad > 0.12 ? [1, 3] : [2])
-        n('bStrings', S.pad * (bridge ? 1.3 : 1) * (late ? 1.25 : 1), {
+      for (const k of bridge || S.pad > 0.12 || calm > 0.5 ? [1, 3] : [2])
+        on('bStrings', S.pad * (bridge ? 1.3 : 1) * (late ? 1.25 : 1) * (1 + 0.8 * calm), {
           bus: k === 1 ? m.keys : m.answer,
           midi: chord[k],
           len: step * 15.2,

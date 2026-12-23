@@ -931,8 +931,9 @@ export class Sound {
     const track = drive ? race?.course : null,
       p = race?.player
     const type = track?.surface,
-      deep = type === 4,
-      ice = type === 1 || deep
+      deep = type === 4 || !!p?.wet,
+      ice = type === 1 || deep,
+      icy = type === 1 && !deep && track?.road?.slick ? track.road.slick(p.s, p.side) : null
     const s = track ? ((p.s % track.len) + track.len) % track.len : 0
     let echo = deep ? 0.16 : 0,
       grate = false
@@ -970,12 +971,24 @@ export class Sound {
       this.rail.volume.setTargetAtTime(drive ? 0.33 * (p?.grind || 0) : 0, t, 0.024)
     }
     this.grit.volume.setTargetAtTime(
-      scrape + roll * (type === 6 ? 0 : ice ? 0.055 * shoulder : 0.034 + 0.16 * shoulder + 0.033 * scrub),
+      scrape +
+        roll *
+          (type === 6
+            ? 0
+            : ice
+              ? icy === null
+                ? 0.055 * shoulder
+                : 0.105 * (1 - icy) + 0.03 * shoulder
+              : 0.034 + 0.16 * shoulder + 0.033 * scrub),
       t,
       0.022
     )
     this.frost.rate.setTargetAtTime(0.5 + 0.64 * v, t, 0.049)
-    this.frost.volume.setTargetAtTime(ice ? roll * (0.019 + 0.14 * scrub + 0.11 * shoulder) : 0, t, 0.035)
+    this.frost.volume.setTargetAtTime(
+      ice ? roll * ((icy === null ? 0.019 : 0.01 + 0.06 * icy) + 0.14 * scrub + 0.11 * shoulder) : 0,
+      t,
+      0.035
+    )
     // Gear changes give a momentary dip in revs, with a quicker rise under boost.
     const gear = v < 0.42 ? 0 : v < 0.74 ? 1 : 2
     const e = this.engine
@@ -1240,6 +1253,66 @@ export class Sound {
         this.play(bus, 'tom', t + 0.072, 0.56, 0.27, 0.29)
         this.play(bus, 'rumble', t + 0.044, 1.45, 0.4, 1.22, 0.64, 0.036, 0.28)
         splash(0.17, 0.68, 2.45, 0.38)
+        break
+      case 'shatter':
+        // A sheet of ice bursts: one hard crack, then it rains
+        this.play(bus, 'snare', t, 1.15, 0.42, 0.16)
+        this.play(bus, 'snare', t + 0.018, 0.62, 0.4, 0.26)
+        this.play(bus, 'tom', t, 0.58, 0.34, 0.26)
+        for (let i = 0; i < 14; i++)
+          slide(
+            i % 3 ? 'glass' : 'mallet',
+            98 - ((i * 7) % 23) - i,
+            95 - ((i * 7) % 23) - i,
+            0.085 * (1 - i / 18),
+            0.16,
+            0.02 + i * 0.036 + 0.012 * (i % 4)
+          )
+        this.play(bus, 'grit', t + 0.03, 3.1, 0.24, 0.7, 1.2, 0.01, 0.3)
+        break
+      case 'strain':
+        // A plate that bends: a low note that slides down and up again, with small breaks in it
+        this.play(bus, 'glass', t, 0.15, 0.15, 1.15, 0.092, 0.22, 0.12)
+        this.play(bus, 'glass', t + 1.1, 0.092, 0.13, 0.9, 0.128, 0.05, 0.5)
+        this.play(bus, 'rumble', t, 0.62, 0.34, 1.9, 0.36, 0.3, 0.5)
+        for (const [d, q] of [
+          [0.34, 2.9],
+          [0.47, 2.2],
+          [0.93, 3.4],
+          [1.31, 1.9],
+        ])
+          this.play(bus, 'grit', t + d, q, 0.1, 0.05, q * 0.6, 0.002, 0.04)
+        break
+      case 'horn':
+        // The icebreaker: two low pipes, a little apart, and their echo from the ice
+        for (const [d, len, v] of [
+          [0, 1.5, 1],
+          [1.85, 0.65, 0.8],
+          [0.55, 1.5, 0.22],
+          [2.4, 0.65, 0.18],
+        ])
+          for (const n of [33, 33.12, 40, 45.07])
+            this.play(bus, 'reed', t + d, pitch(n), 0.105 * v, len, pitch(n - 0.18), 0.11, 0.3)
+        break
+      case 'drop':
+        this.play(bus, 'air', t, 0.34, 0.3, 2.3, 1.9, 0.35, 0.12)
+        this.play(bus, 'rumble', t, 1.5, 0.26, 1.5, 0.5, 0.03, 0.5)
+        break
+      case 'splash':
+        // Slap, wall of water, then nothing but bubbles
+        this.play(bus, 'snare', t, 0.46, 0.42, 0.3)
+        this.play(bus, 'tom', t, 0.44, 0.42, 0.42)
+        this.play(bus, 'air', t, 2.1, 0.5, 0.85, 0.2, 0.004, 0.35)
+        this.play(bus, 'rumble', t + 0.05, 1.7, 0.4, 1.2, 0.32, 0.01, 0.5)
+        for (let i = 0; i < 9; i++)
+          slide(
+            'mallet',
+            44 + ((i * 5) % 13),
+            58 + ((i * 7) % 15),
+            0.085 - 0.006 * i,
+            0.055,
+            0.32 + i * 0.105 + 0.03 * (i % 3)
+          )
         break
       case 'calve':
         // The far side lifts in stages. Two brittle cracks, then the low

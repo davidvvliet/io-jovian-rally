@@ -284,16 +284,16 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
               0.16 * Math.sin(s * 0.83 + i) +
               0.1 * Math.sin(s * 2.1 + i * 2)
           const p = c.at(s, q * (road.limit(s, q) + o + 0.25 * Math.sin(s * 1.3 + i)))
-          return [
-            p.x,
-            p.y + (y > 0 ? y * n * k * (low ?? 1) : y) - 0.25 * (1 - k),
-            p.z,
-            p.x / 9,
-            (p.z + y * 2) / 9,
-            l * 0.98,
-            l * 1.03,
-            l * 1.12,
-          ]
+          let Y = p.y + (y > 0 ? y * n * k * (low ?? 1) : y) - 0.25 * (1 - k)
+          if (c.id === 1 && road.routes)
+            for (const r of road.routes.list) {
+              if (r.d.under || r.kind === 'catch' || !r.inbox(p.x, p.z)) continue
+              r.find(p.x, p.z)
+              const o = Math.abs(r.q) - r.wide(r.u, r.q) - 1.8
+              if (r.u > 0 && r.u < r.long && o < 2)
+                Y = Math.min(Y, r.top(r.u, r.q) - 0.6 + Math.max(0, o) * 1.2)
+            }
+          return [p.x, Y, p.z, p.x / 9, (p.z + y * 2) / 9, l * 0.98, l * 1.03, l * 1.12]
         },
         'ground'
       )
@@ -311,6 +311,7 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
   if (gap) {
     const [j0, j1] = runs(1, 'bridge')[0]
     for (const q of [-1, 1]) {
+      if (road.routes?.loam(((j0 + j1) / 2) * h, q)) continue
       const e = (s) => q * (road.limit(s, q) + 0.95)
       for (let j = j0; j < j1; j++) {
         const s = j * h,

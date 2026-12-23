@@ -42,7 +42,8 @@ export class Tape {
       for (let i = 0; i < bytes.length; i += STRIDE) {
         const s = v.getUint16(i) / 8 - 32,
           side = course.road.routes ? unpack(v.getInt16(i + 2)) : v.getInt16(i + 2) / 100
-        const p = (!(side > 500) && course.leap?.replay(s, side)) || course.at(s, side)
+        const p =
+          (!(side > 500) && course.leap?.replay(s, side, v.getInt16(i + 4) / 100)) || course.at(s, side)
         this.best.push({ s, side, x: p.x, y: v.getInt16(i + 4) / 100, z: p.z, a: v.getInt16(i + 6) / 10000 })
       }
     } catch {}

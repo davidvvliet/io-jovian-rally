@@ -305,12 +305,15 @@ export class Cues {
         if (f === 'skin') {
           hit('gSear', 0.5)
           hit('cLand', 0.22, { rate: 0.8 })
-        } else if (f === 'plate') {
-          hit('gCrust', 0.52)
+        } else if (f === 'plate' || f === 'crust') {
+          hit('gCrust', 0.52, { rate: f === 'crust' ? 1.2 : 1 })
           hit('cLand', 0.2, { rate: 0.85 })
+        } else if (f === 'ford') {
+          hit('gFord', 0.42, { len: 0.7, rate: 0.72 })
+          hit('cLand', 0.2, { rate: 0.8 })
         } else
-          hit('cLand', (0.26 + 0.14 * s) * (f === 'ash' || f === 'sand' ? 0.7 : 1), {
-            rate: (f === 'ash' || f === 'sand' ? 0.8 : 0.96) + 0.1 * d(),
+          hit('cLand', (0.26 + 0.14 * s) * (f === 'ash' || f === 'sand' || f === 'mud' ? 0.7 : 1), {
+            rate: (f === 'ash' || f === 'sand' || f === 'mud' ? 0.8 : 0.96) + 0.1 * d(),
           })
         return true
       }

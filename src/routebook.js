@@ -1,5 +1,7 @@
 // Made by book.mjs from lab/next/routes. What may stand here: routes.js. Heights in metres above the land
+import { europa } from './europa-book.js'
 export const BOOK = {
+  1: europa,
   0: [
     // Caldera Run
     {

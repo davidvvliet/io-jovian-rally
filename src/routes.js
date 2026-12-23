@@ -541,7 +541,9 @@ export class Strip {
     let y = o > 0 ? this.mix(this.Y, u) + (q > e ? e : q < -e ? -e : q) * this.mix(this.B, u) : 0
     if (o < 1) {
       const a = this.mix(this.A, u),
-        g = this.c.ground(this.mix(this.X, u) + q * Math.cos(a), this.mix(this.Z, u) + q * Math.sin(a))
+        gx = this.mix(this.X, u) + q * Math.cos(a),
+        gz = this.mix(this.Z, u) + q * Math.sin(a),
+        g = this.d.deep ? this.c.bed(gx, gz) : this.c.ground(gx, gz)
       y = lerp(g, y, o)
     }
     if (this.J) {
@@ -604,6 +606,7 @@ export class Strip {
   }
   // Is there ground beyond its edge at (u,q)? Loose slope of its own, or the main road's. Beside a tunnel and its mouth stands rock
   lets(u, q, x, z) {
+    if (this.d.under) return false
     if (this.roof.length && (this.roofed(u) || this.roofed(u + PORTAL) || this.roofed(u - PORTAL)))
       return false
     if (Math.abs(q) <= this.wide(u, q) + this.slope(u, q) + 0.3)
@@ -683,7 +686,7 @@ export class Strip {
     h.over = q + g * far - g * w
     h.back = LANE * this.k + to + g * far
     h.far = far
-    h.guide = air > RIM
+    h.guide = air > RIM || (!!this.d.deep && u > this.d.lip)
     h.high = air > HIGH // he is over the bank. It may turn him, but takes no speed
     h.turn = g * Math.atan((this.wide(u + 1, g) - this.wide(u - 1, g)) / 2)
     h.at.a = angle(a)
@@ -798,6 +801,7 @@ export class Routes {
     for (const r of this.list) this.talus(r)
     for (const r of this.list)
       if (r.d.kind === 'catch' && !r.gaps.length) for (let u = 0; u <= r.long; u += 1) this.room(r, u)
+    for (const r of this.list) r.d.trim?.(r, this)
     // slope: from where its ground ends, wherever that is by now
     for (const r of this.list)
       for (const [T, A] of [
@@ -893,7 +897,12 @@ export class Routes {
       this.lap = lap
       this.since = t
     }
-    for (let i = 0; i < this.list.length; i++) this.list[i].time = t
+    for (let i = 0; i < this.list.length; i++) {
+      const r = this.list[i]
+      r.time = t
+      if (r.d.deep) r.d.shut = !r.open(t)
+      else if (r.begins?.d.deep) r.d.shut = r.begins.d.shut
+    }
   }
   open(r, t = this.time) {
     return r.open(t) && !this.closed?.(r)
@@ -994,7 +1003,11 @@ export class Routes {
           if (t) return this.put(o, t, t.u, t.q, L * Math.round((k.s - t.mid) / L))
         }
         // At his edge, and the main road takes him where both are still one
-        if (stay && (loose || (Math.abs(q) + KART > w && (q * r.lies(u) < 0 || u < 14 || u > r.long - 14)))) {
+        if (
+          stay &&
+          !(r.d.deep ? u > r.d.lip : r.d.under) &&
+          (loose || (Math.abs(q) + KART > w && (q * r.lies(u) < 0 || u < 14 || u > r.long - 14)))
+        ) {
           const m = this.main(x, z, lap + r.mix(r.M, u), !!r.d.lands)
           if (Math.abs(q) > w + AWAY) this.main(x, z, lap + r.mix(r.M, u), true) // the same m, looked for further off
           // On the side of the road away from the route the main road always takes him. In the wedge before the tip of the island, beyond the route's own ground, he belongs to the main road as soon as he is within its rails: at the tip itself the two may lie far apart in height. The height of the route says nothing any more out there, it is only a plane drawn on
@@ -1023,7 +1036,7 @@ export class Routes {
           if (feet > mine + STEP || out)
             for (let i = 0; i < this.list.length; i++) {
               const f = this.list[i]
-              if (f === r || Math.abs(near(k.s - f.mid, L)) > f.reach || !f.inbox(x, z)) continue
+              if (f === r || f.d.shut || Math.abs(near(k.s - f.mid, L)) > f.reach || !f.inbox(x, z)) continue
               f.find(x, z)
               if (
                 f.u < 0 ||
@@ -1085,7 +1098,13 @@ export class Routes {
       got = false
     for (let i = 0; i < this.list.length; i++) {
       const r = this.list[i]
-      if (r === left || Math.abs(near((left?.d.front ? k.s : m.s) - r.mid, L)) > r.reach || !r.inbox(x, z))
+      if (
+        r === left ||
+        r.d.shut ||
+        (r.d.under && !r.d.deep && !(on && this.list[on - 1].d.under)) ||
+        Math.abs(near((left?.d.front ? k.s : m.s) - r.mid, L)) > r.reach ||
+        !r.inbox(x, z)
+      )
         continue // in the middle of a hairpin the main road's metre is a matter of chance, his own is not
       r.find(x, z)
       const { u, q } = r,
@@ -1098,6 +1117,15 @@ export class Routes {
         r.hole(u)
       )
         continue
+      if (r.d.deep && u > r.d.lip && c.sunk?.takes(k)) {
+        pick = r
+        pu = u
+        pq = q
+        best = 1e9
+        continue
+      } // he fell from the road into the same water
+      if (r.d.deep && (u > r.d.lip || c.sunk || (!on && u > r.d.lip - 46 && Math.abs(q) > r.half(u))))
+        continue // the only way in is down the ramp, and that goes with the shelf
       if (!got) {
         low = c.ground(x, z)
         got = true
@@ -1107,8 +1135,8 @@ export class Routes {
         if (k.y - FEET < top - STEP) continue
       } // a floor above: only for who comes from above
       else {
-        if (top < low - STEP) {
-          if (r.roofed(u) || Math.abs(m.side) <= road.half(m.s)) continue
+        if (top < low - (r.d.deep ? 0.03 : STEP)) {
+          if (r.roofed(u) || (!r.d.deep && Math.abs(m.side) <= road.half(m.s))) continue
         } // lower and open: the land is cut away there. A tunnel only takes those who drive in, and the raised half of a road is no land
         else if (!off && k.y - FEET > top + HIGH && !(left?.d.front && r.kind === 'catch'))
           continue // flying over its mouth: later, when he is down
@@ -1290,7 +1318,7 @@ export class Routes {
       fits = false // fits: it is not above him
     for (let i = 0; i < this.list.length; i++) {
       const r = this.list[i]
-      if (!r.inbox(x, z)) continue
+      if (r.d.shut || !r.inbox(x, z)) continue
       r.find(x, z)
       if (r.u < 0 || r.u > r.long || Math.abs(r.q) > r.half(r.u) + 0.4 || r.hole(r.u)) continue
       const top = r.top(r.u, r.q)
@@ -1329,7 +1357,7 @@ export class Routes {
       roof = -Infinity // roof: the ceiling of the tunnel he is in. Where two meet, the higher one
     for (let i = 0; i < this.list.length; i++) {
       const r = this.list[i]
-      if (!r.inbox(x, z)) continue
+      if (r.d.shut || !r.inbox(x, z)) continue
       r.find(x, z)
       if (r.u < 0 || r.u > r.long || Math.abs(r.q) > r.half(r.u) + 1) continue
       const top = r.top(r.u, r.q)

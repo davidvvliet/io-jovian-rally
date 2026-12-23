@@ -88,6 +88,7 @@ const MOONS = {
   Europa: {
     gravity: 1.31,
     thick: 1.35,
+    glare: 0.4,
     shade: [0.3, 0.56, 0.86],
     grit: [0xffffff, 0xe4f3ff, 0xb9dcf2, 0xf4fbff, 0xc08a62],
     sheet: [0xf4fbff, 0xe6f4ff, 0xffffff],
@@ -1919,7 +1920,7 @@ const FOG = `
   float fog=0.;
   #endif`
 const FRAG = `
-uniform sampler2D map,puffs;uniform vec3 shade;uniform float thick;
+uniform sampler2D map,puffs;uniform vec3 shade;uniform float thick,glare;
 varying vec4 tint;varying vec2 uv0;varying float high;flat varying vec4 way;
 #include <fog_pars_fragment>
 ${PUFFS}
@@ -1938,7 +1939,7 @@ void main(){
   vec4 t=texture2D(map,uv0);bool soft=way.z<0.;
   float a=(soft?t.a*t.a:shape(t,way.z))*tint.a*(1.-fog);
   if(a<.002)discard;
-  gl_FragColor=vec4((soft?tint.rgb:mix(tint.rgb,(way.w<-1.5?pow(tint.rgb/max(tint.r,.01),vec3(.42)):vec3(.8))+tint.rgb*.25,t.b*t.b*t.b))*a,1.);      // the rim has the colour, the heart is nearly white
+  gl_FragColor=vec4((soft?tint.rgb*glare:mix(tint.rgb,(way.w<-1.5?pow(tint.rgb/max(tint.r,.01),vec3(.42)):vec3(.8))+tint.rgb*.25,t.b*t.b*t.b))*a,1.);      // the rim has the colour, the heart is nearly white
   #include <colorspace_fragment>
   gl_FragColor.a=min(1.,a)*(soft?.45:.9);                                                       // some cover, so that a spark holds over white ice too
   #else
@@ -2006,6 +2007,7 @@ class Pool {
         sun: light.sun,
         shade: light.shade,
         thick: light.thick,
+        glare: GLARE,
       }),
       defines: { NEAR: add ? '1.6,5.' : '2.2,5.6', ...(add && { GLOW: 1 }) },
       vertexShader: VERT,
@@ -2144,6 +2146,7 @@ class Pool {
 // itself and swells again, which gives the chain of bright diamonds; its edge is deep blue and tears into tongues toward the end.
 // HEAT: middle x, y of the hot air behind the player on the picture, its size there and its strength, for the last pass of the picture (post.js)
 // PRESS: the ring of pressed air that runs outwards when the player's bells light. Middle x, y on the picture, how wide it is there (1: the height of the picture), how strong
+const GLARE = { value: 1 }
 export const HEAT = { value: new T.Vector4(0, 0, 1, 0) },
   BEAT = { value: 0 },
   PRESS = { value: new T.Vector4(0, 0, 1, 0) }
@@ -2216,7 +2219,7 @@ class Flames {
       g.setAttribute(k, new T.InterleavedBufferAttribute(buf, 4, o))
     this.mat = new T.ShaderMaterial({
       ...blend,
-      uniforms: uniforms({ noise: { value: noise() }, time: { value: 0 } }),
+      uniforms: uniforms({ noise: { value: noise() }, time: { value: 0 }, glare: GLARE }),
       vertexShader: `
       attribute vec4 A,B,C;                                          // xyz of the bell, its radius | the way to the tip, how much of it burns | age, seed, first moment
       varying vec4 at;varying vec4 say;
@@ -2231,7 +2234,7 @@ class Flames {
         #include <fog_vertex>
       }`,
       fragmentShader: `
-      uniform sampler2D noise;uniform float time;varying vec4 at;varying vec4 say;
+      uniform sampler2D noise;uniform float time,glare;varying vec4 at;varying vec4 say;
       #include <fog_pars_fragment>
       void main(){
         ${FOG}
@@ -2251,7 +2254,7 @@ class Flames {
         c=mix(c,1.-exp(-c*1.25),.75);
         gl_FragColor=vec4(c,1.);
         #include <colorspace_fragment>
-        gl_FragColor.a=min(.80,dot(c,vec3(.20,.22,.46)));                                       // it hides the red of the road, or its blue would turn violet
+        gl_FragColor.a=min(mix(.97,.80,glare),dot(c,vec3(.20,.22,.46))*mix(1.7,1.,glare));                                       // it hides the red of the road, or its blue would turn violet
       }`,
     })
     this.mesh = new T.Mesh(g, this.mat)
@@ -2634,6 +2637,7 @@ export class Effects {
     this.kinds = e.water ? WATER : e.thick > 1 ? ICY : DRY
     this.light.shade.value.set(...(e.shade ?? MOONS.Callisto.shade))
     this.light.thick.value = e.thick ?? 1
+    GLARE.value = e.glare ?? 1
     const u = this.skids.mat.uniforms
     u.color.value.set(e.skid)
     u.edge.value.set(e.rut ?? e.skid)

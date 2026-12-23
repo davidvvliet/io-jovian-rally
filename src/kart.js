@@ -271,9 +271,9 @@ function paintMaps() {
 const built = {}
 const model = (id, fine) => finishBuild(shape(id, fine))
 // The karts of the rivals ahead of time, in bites
-export function* models(ids) {
+export function* models(ids, fine = false) {
   for (const id of ids) {
-    yield* shape(id, false)
+    yield* shape(id, fine)
     yield
   }
 }
@@ -346,7 +346,7 @@ function* shape(id, fine) {
   cast.setIndex(g.index)
   cast.setDrawRange(0, b.index.length)
   cast.boundingSphere = new T.Sphere(V(0, 0, 0), 7)
-  return (built[key] = {
+  return (built[key] ??= {
     g,
     cast,
     jets: flames(kit, b.glass),

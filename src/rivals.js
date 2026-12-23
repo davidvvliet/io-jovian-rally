@@ -38,6 +38,7 @@ const NONE = [],
   SKIES = [0, 0.1, 0.2, 0.3] // how much more often a level goes under a roof when a wave will be there with him
 import { CARRY, ENGINE, GRIP, fade, grip, holds, settle } from './tyres.js'
 import { clamp, lerp, random, TAU } from './mesh.js'
+import { EARLY } from './shelf.js'
 import { wedge } from './meteor.js'
 import { FLOOR, FUNNEL } from './eruption.js'
 import { SLOT } from './kit.js'
@@ -692,13 +693,31 @@ export function racingLine(course, T = TUNE) {
     cut = { s: F.from - 15, run: F.to - F.from + 30, cut: true }
   }
   const other = base
+  // Europa: the other line is the salted lane. Every bend is a new choice between the two
+  const salted = road.salt
+    ? make(
+        f().map((_, i) => {
+          const s = i * h,
+            F = road.fork,
+            w = F && cut ? clamp((s - F.from + 45) / 30) * clamp((F.to + 45 - s) / 30) : 0
+          return lerp(clamp(road.salt(s), -E[i], E[i]), other.D[i], w)
+        })
+      )
+    : null
+  if (salted)
+    profile(
+      salted,
+      marks.filter((m) => Math.abs(salted.D[m.i] - m.x) < (m.pad ? T.padHalf : T.rampHalf - 1))
+    )
   profile(other, marks)
   profile(fast, main)
   const plan = {
     key,
-    lines: [fast, other],
+    lines: [fast, salted ?? other],
     marks: main,
-    split: [...split].map((j) => ({ s: j.s, run: 20 })).concat(cut || []),
+    split: road.salt
+      ? road.bends.map((s) => ({ s, run: 90, bend: true })).concat(cut || [])
+      : [...split].map((j) => ({ s: j.s, run: 20 })).concat(cut || []),
   }
   plans.set(course, plan)
   return plan
@@ -792,6 +811,7 @@ export class Rivals {
     this.er = null
     this.marks = [] // er: Io's last lap, given by Race
     this.hits = new Hits(course)
+    course.sunk?.swap(false) // Europa: the shelf is whole again, before anything is measured
     course.deck = null // left standing by an earlier race, it would be taken for road below
     this.options = {
       count: 5,
@@ -907,7 +927,10 @@ export class Rivals {
 
   // Blend of the two lines at s, plus the driver's own wander. Fills o.
   sample(c, s, preview) {
-    if (c.way && this.ways[c.way - 1]?.fill(o, c, s, preview)) return o
+    if (c.way && this.ways[c.way - 1]?.fill(o, c, s, preview)) {
+      this.shelf?.aim(c, s + preview, o)
+      return o
+    }
     const L = this.plan.lines,
       A = L[0],
       B = L[1],
@@ -925,7 +948,7 @@ export class Rivals {
     o.c = g > 0.5 ? A.C[i] : B.C[i]
     if (this.field && c.lap === 3) this.field.aim(c, s + preview, o)
     if (this.meteor && c.lap === 3) this.meteor.aim(c, s + preview, o)
-    if (this.shelf && c.lap === 3) this.shelf.aim(c, s + preview, o)
+    if (this.shelf) this.shelf.aim(c, s + preview, o)
     return o
   }
   lineAt(c, s) {
@@ -1049,7 +1072,8 @@ export class Rivals {
     return (
       (this.course.tide ? this.course.tide.lift(c.x, c.z, this.course.clock ?? 0) : 0) +
       q +
-      0.5 * u * (m - p + u * (2 * p - 5 * q + 4 * m - n + u * (3 * (q - m) + n - p)))
+      0.5 * u * (m - p + u * (2 * p - 5 * q + 4 * m - n + u * (3 * (q - m) + n - p))) -
+      (this.shelf?.sunk ? this.shelf.lower(c.s, c.side) : 0)
     )
   }
 
@@ -1059,7 +1083,7 @@ export class Rivals {
     this.hits.time = this.clock
     const { cars } = this,
       racing = this.clock >= 0
-    this.er?.step(this.clock, this.me, this.pack, this.laps)
+    this.er?.step?.(this.clock, this.me, this.pack, this.laps)
     this.watch(dt, player)
     for (const k of this.pack) {
       k.across +=
@@ -1071,10 +1095,12 @@ export class Rivals {
       c.hit = Math.max(0, c.hit - dt * 4)
       // External nudges can also change speed and progress. Validate them
       // before a driver's next decision samples the road.
+      this.shelf?.world(c) // Europa: whoever was late on the shelf still has it
       if (this.mend(c, dt)) continue
       if ((this.tick + i) % 6 === 0) this.think(c, 0.1) // ten decisions a second, staggered
       if (racing) this.drive(c, dt)
     }
+    this.shelf?.world(player)
     if (racing) {
       this.contact(dt)
       this.spread(dt)
@@ -1126,7 +1152,13 @@ export class Rivals {
     m.leap = p.leap
     if (this.tick % 6 === 1) m.wasQ = p.leap?.q
     m.fly = p.air > 0.3 && !p.crest ? 1 : 0
-    m.wide = clamp(m.wide + (p.leap?.fly && this.er.touch - p.leap.t > 1.4 * p.speed ? 1.44 : -2.16) * dt)
+    m.wide = clamp(
+      m.wide +
+        (p.leap?.fly && (this.er.goal?.(p.leap.t) ?? this.er.touch) - p.leap.t > 1.4 * p.speed
+          ? 1.44
+          : -2.16) *
+          dt
+    )
     if (this.cars.length === 1 && this.course.road.gate(p.s)) m.cut = this.course.road.lane(p.s, p.side) // the way he took, see think
     // Facing does not count, only travel: a spin is not a wrong way.
     const rate = d / dt
@@ -1310,7 +1342,8 @@ export class Rivals {
       c.way = this.ways[lane - 1] ? lane : 0
       return
     }
-    if (c.finished || c.fly || (this.er?.on && s > (this.laps - 1) * len + 900)) return
+    if (c.finished || (c.fly && !c.wet) || (this.er?.on && !this.shelf && s > (this.laps - 1) * len + 900))
+      return
     for (let i = 0; i < R.list.length; i++) {
       const r = R.list[i],
         W = this.ways[i],
@@ -1402,6 +1435,8 @@ export class Rivals {
       const d = near(q.s - s, len)
       if (d >= 150 || d <= -q.run) continue
       let first = c.greed > 0.5
+      if (q.bend)
+        first = ((c.id * 7 + Math.round((s + d - q.s) / len) * 3 + Math.round(q.s)) % 10) / 10 < w.push // the bold slide on the ice
       if (q.cut) {
         // one decision per lap: the bold take the cut often, the careful hardly ever
         const lap = Math.round((s + d - q.s) / len)
@@ -1745,7 +1780,8 @@ export class Rivals {
         c.flip = rand() < c.driver.flair * this.level.skill
       }
     }
-    f.t = Math.min(er.last, f.t + v * dt)
+    if (f.fly && er.settle) v = er.settle(f, v, dt)
+    f.t = Math.min(er.stop?.(f.t) ?? er.last, f.t + v * dt)
     // Room to the side of everyone near, most of all the player: side by side in the air, never one in the other
     let push = 0
     for (const k of this.pack) {
@@ -1767,7 +1803,7 @@ export class Rivals {
       16 * dt
     )
     const q = f.q + f.v * dt
-    const edge = f.fly ? 6.8 : 5.9 // more room in the air than on the deck
+    const edge = er.room ? Math.max(6.8, er.room(f.t, f)) : f.fly ? 6.8 : 5.9 // more room in the air than on the deck
     f.own = f.q = clamp(q, -edge, edge)
     if (f.q !== q) f.v = 0
     const p = er.at(f.t, f.q)
@@ -1783,7 +1819,7 @@ export class Rivals {
     c.vz = -v * Math.cos(p.a)
     c.a = angle(c.a + angle(p.a + c.drift * 0.3 - c.a) * Math.min(1, 8 * dt))
     c.steer = c.drift * 0.5
-    const y = this.course.ground(p.x, p.z) + 0.32
+    const y = (er.any ? er.bed(f, p.x, p.z) : this.course.ground(p.x, p.z)) + 0.32
     if (f.fly) {
       c.y = er.height(f) + 0.32
       c.vy = er.climb(f, v)
@@ -1804,7 +1840,7 @@ export class Rivals {
         c.leap = null
       }
     } else {
-      c.y = f.t < er.lip ? y : er.deck(er.lip - 0.001) + 0.32
+      if (!er.any) c.y = f.t < er.lip ? y : er.deck(er.lip - 0.001) + 0.32
       c.vy = 0
     } // over the lip the deck is behind him already
     c.whip = Math.max(0, c.whip - dt)
@@ -1820,6 +1856,7 @@ export class Rivals {
   choose(c, f, v) {
     if (f.aim !== undefined && (this.tick + c.id) % 6) return f.aim
     const er = this.er,
+      goal = er.goal?.(f.t) ?? er.touch,
       m = this.me,
       l = m.leap,
       drift = l ? clamp((l.q - (m.wasQ ?? l.q)) * 10, -5, 5) * 0.5 : 0
@@ -1835,7 +1872,7 @@ export class Rivals {
         for (let t = 0.15; t < 5 && cost < best; t += 0.33) {
           const at = f.t + v * t,
             side = toward(f.q, q, 3.4 * (t - 0.1))
-          if (at > er.touch) break
+          if (at > goal) break
           for (const k of this.pack) {
             const n = k === c || k.ghost > 0 ? null : k.leap
             if (!n) continue
@@ -1848,8 +1885,8 @@ export class Rivals {
             if (gap < 6.5) cost += (me ? 4 : 2) * clamp(((me ? 4.6 : 3.7) - x) / 1.2) * clamp((6.5 - gap) / 2)
           }
           const there = l ? l.t + m.speed * t : 0
-          if (there <= at || there > er.touch) continue
-          wide = clamp(wide + 0.33 * (there > er.lip && er.touch - there > 1.4 * m.speed ? 1.44 : -2.16))
+          if (there <= at || there > goal) continue
+          wide = clamp(wide + 0.33 * (there > er.lip && goal - there > 1.4 * m.speed ? 1.44 : -2.16))
           const me = er.at(there, l.q + drift * Math.min(1, t)),
             a = me.a,
             p = er.at(at, side)
@@ -1874,7 +1911,7 @@ export class Rivals {
       course = this.course,
       own = this.tops[c.id % this.tops.length]
     if (c.rescue) return this.tow(c, dt)
-    if (!(c.side > 500) && this.er?.follow(c, course.len)) return this.overLava(c, dt)
+    if ((this.er?.any || !(c.side > 500)) && this.er?.follow(c, course.len)) return this.overLava(c, dt)
     if (this.clock < c.react) {
       c.speed = 0
       return
@@ -1918,22 +1955,30 @@ export class Rivals {
       g = this.g * heavy,
       on = c.side > 500 ? road.routes.strip(c.side) : null,
       u = on ? on.metre(c.s) : 0,
-      drop = ((on ? on.mix(on.F, u) : this.F[c.node]) * v * v) / (16 * g)
+      W = this.shelf?.swim(c, this.options.level | 0),
+      wet = !!W?.wet,
+      drop =
+        ((on ? on.mix(on.F, u) : this.shelf?.sunk && this.shelf.lower(c.s) > 0 ? 0 : this.F[c.node]) *
+          v *
+          v) /
+        (16 * g)
     c.load = lerp(
       c.load,
       clamp(T.crest[0] - T.crest[1] * drop, 0.35, 1) * (course.weight ? 0.3 + 0.7 * heavy : 1),
       0.24
     )
     const feel = road.feel(c.s, c.side, this.clock, v),
-      hold = c.fly ? 1 : feel.hold,
-      pace = c.fly ? 1 : feel.pace,
-      sand = c.fly ? 0 : feel.drag,
-      icy = c.fly ? 0 : feel.ice,
+      hold = c.fly || wet ? 1 : feel.hold,
+      pace = c.fly || wet ? 1 : feel.pace,
+      sand = c.fly || wet ? 0 : feel.drag,
+      icy = c.fly || wet ? 0 : feel.ice,
       carry = c.fly ? 0 : feel.carry * (feel.carry < 0 ? CARRY.back : 1)
     const dry = grip(v, c.load, hold * (1 - GRIP.shoulder * rub)),
-      mu = c.fly
-        ? Math.max(8, lateral(T, v, c.load, Math.abs(c.drift))) * T.airborne
-        : Math.max(6, holds(v, c.load, hold * (1 - GRIP.shoulder * rub), Math.abs(c.drift), icy * c.dug))
+      mu =
+        c.fly || wet
+          ? Math.max(8, lateral(T, v, c.load, Math.abs(c.drift))) *
+            (wet ? EARLY.turn : this.shelf?.falls(c) ? EARLY.fall : T.airborne)
+          : Math.max(6, holds(v, c.load, hold * (1 - GRIP.shoulder * rub), Math.abs(c.drift), icy * c.dug))
     c.dug = clamp(c.dug + dt * (Math.abs(c.drift) > 0.5 ? GRIP.dig[0] : -GRIP.dig[1]))
 
     // Where the driver wants to be.
@@ -1987,7 +2032,9 @@ export class Rivals {
     const ask = v * v * bend - 4 * v * Math.sin(skew) - 4.4 * e
     const cap = Math.min(mu, v * 2.4) // slow karts are limited by lock, not grip
     const A = clamp(ask, -cap, cap)
-    if (!c.fly) {
+    if (wet)
+      c.slide = c.charge = 0 // no tyres, no slide
+    else if (!c.fly) {
       const load = Math.abs(A)
       const keep =
         c.slide &&
@@ -2041,12 +2088,17 @@ export class Rivals {
     const top = c.burn
       ? 53
       : c.boost > 0
-        ? (T.boostTop + FIRE.push[0] * c.red) * Math.min(1, (0.4 + 0.6 * c.power) * own)
-        : (T.top + draft * T.draftTop) * Math.min(1, own * c.power) * cruise * pace +
+        ? (wet ? W.top - 4 : 0) +
+          (T.boostTop + FIRE.push[0] * c.red) * Math.min(1, (0.4 + 0.6 * c.power) * own)
+        : (T.top + draft * T.draftTop) *
+            (wet && this.level !== LEVELS[0] && this.level !== LEVELS[1] ? 1 : Math.min(1, own * c.power)) *
+            cruise *
+            pace +
           SURGE.cap * c.surge +
-          CARRY.cap * carry
+          CARRY.cap * carry +
+          (wet ? W.top - 4 : 0)
     let F
-    if (c.fly) F = c.boost > 0 ? T.boostAccel * 0.61 * fade(v, top) : 0
+    if (c.fly && !wet) F = c.boost > 0 ? T.boostAccel * 0.61 * fade(v, top) : 0
     else {
       if (v > limit + 0.4) F = -Math.min(T.brake, (v - limit) * 9, 0.95 * dry * spare)
       else if (v > top) F = -T.bleed * (v - top)
@@ -2096,6 +2148,10 @@ export class Rivals {
       if (c.thrown) c.thrown = 0
       c.vx += (F * sin + R * cos) * dt
       c.vz += (R * sin - F * cos) * dt
+      if (wet) {
+        c.vx += W.ax * dt
+        c.vz += W.az * dt
+      }
     }
     if (v > 1 && !c.fly && Math.cos(go - c.a + c.twist) < 0) {
       c.vx *= 0.9
@@ -2185,6 +2241,7 @@ export class Rivals {
 
     // Height: ramps throw the kart, gravity brings it back.
     const floor = this.height(c)
+    c.wet = wet
     v = Math.sqrt(c.vx * c.vx + c.vz * c.vz)
     if (c.way && !c.fly && c.side < 500 && !c.botch) v = this.spring(c, v)
     if (c.fly) {
@@ -2207,7 +2264,17 @@ export class Rivals {
         }
       }
       if (road.routes && c.crest && c.y - floor > 0.8 && (before > 500 || c.side > 500)) c.crest = false
-      c.vy -= g * dt
+      if (wet) {
+        if (!c.wet) {
+          c.vy *= 0.5
+          const q = this.shelf.ride.entry(c, c.a)
+          const f = this.shelf.ride.dip(c.speed, q) / Math.max(1, c.speed)
+          c.vx *= f
+          c.vz *= f
+          c.trick = false
+        }
+        this.shelf.sink(c, g, dt, W)
+      } else c.vy -= (this.shelf?.pull(c, g) ?? g) * dt
       c.y += c.vy * dt
       c.fly += dt
       const high = c.y - floor
@@ -2258,7 +2325,7 @@ export class Rivals {
           hop = W && W.hop && !c.botch
         c.fly = dt
         c.crest = false
-        c.vy = (hop ? jets(c.vy, v) : clamp(c.vy, -9, 0.3 * v)) - g * dt
+        c.vy = (hop ? jets(c.vy, v) : clamp(c.vy, this.shelf?.lipped(c) ? -11.5 : -9, 0.3 * v)) - g * dt
         if (hop) c.speed *= 0.955
         c.y += c.vy * dt
         c.slide = 0
@@ -2315,6 +2382,19 @@ export class Rivals {
         c.vy = (now ? now.mix(now.P, now.metre(c.s)) : this.P[c.node]) * v + 1.48
         c.y = Math.max(floor + 0.01, c.y + c.vy * dt)
       }
+      if (!c.fly && wet && W.ay) {
+        c.fly = dt
+        c.vy = 6
+        c.y += 0.1
+        c.crest = false
+      }
+      if (!c.fly && this.shelf?.edge(s, c)) {
+        c.fly = dt
+        c.vy = -v * this.shelf.steep()
+        c.y += c.vy * dt
+        c.crest = c.flip = false
+        c.ramp = c.rise = c.slide = 0
+      }
       if (!c.fly) c.y = floor + c.rise
       if (now)
         for (const p of now.pads)
@@ -2333,8 +2413,7 @@ export class Rivals {
     }
     const current = this.field?.pull(c, s, c.fly ? c.y - floor : 0)
     if (current > c.boost) this.turbo(c, current)
-    const vent = this.shelf?.cross(c, s, c.fly ? c.y - floor : 0)
-    if (vent) this.turbo(c, vent)
+    // (no vents in the road: see Shelf.water)
     // The gates work as they do for the player, but nobody takes them from anybody.
     for (let i = 0; i < course.items.length; i++) {
       const m = course.items[i]

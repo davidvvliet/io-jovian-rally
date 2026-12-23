@@ -971,7 +971,7 @@ function shed(k, o, P, L) {
   const { PLATE, RIB, HULL, MACHINE, STEEL, GLASS } = L,
     f = o.f,
     Z = [-13, -7.4, -1.8, 3.8, 9.4],
-    B = o.gate ? [7.3, 7.7, 7.9, 7.7, 7.5] : [5.8, 7.4, 7.8, 7.4, 5.8],
+    B = o.gate ? [9, 9.4, 9.7, 9.4, 9.2] : [5.8, 7.4, 7.8, 7.4, 5.8],
     H = [17, 20.4, 21.6, 21, 18.4]
   const sec = (i) => [
     [B[i], -2],
@@ -1207,7 +1207,7 @@ export function ropeway(k, o, P, L) {
   for (const s of [-1, 1]) {
     const x = s * F,
       E = ends[s < 0 ? 0 : 1],
-      w = s < 0 && o.gate ? 2.6 : 0
+      w = s < 0 && o.gate ? 4.6 : 0
     for (const e of [-1, 1]) {
       const g = k.foot(x, e * (4.2 + w), 4, 0.8, 0x8f9aa0)
       k.stack(
@@ -1255,8 +1255,8 @@ export function ropeway(k, o, P, L) {
       k.wheel([x, Y(F) - 1.05, e * 3.6], 1.25, 0.8, P.head, { k: 12, spokes: 4 })
       k.beam([x, Y(F) - 1, e * 3.6], [x + s * 0.4, Y(F) - 0.4, e * 6], 0.7, P.dark)
       k.lamp([x - s * 0.8, 20.4, e * 6.6], P.lamp, 1.6)
-      const px = x + s * (o.gate && s < 0 ? 7 : 14),
-        pz = e * (o.gate ? (s < 0 ? 18 : e > 0 ? 7 : 11) : 11)
+      const px = x + s * (o.gate ? 9 : 14),
+        pz = e * (o.gate ? (s > 0 && e > 0 ? 8 : 13) : 11)
       if (w)
         for (const [y, q] of [
           [5, 6.4],
@@ -1333,14 +1333,23 @@ export function ropeway(k, o, P, L) {
         [X[2] - 0.3, -1, -6],
         [X[2] - 0.3, 9, -4.6],
         [X[2] - 0.3, 9, 4.6],
-        0xffc58a,
-        GLOW
+        0xb98256,
+        PLATE,
+        12,
+        10,
+        1.05,
+        0.5
       )
+      k.box([X[2] - 0.3, 2.3, 2.2], [0.5, 4, 2.6], 0xffd9a0, GLOW)
+      k.box([X[2] - 0.3, 2.3, 2.2], [0.8, 4.1, 0.2], 0x34383c, PLATE)
+      k.box([X[2] - 0.3, 4.5, 2.2], [1.1, 0.4, 3.4], P.keel, RIB)
+      for (const z of [-3.6, -1.5, 0.6]) k.box([X[2] - 0.3, 6.6, z], [0.5, 1.1, 1.3], 0xffc58a, GLOW)
+      k.box([X[2] - 0.3, 5.4, 0], [0.9, 0.4, 10.6], P.keel, RIB)
       k.box([E + 3, 0.2, 0], [10, 1.6, 11], 0x8f9aa0, STONE)
       k.box([E - 1.7, 1.05, 0], [0.5, 0.5, 11], 0xffffff, HAZARD)
       k.light([E - 5, 8, 0], 0xffd0a0, 18, 1.1, 0, 12)
       k.stub(E + 4, 0, 8)
-      heap(k, L, E + 7, 7.6, 2.4, 3)
+      if (!o.gate) heap(k, L, E + 7, 7.6, 2.4, 3)
       heap(k, L, E + 3, -8, 2, 2.4)
     })
   }

@@ -4,7 +4,8 @@
 //   haunt(tape,prefs,id)                         adds the works ghost to a tape once you hold gold. tape.turn() steps through the ghosts
 import { angle, Course } from './course.js'
 import { Race } from './physics.js'
-import { clamp } from './mesh.js'
+import { racingLine } from './rivals.js'
+import { clamp, finishBuild } from './mesh.js'
 import { TIMES, SEEDS } from './medaltimes.js'
 import { arc } from './field.js'
 import { MOVES } from './moves.js'
@@ -82,6 +83,8 @@ export function tidal(c) {
     },
   }
 }
+// Courses that he drives on the rivals' line: how much of it, how much of their speed, how sharp a bend starts a slide there
+const OWN = { 1: { line: 0.5, top: 1, nerve: 0.3 } }
 export const line = (seed) => ({ ...WORKS, ...SKILLED, seed, pads: seed & 1, cut: (seed >> 1) & 1 })
 const noise = (seed) => () => {
   seed = Math.imul(seed ^ (seed >>> 15), 1 | seed)
@@ -100,7 +103,8 @@ export function drive(c, s, tune = {}, mode = 'trial', level = 1, watch) {
     c.clock = clock
   }
 }
-function simulate(c, s, tune, mode, level, watch) {
+const simulate = (...a) => finishBuild(steps(...a))
+function* steps(c, s, tune, mode, level, watch) {
   const r = new Race(c, mode, level, s.event || (() => {}), s.race ?? 932, tune),
     p = r.player,
     er = r.eruption,
@@ -123,14 +127,23 @@ function simulate(c, s, tune, mode, level, watch) {
     duds = 0,
     was = 0,
     held = 0
+  const own = s.care && OWN[c.id],
+    Q = own && racingLine(c).lines[0],
+    plan = (A, d) => {
+      const x = (((d % c.len) + c.len) % c.len) / c.size,
+        i = Math.floor(x),
+        a = A[i % A.length]
+      return a + (A[(i + 1) % A.length] - a) * (x - i)
+    }
   const shaky = s.shaky || 0,
-    nerve = s.nerve ?? 0.45,
+    nerve = own?.nerve ?? s.nerve ?? 0.45,
     look = s.look ?? 0.55
   let slow = 0,
     miss = 0,
     sharp = 1 // this moment's errors: late, off line, corner misjudged
   watch?.(p, r)
   for (; !r.done && n < 14400; n++) {
+    if (n % 60 === 59) yield
     if (shaky && n % 45 === 0) {
       slow = Math.round(shaky * 8 * (rnd() + 0.5))
       miss = shaky * 0.16 * rnd()
@@ -151,7 +164,10 @@ function simulate(c, s, tune, mode, level, watch) {
               ? dodge(p, c, lane(c, p, u, s), marks)
               : f
                 ? steerTo(f, p.s - L2, u - L2, p.side, lane(c, p, u, s))
-                : (hands?.lane(u) ?? lane(c, p, u, s))
+                : (hands?.lane(u) ??
+                  (own
+                    ? clamp(own.line * plan(Q.D, u), 2 - c.road.limit(u, -1), c.road.limit(u, 1) - 2)
+                    : lane(c, p, u, s)))
           )
       const e = angle(Math.atan2(q.x - p.x, -(q.z - p.z)) - p.heading),
         bend = Math.abs(
@@ -183,6 +199,17 @@ function simulate(c, s, tune, mode, level, watch) {
     }
     const way = hands?.(inp)
     if (way) drift = way > 0
+    if (
+      own &&
+      !p.way &&
+      !p.air &&
+      !p.wet &&
+      !p.leap &&
+      p.speed > own.top * plan(Q.V, p.s + 0.15 * p.speed) + (p.drift ? 3 : 1)
+    ) {
+      inp.gas = false
+      inp.brake = !p.drift
+    }
     if (home) home(inp, p, n)
     s.hand?.(inp, p, n)
     r.step(inp)
@@ -194,11 +221,11 @@ function simulate(c, s, tune, mode, level, watch) {
   }
   return { time: r.done ? r.time : Infinity, slides, duds, place: r.place }
 }
-// The new line of the last lap: Europa's vents, Ganymede's field, Callisto's slab. Metres of that lap: from, there, until, gone.
+// The new line of the last lap: Ganymede's field, Callisto's slab. Metres of that lap: from, there, until, gone.
 // at: metres right of the centre. fix: how hard to steer back by what is missing. slide: whether to drift there.
 // ease: after the slab's long boost, slow down to this between here and there, or the next bend throws the gain away. Found by lab/garage/b11/search.mjs
 export const NEWS = {
-  1: { from: 1270, there: 1304, until: 1344, gone: 1400, at: () => 2.4, fix: 0.4, slide: 0 },
+  // 1, Europa: none any more, the shelf has broken there
   2: { from: 1790, there: 1846, until: 1908, gone: 1945, at: (d) => arc(d) - 0.5, fix: 0.4, slide: 0 },
   3: {
     from: 605,
@@ -291,7 +318,7 @@ export function skilled(s, r, c) {
   }
   // Seconds to the ground from here. Whoever has driven a ramp before knows where it comes down
   function flight(g) {
-    if (p.leap) return Math.max(0, (r.eruption.last - p.leap.t) / Math.max(20, p.speed) - 0.3)
+    if (p.leap) return Math.max(0, ((r.way ?? r.eruption).last - p.leap.t) / Math.max(20, p.speed) - 0.3)
     for (let t = 0.1; t < 8; t += 0.1) {
       const q = c.at(p.s + p.speed * t, p.side),
         y = p.y + p.vy * t - (g * t * t) / 2 - 0.32
@@ -380,15 +407,42 @@ function lane(c, p, u, s) {
 // It drives on a course of its own, so nothing it does can reach the player's, and the last lap is kept for the next go
 let made = {}
 export function worksLap({ id }) {
-  return (made.id === id ? made : (made = { id, lap: run(new Course(id)) })).lap
+  begin(id)
+  if (made.work) {
+    made.lap = finishBuild(made.work)
+    made.work = null
+  }
+  return made.lap
+}
+const begin = (id) => {
+  if (made.id !== id) made = { id, work: run(new Course(id)) }
+}
+const later = (f) =>
+  globalThis.requestIdleCallback
+    ? requestIdleCallback((d) => f(d.didTimeout ? 14 : 6), { timeout: 100 })
+    : setTimeout(f, 20)
+function some(id, ms = 6) {
+  begin(id)
+  const end = performance.now() + ms
+  while (made.work && performance.now() < end) {
+    const r = made.work.next()
+    if (r.done) {
+      made.lap = r.value
+      made.work = null
+    }
+  }
+  if (made.work)
+    later((ms) => {
+      if (made.id === id && made.work) some(id, ms)
+    })
 }
 // Ready before the start button is pressed, if there is time
 export const warm = (prefs, id) => {
-  if ((prefs.medals?.[id] || 0) >= 3) (globalThis.requestIdleCallback || setTimeout)(() => worksLap({ id }))
+  if ((prefs.medals?.[id] || 0) >= 3) later(() => some(id))
 }
-function run(c) {
+function* run(c) {
   const log = [],
-    { time } = drive(c, { ...line(SEEDS[c.id]), ...tidal(c) }, {}, 'trial', 1, (p) =>
+    { time } = yield* steps(c, { ...line(SEEDS[c.id]), ...tidal(c) }, {}, 'trial', 1, (p) =>
       log.push([p.s, p.x, p.y, p.z, p.a])
     )
   const goal = TIMES[c.id]?.[3],

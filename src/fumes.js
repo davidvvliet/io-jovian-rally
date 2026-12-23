@@ -1,7 +1,7 @@
 // Smoke and vapour far from the road. Everything here is a function of the clock of its course.
 //   ash(scene,time,vents,title)     a dark column over every volcano, red from below. vents: [x,z,r,h]
 //   bombs(scene,time,vents,title)   a few big bombs from each, with a glowing trail
-//   veils(env)                      Europa's geysers: tall thin curtains of vapour that bend over at the top. env.sites: [x,y,z,h]
+//   veils(env)                      Europa's geysers: fountains without air, thrown up and falling back in clean arcs, with glitter. env.sites: [x,y,z,h]
 import * as T from 'three'
 import { random, TAU } from './mesh.js'
 import { puffs, octagon, PUFFS, CUT } from './puffs.js'
@@ -140,35 +140,61 @@ export function bombs(scene, time, vents, title) {
   )
 }
 export function veils(env) {
+  // No air, so no wind: every grain leaves the mouth at one speed, climbs, and falls straight back in its own arc. G is what the karts feel.
+  // A bell is all grains thrown at one angle: v runs along their flight, and what the mouth did a moment ago travels up and over with them
   const { rand, sites } = env,
+    G = 4.6,
+    N = 14,
+    K = 12,
     pos = [],
     say = [],
     ix = [],
-    K = 16
-  for (const [x, y, z, h] of sites)
-    for (let k = 0; k < 4; k++) {
-      const a = rand() * TAU,
-        s = rand(),
-        tall = h * (k < 2 ? 1 : 0.55 + 0.3 * rand()),
-        lean = h * (0.05 + 0.16 * rand()) * (k < 2 ? 1 : 1.5)
-      for (let i = 0; i <= K; i++)
-        for (const u of [-1, 1]) {
-          pos.push(x, y, z, i / K)
-          say.push(u * (k < 2 ? 1 : 1.4), a, s, tall, lean)
+    ice = [],
+    flight = (h) => Math.sqrt((8 * h) / G)
+  for (const [x, y, z, h] of sites) {
+    const s = rand()
+    for (const [e, out, thick] of [
+      [1, 0.05, 0.8],
+      [0.97, 0.1, 0.42],
+      [0.9, 0.17, 0.38],
+      [0.79, 0.26, 0.32],
+    ]) {
+      // share of the height, where it comes down, how dense
+      const H = h * e,
+        o = pos.length / 4
+      for (let j = 0; j <= K; j++)
+        for (let i = 0; i <= N; i++) {
+          pos.push(x, y, z, j / K)
+          const w = (i / N) * TAU
+          say.push(
+            i / N,
+            H * (1 + 0.055 * Math.sin(w * 2 + s * 40 + e * 9) + 0.05 * Math.sin(w * 3 + s * 17 - e * 30)),
+            h * out * (1 + 0.16 * Math.sin(w * 3 + s * 23 + e * 20)),
+            s + e * 3,
+            thick,
+            flight(H)
+          )
         }
-      for (let i = 0; i < K; i++) {
-        const o = pos.length / 4 - (K + 1) * 2 + i * 2
-        ix.push(o, o + 1, o + 3, o, o + 3, o + 2)
-      }
+      for (let j = 0; j < K; j++)
+        for (let i = 0; i < N; i++) {
+          const q = o + j * (N + 1) + i
+          ix.push(q, q + 1, q + N + 2, q, q + N + 2, q + N + 1)
+        }
     }
+    for (let i = 0; i < 64; i++) {
+      const H = h * (0.7 + 0.34 * rand())
+      ice.push([x, y, z, rand() * TAU, H, h * (0.03 + 0.27 * rand() * rand()), rand(), 1 / flight(H), rand()])
+    }
+  }
   const g = new T.BufferGeometry(),
     P = new T.InterleavedBuffer(new Float32Array(pos), 4),
-    S = new T.InterleavedBuffer(new Float32Array(say), 5)
+    Q = new T.InterleavedBuffer(new Float32Array(say), 6)
   g.setAttribute('position', new T.InterleavedBufferAttribute(P, 3, 0))
   g.setAttribute('v', new T.InterleavedBufferAttribute(P, 1, 3))
-  g.setAttribute('S', new T.InterleavedBufferAttribute(S, 4, 0))
-  g.setAttribute('lean', new T.InterleavedBufferAttribute(S, 1, 4))
+  g.setAttribute('S', new T.InterleavedBufferAttribute(Q, 4, 0))
+  g.setAttribute('D', new T.InterleavedBufferAttribute(Q, 2, 4))
   g.setIndex(ix)
+  const far = '(1.-smoothstep(90.,400.,-mv.z))'
   add(
     env.scene,
     g,
@@ -176,24 +202,45 @@ export function veils(env) {
       ...over,
       uniforms: { boil: { value: noise() }, time: env.time },
       vertexShader: `
-    attribute float v,lean;attribute vec4 S;uniform float time;varying vec4 q;
-    // v is time of flight: grains leave at one speed, slow down and come over the top
-    vec3 at(float v){float f=v/.80,sway=sin(time*.35+S.z*20.+v*2.)*.012*v;return vec3(cos(S.y)*(lean*v*v+S.w*sway),S.w*(1.-(1.-f)*(1.-f)),sin(S.y)*(lean*v*v+S.w*sway));}
+    attribute float v;attribute vec4 S;attribute vec2 D;uniform float time;varying vec4 q;varying float a;
     void main(){
-      vec3 p=at(v),d=at(v+.02)-at(v-.02);vec4 mv=viewMatrix*vec4(position+p,1.);d=mat3(viewMatrix)*d;
-      vec3 s=normalize(cross(d,mv.xyz));mv.xyz+=s*S.x*S.w*(.016+.12*v*v+.05*v);
-      q=vec4(sign(S.x),v,S.z,(1.-smoothstep(90.,400.,-mv.z))*(abs(S.x)>1.1?.55:1.));gl_Position=projectionMatrix*mv;
+      float w=S.x*6.28318,r=S.y*.006+S.z*v;vec3 n=vec3(cos(w),0.,sin(w));
+      vec4 mv=viewMatrix*vec4(position+n*r+vec3(0.,4.*S.y*v*(1.-v),0.),1.);
+      // thin where the ring is wide, dense where the grains are slow: at the crown. Seen along the sheet there is more of it
+      float edge=1.-abs(normalize((viewMatrix*vec4(n,0.)).xyz).z);
+      a=D.x*min(1.1,.16/(.10+v)*.62/(.42+abs(1.-2.*v)))*(.45+.75*edge)*smoothstep(0.,.02,v)*smoothstep(1.,.80,v)*${far};
+      q=vec4(S.x,v,time/D.y-v,S.w);gl_Position=mv.z<-400.?vec4(2.,2.,2.,1.):projectionMatrix*mv;      // too far to see: not drawn
     }`,
       fragmentShader: `
-    uniform sampler2D boil;uniform float time;varying vec4 q;
+    uniform sampler2D boil;varying vec4 q;varying float a;
     void main(){
-      float x=q.x,v=q.y,t=time*.16;
-      vec2 a=texture2D(boil,vec2(x*.16*(.4+v)+q.z,v*.55-t)).rg,b=texture2D(boil,vec2(x*.34*(.4+v)-q.z*3.,v*1.5-t*2.1)).rg;
-      float edge=1.-x*x,n=a.g*.6+b.g*.4,veil=smoothstep(.30,.86,n+.24*(1.-v)*edge)*edge*(.4+.6*edge);
-      float al=veil*(1.-smoothstep(.62,1.,v+(b.r-.5)*.3))*mix(.72,.46,smoothstep(0.,.5,v))*smoothstep(0.,.03,v)*q.w;if(al<.004)discard;
-      vec3 c=mix(vec3(.30,.55,.80),vec3(.90,.97,1.),smoothstep(.25,.8,n*.8+x*.18+.1));
+      float n=texture2D(boil,vec2(q.x*3.+q.w,q.z*1.1)).g*.55+texture2D(boil,vec2(q.x*9.-q.w,q.z*2.3)).r*.45,line=texture2D(boil,vec2(q.x*22.,q.z*.7+q.w)).g;
+      float al=a*smoothstep(.26,.74,n*.72+line*.34-.10*q.y);if(al<.004)discard;
+      vec3 c=mix(vec3(.34,.60,.84),vec3(.92,.98,1.),smoothstep(.30,.72,n*.6+line*.45));
       gl_FragColor=vec4(c*al,al);
     }`,
+    })
+  )
+  // Glitter: grains of ice that turn as they fly and flash when a face meets the sun
+  add(
+    env.scene,
+    quads(ice, [
+      ['A', 4],
+      ['B', 4],
+      ['C', 1],
+    ]),
+    new T.ShaderMaterial({
+      ...over,
+      uniforms: { time: env.time },
+      vertexShader: `
+    attribute vec4 A,B;attribute float C;uniform float time;varying vec2 q;flat varying float a;
+    void main(){
+      float v=fract(B.z+time*B.w);vec4 mv=viewMatrix*vec4(A.xyz+vec3(cos(A.w)*B.y*v,4.*B.x*v*(1.-v),sin(A.w)*B.y*v),1.);
+      a=pow(max(0.,sin(time*(1.6+2.6*C)+C*90.)),9.)*smoothstep(0.,.06,v)*smoothstep(1.,.9,v)*${far};
+      mv.xy+=position.xy*(.55+.9*C)*max(1.,-mv.z/75.)*step(.01,a);q=position.xy*2.;gl_Position=projectionMatrix*mv;
+    }`,
+      fragmentShader: `varying vec2 q;flat varying float a;
+    void main(){vec2 p=abs(q);float l=(max(0.,1.-length(q)*3.2)+.75*max(0.,1.-p.x*14.)*(1.-p.y)*(1.-p.y)+.75*max(0.,1.-p.y*14.)*(1.-p.x)*(1.-p.x))*a;gl_FragColor=vec4(vec3(.85,.96,1.)*l*1.5,l*.5);}`,
     })
   )
 }

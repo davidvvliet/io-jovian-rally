@@ -149,6 +149,8 @@ export function crevasse(ice, course) {
     last = col
   }
   // The slab under the road: an arch, thick where it leaves the walls
+  const wide = (s, q) => road.routes?.rim(s, q) ?? road.limit(s, q),
+    bare = (q) => !!road.routes?.loam(g.s, q)
   const h = course.size,
     j0 = Math.floor((g.s - g.span) / h),
     j1 = Math.ceil((g.s + g.span) / h),
@@ -162,13 +164,13 @@ export function crevasse(ice, course) {
       const s = j * h,
         t = s + h,
         V = (s, k) => {
-          const o = lerp(-road.limit(s, -1) - 0.7, road.limit(s, 1) + 0.7, k / 6)
+          const o = lerp(-wide(s, -1) - 0.7, wide(s, 1) + (bare(1) ? 1.2 : 0.7), k / 6)
           return [...P(s, o, 0.03), s * 0.8, o * 0.8, 1.08 - 0.05 * Math.abs(k - 3), 0, 9]
         }
       ice.face([V(s, i), V(s, i + 1), V(t, i + 1), V(t, i)], 0.42 + 0.1 * Math.sin(j * 0.9 + i), 1)
     }
   const thick = (s) => 1.5 + 4.6 * Math.abs((s - g.s) / g.span) ** 2.4 + 0.35 * Math.sin(s * 1.9),
-    edge = (s, q) => q * (road.limit(s, q) + 1.25)
+    edge = (s, q) => q * (wide(s, q) + 1.25)
   const vert = (s, o, y, d, e, r) => [...P(s, o, y), s, d, e, 0.1, r]
   for (let j = j0; j < j1; j++) {
     const s = j * h,
@@ -199,10 +201,12 @@ export function crevasse(ice, course) {
         o0 = edge(c, q),
         o1 = edge(d, q)
       const B = (s, o, y, e) => [...P(s, o, y), s * 2, o + y, e, 0, 9]
-      put([B(c, o0, 0, 0.9), B(d, o1, 0, 0.9), B(d, o1, y, 1), B(c, o0, y, 1)])
-      put([B(d, i1, 0, 0.6), B(c, i0, 0, 0.6), B(c, i0, y, 1), B(d, i1, y, 1)])
-      put([B(c, i0, y, 1), B(c, o0, y, 1), B(d, o1, y, 1), B(d, i1, y, 1)])
-      put([B(c, i0, 0, 0.6), B(c, o0, 0, 0.6), B(c, o0, y, 0.9), B(c, i0, y, 0.9)])
+      if (!bare(q)) {
+        put([B(c, o0, 0, 0.9), B(d, o1, 0, 0.9), B(d, o1, y, 1), B(c, o0, y, 1)])
+        put([B(d, i1, 0, 0.6), B(c, i0, 0, 0.6), B(c, i0, y, 1), B(d, i1, y, 1)])
+        put([B(c, i0, y, 1), B(c, o0, y, 1), B(d, o1, y, 1), B(d, i1, y, 1)])
+        put([B(c, i0, 0, 0.6), B(c, o0, 0, 0.6), B(c, o0, y, 0.9), B(c, i0, y, 0.9)])
+      }
       for (let n = 0; n < 2; n++) {
         // icicles
         const u = s + (h * (n + hash(j * 7 + n + q))) / 2,

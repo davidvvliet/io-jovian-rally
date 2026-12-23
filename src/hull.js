@@ -1,5 +1,5 @@
 // What is round the kart: air, nothing, or water. Where there is no air there is no sound but what comes up through the frame of one's own kart: the motor as a dull hum, wheels on steel or ice, a knock. No wind, no rain, nobody else
-// That is so outside the hull of Juniper Heights, and on the crusts of Europa and Callisto. There one has at least the ground; in a long flight or a fall not even that. The ocean under Europa's ice is the calmest place of all
+// That is so outside the hull of Juniper Heights, and on the crusts of Europa, Ganymede and Callisto. There one has at least the ground; in a long flight or a fall not even that. The ocean under Europa's ice is the calmest place of all
 //   steel(tools)              the sounds, for the bank
 //   pressure(r,u)             how much air there is on metre u of a way, 0..1. Its author says where the piece outside lies (`out` in routebook.js), juniper-ways.js where the two airlocks are
 //   const h=new Hull(rush); h.update(t,p,c,w,go)      h.v: the air round the player. h.land: a moon without air. h.free: how deep in a flight or a fall he is, 0..1. h.carries(k): how much of another kart gets here
@@ -12,10 +12,14 @@ const PI = Math.PI,
   clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x)
 // [hertz the frame lets through, how much of it, the signals in his helmet, what is left of the music, how far that is shut]
 const TOWN = [20000, 1, 1, 1, 20000],
-  DECK = [620, 0.44, 0.42, 0.28, 2400],
+  DECK = [620, 0.95, 0.6, 0.9, 2400],
   CRUST = [2600, 0.86, 0.9, 1, 20000],
+  GROOVES = [2600, 1, 0.9, 1, 20000],
   FREE = [430, 0.3, 0.36, 0.1, 900],
-  WATER = [1500, 0.55, 0.42, 0.12, 1000]
+  WATER = [1500, 0.8, 0.5, 1, 1000],
+  FALL = [430, 0.8, 0.5, 1, 900]
+// Outside and under water it is dull, not quiet: a way is never more than 3 dB from the road (doors.mjs, follow.mjs). FALL: Europa's fall and flight, where all but the music fades by itself once the wheels are off the ice
+// GROOVES: Ganymede, a little fuller, so that its road is as loud as it was while it still had wind
 const go_ = (x, a, b) => {
     const t = clamp((x - a) / (b - a))
     return t * t * (3 - 2 * t)
@@ -205,7 +209,7 @@ export class Hull {
     if (this.course !== c) {
       this.course = c
       const list = c.road.routes?.list ?? []
-      this.land = (c.id === 1 || c.id === 3) && list.length > 0
+      this.land = (c.id === 1 || c.id === 2 || c.id === 3) && list.length > 0
       this.plug(this.land || list.some((q) => span(q)))
       this.said = ''
     }
@@ -216,10 +220,12 @@ export class Hull {
       return
     }
     let T,
-      tc = 0.025
+      tc = 0.025,
+      slow = 0.05
     if (this.land) {
       // Off the ground nothing comes up any more: a jump grows quiet, a long flight falls silent. The music only leaves when it takes long
-      const shelf = r.race.shelf,
+      const F = c.id === 1 ? FALL : FREE,
+        shelf = r.race.shelf,
         leap = p.leap?.fly ? (p.leap.t % 1000) - (shelf?.way?.rim ?? 0) : -1
       this.up = p.air > 0.1 && !p.wet ? this.up + dt : 0
       const sky = p.thrown > 0,
@@ -237,12 +243,12 @@ export class Hull {
       this.free = free
       this.spout = !!p.leap?.fly && !!shelf && leap <= 0
       this.v = 0
-      T = p.wet || this.spout ? WATER : mix(CRUST, FREE, free)
+      T = p.wet || this.spout ? WATER : mix(c.id === 2 ? GROOVES : CRUST, F, free)
       if (T !== WATER)
         T[0] = round((T[0] * (1 + 1.1 * (1 - free) * go_(this.roll(t, p, go), 18, 50))) / 100) * 100
-      if (!p.wet && !this.spout)
-        ((T[3] = 1 + (FREE[3] - 1) * lost), (T[4] = 20000 * (FREE[4] / 20000) ** lost))
+      if (!p.wet && !this.spout) ((T[3] = 1 + (F[3] - 1) * lost), (T[4] = 20000 * (F[4] / 20000) ** lost))
       tc = p.wet ? 0.03 : p.air > 0.1 ? 0.05 : 0.012
+      if (F === FALL && free > 0) slow = 0.3
     } else {
       this.v = w ? pressure(w.r, w.u) : 1
       T = mix(DECK, TOWN, this.v)
@@ -259,9 +265,9 @@ export class Hull {
       g(this.frame.frequency, T[0])
       g(this.left.gain, T[1])
       g(this.tell.gain, T[2])
-      g(this.hush.gain, T[3], max(tc, 0.05))
+      g(this.hush.gain, T[3], max(tc, slow))
       r.open = T[4]
-      g(r.lid.frequency, T[4], max(tc, 0.05))
+      g(r.lid.frequency, T[4], max(tc, slow))
     }
     this.joints(t, p, w, go)
   }
@@ -272,13 +278,24 @@ export class Hull {
       w = clamp(v / 50, 0, 1.25),
       on = go && p.air <= 0.1 && !p.wet && !p.leap?.fly ? 1 : 0,
       burn = p.boost > 0 ? 1 : 0,
-      tc = on ? 0.05 : 0.025
-    r.set('roar', 'fRoar', t, on * 0.8 * max(0, w - 0.22) ** 1.35, 0.62 + 0.55 * w, undefined, tc, r.world, 2)
+      tc = on ? 0.05 : 0.025,
+      part = r.race.course.id === 2 ? 0.7 : 1 // Ganymede has its ice grains besides (rift.js)
+    r.set(
+      'roar',
+      'fRoar',
+      t,
+      on * 0.8 * max(0, w - 0.22) ** 1.35 * part,
+      0.62 + 0.55 * w,
+      undefined,
+      tc,
+      r.world,
+      2
+    )
     r.set(
       'metal',
       'fRattle',
       t,
-      on * (0.19 * w ** 2.4) * (1 + 0.1 * burn),
+      on * (0.19 * w ** 2.4) * (1 + 0.1 * burn) * part,
       0.72 + 0.34 * w + 0.06 * burn,
       undefined,
       tc,

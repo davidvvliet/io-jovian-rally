@@ -648,7 +648,12 @@ export class Kit {
       for (const o of this.cpu.ranks) {
         const j = o === this.cpu.me ? 0 : o.id + 1
         if (o.place >= place || n >= R.storm.most) break
-        if (!this.able(this.karts[j]) || this.race.time - this.notes[j].marked < R.storm.again) continue // not the same one twice in a row
+        if (
+          this.race.shelf?.hides(this.karts[j]) ||
+          !this.able(this.karts[j]) ||
+          this.race.time - this.notes[j].marked < R.storm.again
+        )
+          continue // not the same one twice in a row
         const e = this.spawn(7, i, R.storm.follow + R.storm.lock + R.storm.flash)
         if (!e) break
         e.target = j
@@ -662,7 +667,7 @@ export class Kit {
         for (const o of this.cpu.ranks) {
           // nobody ahead: down on the first one behind
           const j = o === this.cpu.me ? 0 : o.id + 1
-          if (o.place <= place || !this.able(this.karts[j])) continue
+          if (o.place <= place || this.race.shelf?.hides(this.karts[j]) || !this.able(this.karts[j])) continue
           const e = this.spawn(7, i, R.storm.follow + R.storm.lock + R.storm.flash)
           if (!e) return false
           e.target = j
@@ -789,6 +794,7 @@ export class Kit {
     const R = RULES.slug,
       K = this.karts,
       r = this.c.road
+    this.race.shelf?.carry(e, dt)
     e.x += e.q * Math.sin(e.a) * dt
     e.z -= e.q * Math.cos(e.a) * dt
     if (this.R) {
@@ -1056,7 +1062,7 @@ export class Kit {
     const R = RULES.storm,
       k = this.karts[e.target]
     if (!e.phase) {
-      if (!this.able(k)) {
+      if (!this.able(k) || this.race.shelf?.hides(k)) {
         this.drop(e)
         return
       }
@@ -1068,6 +1074,7 @@ export class Kit {
       for (let i = 0; i < this.karts.length; i++) {
         const o = this.karts[i],
           d = Math.hypot(this.dx(o.x - e.x), o.z - e.z)
+        if (this.race.shelf?.hides(o)) continue
         if (d < R.r + 0.4 && this.level(o, e)) this.hit(i, 7, e.owner)
         else if (i === e.target && d < R.near && this.open(o)) {
           this.by = e.owner

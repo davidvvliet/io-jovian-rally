@@ -133,7 +133,16 @@ Finishing the career, winning the cup on Expert and a gold medal on each of the 
 
 On the last lap the volcano over the start erupts, and lava shuts the mouth and the low road for good. Steer clear of the marks where lava bombs come down, follow the barrier onto the steel launcher and save a boost for the leap over the lake.
 
-**On Europa, line up between the striped posts.** The ice bridge narrows to 13.6 metres. A row of three cells runs down its left side. When the shelf cracks on the last lap, a second line opens on the right. Follow the cyan guides and cross both vents for a longer boost. The middle stays clear all the way across.
+**On Europa, the ice opens a little more every lap.** On lap one there is only a dark scar beside the road. On lap two it stands open, with light and vapour in it: steer into it and you fall three seconds into the ocean, ride the current past the vents, and a geyser throws you back up onto the road. On the last lap the shelf breaks and everybody goes down.
+
+| Way | What it is | Who it is for |
+| --- | --- | --- |
+| The trough | Along the foot of the ice beside the first straight | Whoever holds a clean line |
+| The ridge | Up and over the pressure ridge, in the open | Everybody |
+| The ledge | Narrow, along the edge of the shelf, with a leap at its end. Land it and you gain about a second, miss it and you lose one | Experts |
+| The ocean | From lap two, through the crack. Stay in the current and it is usually quicker than the road above | Whoever dares |
+| The smokers | Under water, between the black chimneys, where the current is strongest. Hold your line and it gains up to half a second on the open ocean | Good drivers |
+| The eye | Under water, through the one hole in the wall, with an eddy before it on either side | Experts |
 
 **On Ganymede, ride the aurora.** Use the striped pavement outside the bends to keep charging a drift. On lap three, watch for the green arc to the right of the cells before the canyon. Hold it for 39 metres to earn a magnetic launch. The arc bends back toward the centre of the jump and the fourth slip gate.
 
@@ -183,7 +192,9 @@ The original engine code uses techniques associated with early 3D racers. Modern
 | tiles | Draws only the parts of a map that are in the picture |
 | ahead, again | Prepares the next race while the player is still in the menu, and keeps a map for Restart, so that nothing has to load while racing |
 | clocks | What the sound goes by: the tide, the flood and the curtain of lava |
-| shelf, fracture | Europa’s final-lap clock, ice vents and bridge effects |
+| shelf, fracture, lines | Europa’s breaking shelf, the fall into the water, the current and the geyser, and the vents on the bridge |
+| europa-book, salt, iceways, icework, lamps | Europa’s ways on the ice: where they run, the lane of salt, broken blocks and lamps |
+| ocean, deep, shaft, cleft, seaways | What one sees of Europa below the ice |
 | field, aurora | Ganymede’s magnetic launch and storm lighting |
 | meteor, shower | Callisto’s meteor strike, raised slab and landing boost |
 | wonders, wonders-runs, moonkit | The scenery of Juniper Heights, and of three roads that are not in the menus |

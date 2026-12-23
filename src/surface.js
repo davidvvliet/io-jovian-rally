@@ -16,6 +16,8 @@
 // The maps carry the hue, so vertex colours carry LIGHT: near-neutral, 1 = flat ground in full sun, .3-.5 for shade.
 // The road needs u=side/8.7 with 0 on the centre line and v=s/8.7 counted from the start over the whole lap.
 import * as T from 'three'
+import { LANE } from './salt.js'
+import { crust } from './deep.js'
 import { random, makeCanvas, clamp, finishBuild, TAU } from './mesh.js'
 import { Course } from './course.js'
 import * as by from './painters.js'
@@ -559,7 +561,7 @@ export function surfaceMaterial(id, kind) {
         uHigh: soft(high),
         uShade: v3(SHADE[id]),
       })
-      if (road) return roadShader(s, id, map, growth)
+      if (road) return roadShader(s, id, map, growth, deck)
       s.fragmentShader =
         'uniform sampler2D uMacro;uniform vec3 uLow,uHigh,uShade;uniform float uTime;\n' +
         s.fragmentShader.replace(
@@ -574,14 +576,26 @@ export function surfaceMaterial(id, kind) {
         )
     }
     m.customProgramCacheKey = () =>
-      road ? 'road' + (growth ? 'growth' : '') + (id === 4 ? 'web' : '') : hot ? 'hot' : 'surface'
+      road
+        ? 'road' + (growth ? 'growth' : '') + (id === 4 ? 'web' : '') + (id === 1 && !deck ? 'salt' : '')
+        : hot
+          ? 'hot'
+          : 'surface'
     mats.set(key, m)
   }
   return mats.get(key)
 }
 // The road is one picture as wide as the track. Two things on it belong to the course: rubber along the fast line and
 // dirt along the edges. Both take their outline from the strokes of the picture, so they look painted with them.
-function roadShader(s, id, map, growth) {
+let salts
+const saltMap = () => {
+  if (!salts) {
+    salts = new T.DataTexture(LANE.map, LANE.map.length / 4, 1, T.RGBAFormat, T.FloatType)
+    salts.needsUpdate = true
+  }
+  return salts
+}
+function roadShader(s, id, map, growth, deck) {
   const { map: line, turns } = raceLine(id)
   map.repeat.y = Math.max(1, Math.round(turns / 4)) / turns
   map.offset.x = 0.5
@@ -589,19 +603,30 @@ function roadShader(s, id, map, growth) {
   Object.assign(s.uniforms, {
     uLine: { value: line },
     uTurns: { value: turns },
+    uSalt: { value: id === 1 ? saltMap() : null },
+    uCrust: { value: id === 1 ? crust() : null },
     uEdge: { value: new T.Vector4(...new T.Color(growth ? growth[0] : 0).toArray(), growth ? growth[1] : 0) },
     uRubber: v3([0.5, 0.48, 0.54]),
     uFrost: { value: id === 3 ? 1 : 0 },
   })
+  const salty = id === 1 && !deck
   s.vertexShader =
+    (salty ? 'uniform sampler2D uSalt;varying vec3 vSalt,vIceAt;varying vec2 vSheen;\n' : '') +
     'uniform sampler2D uLine;uniform float uTurns;varying vec4 vRace;\n' +
     s.vertexShader.replace(
       '#include <project_vertex>',
       `#include <project_vertex>
     float row=fract(uv.y/uTurns+1e-5);int rows=textureSize(uLine,0).x;
-    vRace=vec4(texelFetch(uLine,ivec2(min(int(row*float(rows)+.5),rows)%rows,0),0).rgb,uv.x*8.7);`
+    vRace=vec4(texelFetch(uLine,ivec2(min(int(row*float(rows)+.5),rows)%rows,0),0).rgb,uv.x*8.7);${
+      salty
+        ? `int n_=textureSize(uSalt,0).x;vSalt=vec3(texelFetch(uSalt,ivec2(min(int(row*float(n_)+.5),n_)%n_,0),0).rg,uv.y*8.7);if(uv.y>uTurns*10.)vSalt.xy=vec2(-999.,0.);
+    vIceAt=(modelMatrix*vec4(transformed,1.)).xyz;vec3 to_=normalize(vIceAt-cameraPosition);float low_=pow(1.-abs(to_.y),5.);
+    vSheen=vec2(low_,low_*pow(max(dot(normalize(to_.xz),vec2(-.8386,.5448)),0.),24.));`
+        : ''
+    }`
     )
   s.fragmentShader =
+    (salty ? 'varying vec3 vSalt,vIceAt;varying vec2 vSheen;uniform sampler2D uCrust;\n' : '') +
     `uniform sampler2D uMacro;uniform vec3 uLow,uHigh,uShade;uniform vec4 uEdge;uniform vec3 uRubber;uniform float uFrost,uTime;varying vec4 vRace;
     ` +
     s.fragmentShader.replace(
@@ -625,6 +650,27 @@ function roadShader(s, id, map, growth) {
     // Under the ice the vents flicker: a slow web of light where two drifting noises agree
     vec2 q=vec2(vRace.w,vMapUv.y*34.8)*.098;float a=texture2D(uMacro,q+vec2(uTime*.011,uTime*.007),1.5).r+texture2D(uMacro,q.yx*1.27-vec2(uTime*.009,-uTime*.012),1.5).r-1.;
     diffuseColor.rgb*=1.+.5*exp(-abs(a)*15.);`
+        : ''
+    }
+    ${
+      salty
+        ? `// Bare ice: dark, blue, mirror smooth, white scratches in it. The lane: one of Europa's own red lines. A crust of rust red salt in broken plates with
+    // crystals on them, worn pale in the middle. It ends along the joints of its plates, and its colour runs on in the cracks of the ice
+    vec2 m_=vec2(vRace.w,vSalt.z),o_=m_/8.7;vec4 S_=texture2D(uCrust,m_/7.),U_=texture2D(uCrust,m_.yx/23.+.37);float near_=clamp(1.-distance(vIceAt,cameraPosition)/75.,0.,1.),off_=m_.x-vSalt.x,out_=abs(off_)-vSalt.y,lane_=out_+(S_.b-.5)*1.7+(U_.b-.5)*.9,bare=smoothstep(-.05,.09,lane_);
+    float crack=abs(texture2D(uMacro,o_*vec2(.62,.21)+.13).r+.5*texture2D(uMacro,o_.yx*vec2(.37,.83)).g-.75),fine=abs(texture2D(uMacro,o_*vec2(1.7,.9)+.4).g-.5);
+    vec3 deep=mix(vec3(.010,.055,.120),vec3(.030,.190,.300),clamp(.5+wide.x*.7+wide.y*.4,0.,1.))*vColor*1.25;deep=mix(deep,vec3(.42,.72,.85)*vColor,smoothstep(.030,.004,crack)*.55+smoothstep(.022,.0,fine)*.22);
+    float vein=smoothstep(.30,.85,S_.a)*smoothstep(2.9,.1,lane_)+smoothstep(.045,.006,crack)*smoothstep(4.2,.3,lane_);
+    deep=mix(deep,vec3(.30,.060,.018)*vColor,min(vein,1.)*.9);deep*=1.-.45*smoothstep(.34,.0,lane_);
+    vec3 dull=mix(vec3(.062,.012,.006),vec3(.335,.064,.019),clamp(S_.r*1.25-.15+(U_.r-.45)*.7+(S_.b-.5)*.18,0.,1.));
+    float worn=exp(-off_*off_*.42)*clamp(.35+1.3*texture2D(uCrust,vec2(m_.x/5.,m_.y/46.)).r,0.,1.);dull=mix(dull,vec3(.47,.205,.098)*(.55+.85*S_.r),worn*.70);
+    dull=mix(dull,dull*.32,smoothstep(.35,.9,S_.a)*(1.-.7*worn)*(.45+.55*near_));
+    dull=mix(dull,vec3(.74,.46,.27),smoothstep(.12,.45,S_.a)*smoothstep(.85,.5,S_.a)*.42*(1.-.5*worn));
+    float gem=(S_.g-.5)*near_*(1.-.75*worn);dull=mix(dull,vec3(1.,.86,.62),clamp(gem*1.7,0.,.9));dull*=1.+min(gem,0.)*1.3;
+    dull=mix(dull,vec3(.80,.55,.34),smoothstep(-.20,-.04,lane_)*(1.-bare)*.55)*vColor*(1.-.30*rub);
+    diffuseColor.rgb=mix(dull,deep,bare);
+    // The low sky in the ice: worked out at the corners of the road and laid over the picture in streaks, as it was done in 2005
+    float gloss=(1.-.8*min(vein,1.))*(.62+.5*wide.x+.35*smoothstep(.05,.0,fine));
+    diffuseColor.rgb+=bare*gloss*(vec3(.26,.55,.72)*vSheen.x+vec3(.9,.97,1.)*vSheen.y);`
         : ''
     }`
     )

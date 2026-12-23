@@ -4,7 +4,7 @@
 //     .press(code), .command(name)      return true when the garage used them
 //     .close()                          takes everything out of the scene again
 import * as T from 'three'
-import { makeKart } from './kart.js'
+import { makeKart, models } from './kart.js'
 import { KARTS, player, choose } from './karts.js'
 import { Batch, PI, TAU, clamp } from './mesh.js'
 import { icon, key, el } from './ui.js'
@@ -493,12 +493,16 @@ export class Garage {
     this.idle += dt
     if (!this.drag && !calm() && this.idle > 1.1) this.turn += dt * 0.3 * clamp((this.idle - 1.1) / 1.5)
     // Build the other karts one at a time while nobody is waiting. The race needs them all anyway
-    if (this.since > 0.7 && ++this.wait % 9 === 0) {
+    if (this.since > 0.7 && ++this.wait % 3 === 0) {
       const next = KARTS.findIndex((_, i) => !this.karts[i])
-      if (next >= 0) {
+      if (next >= 0 && this.making !== next) {
+        this.making = next
+        this.work = models([next], true)
+      }
+      if (next >= 0 && this.work.next().done) {
         const m = (this.karts[next] = makeKart(this.stage, next))
         m.root.visible = m.shade.visible = false
-      }
+      } // in bites, 120 to 300 ms at one go otherwise
     }
   }
   place(m, yaw, along, t, speed, boost, fade) {

@@ -23,6 +23,7 @@ import { Post } from './post.js'
 import { Aurora } from './aurora.js'
 import { Shower } from './shower.js'
 import { Fracture } from './fracture.js'
+import { Ocean } from './ocean.js'
 import { Nightfall } from './nightfall.js'
 import { caves } from './cave.js'
 import { Graphics } from './graphics.js'
@@ -31,7 +32,7 @@ import { KitView, JETS } from './kitview.js'
 import { TideView } from './tide-view.js'
 import { Course } from './course.js'
 import { finishBuild } from './mesh.js'
-import { sliced, newJob, go, ready, last, REST } from './ahead.js'
+import { sliced, newJob, go, ready, last, tidy, REST } from './ahead.js'
 import { remember, stand, hold } from './again.js'
 const GRADE = [0, 0]
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -346,6 +347,9 @@ export class View {
     if (this.job) {
       ready(this.job)
       this.job = null
+      this.scene.traverse((o) => {
+        if (o.name === 'start lamp') o.material.color.set(0xffffff)
+      })
       if (this.rules?.[0] === c)
         this.kept = { ...stand(this.scene, this.cars), course: c, rules: this.rules[1] }
     }
@@ -362,10 +366,14 @@ export class View {
       if (r.value === REST || performance.now() > end) return
     }
   }
+  tidy(on) {
+    tidy(on && !this.rest ? this.race : null)
+  }
   // The same in bites: ahead.js goes through it once on a scene of its own, for the shaders
   *lineUp(c, race) {
     const scene = this.scene,
       s = c.surface
+    this.surface = scene.children.filter((o) => !this.cars.some((k) => k.root === o || k.shade === o))
     c.clock = null
     this.tide = c.tide ? (scene.userData.tide ??= new TideView(scene, c)) : null
     c.clock = c.tide ? race.time : null
@@ -437,6 +445,11 @@ export class View {
     if (race.meteor) this.shower = new Shower(scene, c, race.meteor)
     yield
     if (race.shelf) this.fracture = new Fracture(scene, c, race.shelf)
+    yield
+    if (race.shelf) {
+      this.ocean = new Ocean(this, race.shelf, true)
+      yield* this.ocean.build(this, race.shelf)
+    }
     yield
     if (race.eruption) this.blast = new Nightfall(scene, c, race.eruption)
     this.scenery.grid?.(race)
@@ -567,11 +580,20 @@ export class View {
       )
     }
     if (type === 'star' || type === 'ring') burst('burst', 11, 1)
-    if (type === 'land') {
-      burst('shock', 26, 0.05)
-      burst('chips', 34, 0.05)
-      this.shock = 0.084
+    if (type === 'gasp' && !motion.matches) this.shock = 0.2
+    if (type === 'column') {
+      burst('shock', 44, 0.05)
+      burst('chips', 80, 0.05)
+      this.ocean?.slam()
+      if (!motion.matches) this.shock = 0.34
     }
+    if (type === 'land') {
+      if (!p.wet) {
+        burst('shock', 26, 0.05)
+        burst('chips', 34, 0.05)
+      }
+      this.shock = 0.084
+    } // no snow under water
     if (type === 'reset') {
       fx.clear()
       this.jolt = this.kick = this.shock = this.hold = this.heldUntil = 0
@@ -620,7 +642,12 @@ export class View {
       const car = n === 0 ? p : race.cars[n - 1]
       if (n && this.cars[n].uniforms.fade.value < 0.45) continue
       if (n && c.dx(car.x - p.x) ** 2 + (car.z - p.z) ** 2 > 83 ** 2) continue
-      const { a, x, y, z, vx, vz, speed } = car
+      const { a, x, y, z, vx, vz, speed } = car,
+        chip = car.wet
+          ? 0.12
+          : c.road.slick && car.side < 500
+            ? 0.5 - 0.36 * c.road.slick(car.s, car.side)
+            : 1
       const ground = car.air < 0.1
       const dust = ground && c.road.edge(car.s, car.side) > -0.3 && c.road.kind(car.s, car.side) !== 'apron'
       const skid = ground && speed > 8 && !!car.drift
@@ -641,7 +668,7 @@ export class View {
             vx * 0.9,
             0,
             vz * 0.9,
-            (n ? 0.5 : 2.6) * front,
+            (n ? 0.5 : 2.6) * front * chip,
             2,
             h,
             a + (car.steer || 0) * 0.5
@@ -711,7 +738,7 @@ export class View {
             vx,
             0,
             vz,
-            (dust ? 1.73 : skid ? 1.08 : back > 0.2 ? 1.6 : 0.21) * (n ? 0.35 : 1),
+            (dust ? 1.73 : skid ? 1.08 : back > 0.2 ? 1.6 : 0.21) * (n ? 0.35 : 1) * chip,
             dust || skid || back > 0.2 ? 2 : 1,
             h,
             a - 0.6 * i
@@ -944,10 +971,11 @@ export class View {
       this.chase.place(cam, p, c, race, reverse, Math.max(0, 1.24 - w / h) * 9)
       for (const k of caves(c)) k.keep(cam.position, p, cam, dt)
       this.blast?.camera(cam, p, !!this.shot)
+      if (!this.shot) this.ocean?.camera(cam, p)
       this.shot?.aim(cam, w, h, t)
       cam.updateProjectionMatrix()
       this.scenery.before?.(this, t)
-      if (!this.noSky) this.sky.draw(cam, t)
+      if (!this.noSky) this.sky.draw(this.ocean && !this.shot ? this.ocean.sight(cam) : cam, t)
       this.landmarks?.update(t, cam)
       this.effects.draw(cam, this.chase.lag)
       this.kit?.draw(t)
@@ -962,6 +990,7 @@ export class View {
       this.aurora?.draw(cam, p)
       this.shower?.draw(gl.domElement.height)
       this.fracture?.draw(gl.domElement.height)
+      this.ocean?.draw(t)
       this.blast?.draw(cam, this.cars, [p, ...race.cars])
     }
     gl.render(scene, cam)

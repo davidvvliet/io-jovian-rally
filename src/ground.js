@@ -3,7 +3,7 @@
 //   const g=new Ground(rush); g.update(t,p,c,race,on,v)      once a picture. on: 0..1 the wheels touch and roll
 //   g.under                          the name of the floor, null on asphalt.   g.rubber 0..1 do tyres squeal on it.   g.grit 0..1 how much is left of the asphalt's own noise
 // An author may name the floor himself: ground:'sand' or ground:(u,race time)=>'sand' in his entry of routebook.js. Otherwise FLOORS below says it
-import { flood, CAVES } from './clocks.js'
+import { flood, CAVES, tread } from './clocks.js'
 import { pressure } from './hull.js'
 const PI = Math.PI,
   TAU = 2 * PI,
@@ -92,6 +92,51 @@ export function ground({ once, loop, dull, low, band, noise, crack, embers, SR }
     },
     1
   )
+  // Boards laid across the way: every joint knocks, wood on wood, and the hollow below answers. 40 of them a second at 20 m/s
+  loop('gPlank', 2, () => {
+    const v = Array.from({ length: 6 }, () => ({ t: 9, f: 1, a: 0 })),
+      d = dull(0.05),
+      b = band(1.1)
+    let k = 0,
+      n = 0,
+      next = 0
+    return (t) => {
+      if (n++ >= next) {
+        next += (SR / 40) * (1 + 0.1 * noise())
+        const q = v[(k = (k + 1) % 6)]
+        q.t = 0
+        q.f = 190 * 2.1 ** (noise() * 0.5 + 0.5)
+        q.a = 0.5 + 0.5 * abs(noise())
+      }
+      let y = 0
+      for (const q of v)
+        if (q.t < 0.12) {
+          y +=
+            q.a *
+            (sin(TAU * q.f * q.t) + 0.55 * sin(TAU * 2.76 * q.f * q.t) * exp(-60 * q.t)) *
+            exp(-46 * q.t)
+          q.t += 1 / SR
+        }
+      return tanh(0.62 * y + 1.3 * d(noise()) + 0.16 * b(noise(), 900))
+    }
+  })
+  // Wet mud: it holds the wheel, lets go and slaps against the floor
+  loop('gMud', 1.9, () => {
+    const a = band(1.5),
+      b = dull(0.05),
+      h = band(0.9),
+      g = low(0.003)
+    let s = 0
+    return (t) => {
+      const w = abs(g(noise())) * 13
+      s += (min(1.6, w) - s) * 0.0012
+      return tanh(
+        1.5 * a(noise(), 210 + 190 * s) * (0.25 + 1.1 * s) +
+          2.3 * b(noise()) * (0.5 + 0.6 * s) +
+          0.26 * h(noise(), 1500) * s * s
+      )
+    }
+  })
   // The skin of lava that has just set: it gives, it sticks, and the rubber sizzles on it
   loop('gSkin', 1.8, () => {
     const a = band(2.6),
@@ -183,6 +228,8 @@ const KIND = {
   // Juniper Heights: short lawn, gravel under a hand of water, and out there steel plates and grating. A net only gives
   lawn: { loop: 'gLawn', level: 0.18, rubber: 0, scrub: 0.6 },
   ford: { loop: 'gFord', level: 0.2, rubber: 0, scrub: 0.5 },
+  planks: { loop: 'gPlank', level: 0.27, rubber: 0.35, scrub: 0.4, tone: 20 },
+  mud: { loop: 'gMud', level: 0.42, rubber: 0, scrub: 0.6 },
   deck: { loop: 'oDeck', level: 0.13, rubber: 0.25, scrub: 0.5 },
   grate: { loop: 'oGrate', level: 0.055, rubber: 0, scrub: 0.2, tone: 30 },
   net: { loop: 'oDeck', level: 0.08, rubber: 0, scrub: 0.2, rate: 0.6 },
@@ -191,6 +238,11 @@ const KIND = {
   rubble: { loop: 'gGravel', level: 0.17, rubber: 0, scrub: 0.8, rate: 0.85 },
   melt: { loop: 'frost', level: 0.075, rubber: 0, scrub: 1.1, rate: 0.9 },
   rail: { loop: 'oGrate', level: 0.05, rubber: 0, scrub: 0.1, tone: 30 },
+  // Ganymede: tyres sing on clean ice, hum along the grooves, and in a polished furrow there is nearly nothing. Loose frost comes on top, see rift.js
+  bare: { loop: 'frost', level: 0.13, rubber: 0.4, scrub: 0.9, rate: 1.25 },
+  groove: { loop: 'oGrate', level: 0.055, rubber: 0.3, scrub: 0.3, tone: 34 },
+  glide: { loop: 'frost', level: 0.028, rubber: 0.1, scrub: 0.8, rate: 1.5 },
+  crust: { loop: 'gGravel', level: 0.14, rubber: 0, scrub: 0.7, rate: 1.3 },
 }
 // By map and route. u: metres of the way, t: race clock
 // Io's leap over the lake: slag up to the edge, then the plates, ash where the lake ends (cave.js: shore). [edge, shore] in metres of that way
@@ -235,6 +287,15 @@ const banks = new WeakMap(),
     banks.set(r, to)
     return to
   }
+const LIES = { grass: 'lawn', gravel: 'gravel', water: 'ford', planks: 'planks', steel: 'deck' },
+  spot = {},
+  lies = (old) => (u, t, r, c, k) => {
+    if (!tread) return old(u, t, r, c)
+    let { x, z } = k
+    if (x === undefined) ({ x, z } = r.point(u, k.side - 1000 * r.k, spot))
+    const n = tread(c, k.s, k.side, x, z)
+    return n === 'dirt' ? (r.id === 'garage' ? 'sand' : 'mud') : (LIES[n] ?? null)
+  } // the ball field is dry, the bank of the creek is not
 const FLOORS = {
   0: {
     gully: 'sand',
@@ -265,12 +326,28 @@ const FLOORS = {
     floor: 'rubble',
     ejecta: 'rubble',
   },
+  // Ganymede: clean ice, the long grooves, polished furrows, and the hard dark crust on top of the scarp
+  2: {
+    rift: 'bare',
+    cut: 'bare',
+    groove0: 'groove',
+    groove1: 'groove',
+    groove2: 'groove',
+    hot: (u, t, r) => (u < 0.2 * r.long || u > 0.86 * r.long ? 'bare' : 'glide'),
+    polish: (u, t, r) => (u < 0.24 * r.long || u > 0.84 * r.long ? 'bare' : 'glide'),
+    scarp: 'crust',
+    foot: (u) => (u > 5 && u < 152 ? 'ash' : 'crust'),
+  },
+  // Juniper's own map (juniper-floor.js) says for every wheel what is drawn there. Without it, an older build, the creek goes by its banks
   118: {
-    creek: 'lawn',
-    bed: (u, t, r, c) => {
+    creek: lies(() => 'lawn'),
+    bed: lies((u, t, r, c) => {
       const e = bank(r, c)
       return u < e - 7 ? 'ford' : u < e + 1 ? 'gravel' : 'lawn'
-    },
+    }),
+    garage: lies(() => null),
+    roofs: lies(() => 'gravel'),
+    lawn: lies(() => 'lawn'),
     hull: (u, t, r) => (pressure(r, u) < 1 ? 'deck' : null),
     tether: 'grate',
     net: 'net',
@@ -293,15 +370,17 @@ export class Ground {
       const r = where?.r ?? c.road.routes?.strip(k.side)
       if (!r) return null
       const f = r.d.ground ?? FLOORS[c.id]?.[r.id]
-      return typeof f === 'function' ? f(where?.u ?? r.metre(k.s), t, r, c) : (f ?? null)
+      return typeof f === 'function' ? f(where?.u ?? r.metre(k.s), t, r, c, k) : (f ?? null)
     }
     return c.tide?.rub(k.s, k.side, t) > 0.12 ? 'skin' : null
   }
   update(t, p, c, race, on, v) {
     const r = this.r,
       n = (this.under = this.at(c, p, race.time, r.place?.here)),
-      k = KIND[n]
-    this.rubber = k ? k.rubber : 1
+      k = KIND[n],
+      ice = r.rift,
+      bare = (1 - ice.soft) * (1 - 0.65 * ice.light)
+    this.rubber = (k ? k.rubber : 1) * bare
     this.grit = k ? 0 : 1
     this.kerb = p.side > 500 ? 0 : 1
     const w = clamp(v / 38, 0, 1.4),
@@ -318,7 +397,7 @@ export class Ground {
         'floor' + q,
         f.loop,
         t,
-        mine ? f.level * w ** 0.8 * on * (1 + f.scrub * slip) : 0,
+        mine ? f.level * w ** 0.8 * on * bare * (1 + f.scrub * slip) : 0,
         f.tone ? clamp(v / f.tone, 0.2, 2.2) : (f.rate || 1) * (0.5 + 0.5 * w),
         undefined,
         mine ? 0.035 : 0.06

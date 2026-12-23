@@ -7,7 +7,6 @@ import { Race } from './src/physics.js'
 import { CLOCK } from './src/tide.js'
 import { recordId, recordVersion } from './src/ghost.js'
 import { worksLap } from './src/works.js'
-import { seams, line as ventLine } from './src/shelf.js'
 import { arc } from './src/field.js'
 import { gapShape } from './src/clefts.js'
 import { bonusData } from './src/bonus.js'
@@ -110,7 +109,7 @@ function geometry(c) {
     const { s, span } = shape.g
     const start = Math.floor((s - span) / size) * size,
       end = Math.ceil((s + span) / size) * size
-    for (const q of [-1, 1]) assert.equal(road.kind(s, q), 'bridge', tag + ' missing bridge rail')
+    for (const q of [-1]) assert.equal(road.kind(s, q), 'bridge', tag + ' missing bridge rail')
     const samples = Math.ceil((2 * span) / 0.25)
     for (let step = -samples; step <= samples; step++) {
       const t = s + (step * 2 * span) / samples,
@@ -205,7 +204,7 @@ function drive(c, level, style) {
     r.step(keys)
     assert(Number.isFinite(p.s + p.x + p.y + p.z + p.speed), tag)
     assert(Math.abs(p.s - prev) < 10 || events.reset > put, tag + ' jumped branch')
-    assert(!c.road.wall(p.s, p.side, p.air), tag + ' escaped rail')
+    assert((c.id === 1 && p.leap) || !c.road.wall(p.s, p.side, p.air), tag + ' escaped rail')
     if (c.road.rub(p.s, p.side) > 0.5) off++
     if (p.drift) slides++
     if (p.air > 0) air++
@@ -647,41 +646,83 @@ function drivingSkills(courses) {
   }
   assert.equal(ramp.events.filter((e) => e === 'trick').length, 1)
   assert(ramp.events.includes('Trick landing'))
-  // Europa's two pressure seams use absolute progress. A reverse crossing
-  // never pays, and a missed seam cannot be recovered by backing up.
-  const europa = courses[1],
-    base = 2 * europa.len
+  // Europa's ocean: the same place on three laps. A scar that carries him, a way down for whoever wants it, and the broken shelf
   for (const lap of [1, 2, 3])
-    for (const x of [-3.6, 0, ventLine]) {
-      const race = trial(europa),
-        s = (lap - 1) * europa.len
-      const kart = place(race, s + 1169.5, 36, x)
+    for (const dive of [true, false]) {
+      const c = courses[1],
+        race = trial(c),
+        O = c.road.routes.list.find((r) => r.d.deep),
+        L = c.len,
+        s0 = (lap - 1) * L,
+        seen = {},
+        kart = place(race, s0 + (lap === 3 ? 380 : 735), 36, dive ? -5 : 3)
       kart.lap = lap
-      for (let i = 0; i < 5; i++) race.step(go)
-      const active = lap === 3,
-        linked = active && x === ventLine
-      assert.equal(race.events.filter((e) => e === 'fracture').length, +active)
-      assert.equal(race.events.filter((e) => e === 'calve').length, +active)
-      assert.equal(race.shelf.slabAt !== null, active)
-      for (const seam of seams) {
-        place(race, s + seam - 0.12, 32, x)
-        race.step(go)
+      let wet = 0,
+        deep = 0,
+        fly = 0,
+        end = 0,
+        ticks = 0
+      for (; ticks < 60 * 80 && !end; ticks++) {
+        const p = race.player,
+          u = O.metre(p.s),
+          far = Math.max(9, p.speed * 0.4),
+          d = ((p.s % L) + L) % L,
+          down = dive && lap > 1 && d < 800
+        const q = p.leap
+          ? null
+          : p.side > 500 || down
+            ? O.point(clamp(u + far, 0, O.long), 0, {})
+            : c.at(
+                p.s + far,
+                d < 800
+                  ? d < 660
+                    ? 0
+                    : dive
+                      ? -5
+                      : 3.5
+                  : race.shelf.sunk && d < 1436
+                    ? race.shelf.stream(d + far)
+                    : 0
+              )
+        race.step({
+          ...gas,
+          brake: !q || p.speed > (p.side > 500 || p.wet || (race.shelf.sunk && d > 780) ? 99 : 30),
+          steer: q ? clamp(angle(Math.atan2(q.x - p.x, p.z - q.z) - p.heading) * 3, -1, 1) : 0,
+        })
+        for (const k of ['x', 'y', 'z', 's', 'side', 'speed'])
+          assert(Number.isFinite(p[k]), 'Europa lap ' + lap + ': ' + k + ' is no number')
+        wet += !!p.wet
+        deep = Math.min(deep, p.y)
+        fly = Math.max(fly, p.leap?.t ?? 0)
+        if (p.s >= s0 + (lap === 3 ? 1786 : 1560) || race.done) end = race.time
       }
-      assert.equal(race.events.includes('Ice vent'), linked)
-      assert.equal(race.events.includes('Twin vents'), linked)
-      assert.equal(race.shelf.cross(kart, kart.s - 0.8), 0)
+      const under = wet > 0,
+        want = (lap === 2 && dive) || lap === 3
+      assert.equal(
+        under,
+        want,
+        'Europa lap ' +
+          lap +
+          (dive ? ' at the crack' : ' on the road') +
+          ': ' +
+          (under ? 'in the water' : 'stayed dry')
+      )
+      assert(
+        end,
+        'Europa lap ' +
+          lap +
+          (dive ? ' at the crack' : ' on the road') +
+          ' never came through: s ' +
+          (race.player.s % L).toFixed(0)
+      )
+      if (want)
+        assert(
+          deep < -60 && deep > -90 && (lap === 3 ? fly > 100 && fly < 1000 : fly > 1000),
+          'Europa lap ' + lap + ': deepest ' + deep.toFixed(0) + ' m, flight ' + fly.toFixed(0)
+        )
+      assert.equal(race.shelf.sunk, lap === 3)
     }
-  const shelf = trial(europa).shelf,
-    testKart = { lap: 3, s: base + seams[0], side: ventLine, air: 0 }
-  assert.equal(shelf.cross(testKart, testKart.s + 1), 0)
-  assert.equal(shelf.cross(testKart, testKart.s - 1), 0.44)
-  testKart.s = base + seams[1]
-  testKart.air = 1
-  assert.equal(shelf.cross(testKart, testKart.s - 1), 0)
-  testKart.air = 0
-  assert.equal(shelf.cross(testKart, testKart.s - 1), 0)
-  assert.equal(shelf.t, -1)
-  console.log('Europa final lap, slab clock and single-use vents OK')
+  console.log('Europa: crack shut on lap 1, open on lap 2, shelf gone on lap 3 OK')
   const fault = courses[2]
   for (const lap of [1, 2, 3])
     for (const miss of [false, true]) {

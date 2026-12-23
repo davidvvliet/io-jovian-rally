@@ -5,6 +5,8 @@ import { clamp, lerp, PI, TAU } from './mesh.js'
 import { Road } from './roads.js'
 import { juniper, Around, banks, project, weight, near } from './juniper.js'
 import { under } from './runs.js'
+import { salt } from './salt.js'
+import { crack } from './europa-book.js'
 import { Routes } from './routes.js'
 import { margin } from './margin.js'
 import { Tide } from './tide.js'
@@ -70,7 +72,7 @@ export const moons = [
       [-76, 54],
       [-17, 42],
     ],
-    jumps: [0.116, 0.294, 0.583, 0.841],
+    jumps: [0.116, 0.294],
     pads: [0.035, 0.193, 0.407, 0.512, 0.696, 0.799, 0.948],
   },
   {
@@ -224,6 +226,7 @@ export class Course {
       this.apron = this.height(this.nodes[0].x, this.nodes[0].z)
     }
     this.road = new Road(this)
+    if (id === 1) salt(this)
     this.road.routes = Routes.of(this) // more ways round, or null: routes.js
     if (id === 0)
       for (const r of this.road.routes?.list ?? [])
@@ -244,6 +247,7 @@ export class Course {
             if (u > 343 && u < 357) r.L[i] = Math.min(r.L[i], 0.1)
           }
     if (id === 0 && this.road.routes) margin(this.road.routes.list)
+    if (id === 1) this.crack = crack(this)
     this.clock = null // race time in seconds, set by Race. null while the scenery is built: no tide then
     if (id === 0) this.tide = new Tide(this)
     this.rings = this.jumps.map((j) => ({ s: j.s + 17, x: j.x }))
@@ -311,8 +315,14 @@ export class Course {
   track(k) {
     return this.road.routes ? this.road.routes.follow(k) : this.project(k.x, k.z, k.s)
   }
+  bed(x, z) {
+    return this.land(x, z)
+  } // the land as it was made, before it gives way
   groundAt(x, z, t) {
-    const y = this.land(x, z) + (this.tide && t !== null ? this.tide.lift(x, z, t) : 0)
+    const y =
+      this.land(x, z) -
+      (this.sunk ? this.sunk.drop(x, z) : this.crack ? this.crack(x, z) : 0) +
+      (this.tide && t !== null ? this.tide.lift(x, z, t) : 0)
     return this.deck ? Math.max(y, this.deck(x, z)) : y
   }
   still(x, z) {

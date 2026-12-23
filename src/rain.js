@@ -1,7 +1,7 @@
 // The evening shower of Juniper Heights, by the race clock (juniper-day.js): rain on the road, on the glass over the windows, on a roof overhead; wet tyres; the creek that rises; and the round door in the end wall
 //   shower(tools)             the sounds, for the bank
 //   const w=new Rain(rush); w.update(t,p,c,race,go,v)      w.slick: how much a slide still squeals on a wet road
-import { day, CREEK, DOOR } from './clocks.js'
+import { day, CREEK, DOOR, parked } from './clocks.js'
 import { shore, TURN } from './juniper.js'
 const PI = Math.PI,
   TAU = 2 * PI,
@@ -219,6 +219,23 @@ export class Rain {
     )
     this.creek(t, p, c, d, rain)
     this.gate(t, p, c, race, d)
+    if (parked) this.car(t, p, race, w)
+  }
+  // The car in the garage hovers in its bay and hums to itself, the same note as the great door. When it changes over the hum rises a little
+  car(t, p, race, w) {
+    const r = this.r
+    let v = 0,
+      pan = 0,
+      lean = 0
+    if (w?.r.id === 'garage') {
+      const h = parked(w.r, race.time, race.cpu?.seed ?? 0),
+        q = w.r.point(h.u, h.q, (this.bay ??= {})),
+        e = r.place.hear(p, q.x, q.y + 0.6, q.z, 8)
+      v = 0.08 * e.v
+      pan = e.pan
+      lean = Math.abs(h.lean)
+    }
+    r.set('parkedcar', 'wHum', t, v * (1 + 0.5 * lean), 2 * (1 + 0.05 * lean), pan * 0.8, 0.07, r.town.out, 1)
   }
   // The nearest place of the creek
   creek(t, p, c, d, rain) {

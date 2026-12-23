@@ -304,10 +304,8 @@ export class Chase {
       road = on ? R.way(p, 5) : c.at(p.s + 5),
       ahead = on ? R.way2(p, 17) : c.at(p.s + 17)
     let to =
-      l && race.eruption
-        ? p.heading +
-          0.37 * angle(race.eruption.at(l.t + 9).a - p.heading) +
-          w * 0.95 * angle(SHOT - p.heading)
+      l && race.way
+        ? p.heading + 0.37 * angle(race.way.at(l.t + 9).a - p.heading) + w * 0.95 * angle(SHOT - p.heading)
         : p.heading + 0.23 * angle(road.a - p.heading) + 0.18 * angle(ahead.a - p.heading)
     // Another road under him bends another way: the camera takes that over within half a second
     const swap = R && this.lane !== laneOf(p.side)
@@ -354,7 +352,15 @@ export class Chase {
       dx = c.dx(P.x - o.x),
       dy = P.y - o.y,
       dz = P.z - o.z,
-      air = (c.data.place || N.sky > 0 ? min(N.high, 4) : N.high) * 0.24 * (1 - N.wide) - 1.7 * smooth(N.sky)
+      air =
+        (c.data.place || N.sky > 0
+          ? min(N.high, 4)
+          : race.shelf
+            ? min(N.high, p.vy < 0 && !p.leap ? 34 : 7)
+            : N.high) *
+          0.24 *
+          (1 - N.wide) -
+        1.7 * smooth(N.sky)
     if (dx * dx + dz * dz > 9 || abs(dy) > 4) {
       N.x = N.z = V.x = V.z = V.up = 0
       N.up = P.y
@@ -403,8 +409,10 @@ export class Chase {
     // The leap on Io's last lap: swing round until Jupiter stands behind the kart, step back and zoom in, so that the
     // planet grows and the kart does not. Back in time to see the landing.
     const fly = l?.fly,
-      u = fly ? (l.t - race.eruption.lip) / fly.run : 1
-    N.wide = clamp(N.wide + (!still && fly && ((1 - u) * fly.run) / p.speed > 1.4 ? 0.024 : -0.036))
+      u = fly ? (l.t - (fly.t0 ?? race.way.lip)) / fly.run : 1
+    N.wide = clamp(
+      N.wide + (!still && fly && race.eruption && ((1 - u) * fly.run) / p.speed > 1.4 ? 0.024 : -0.036)
+    )
     // Wheels on the edge of the road: for the pad, the picture stays quiet
     const edge = abs(c.road.edge(p.s, p.side) + 1.3),
       kerb =
