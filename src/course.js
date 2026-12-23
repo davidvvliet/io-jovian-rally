@@ -220,20 +220,8 @@ export class Course {
       this.apron = this.height(this.nodes[0].x, this.nodes[0].z)
     }
     this.road = new Road(this)
-    this.stars = []
-    for (let i = 0; i < this.len / 65; i++) {
-      const s = 33 + 65 * i
-      if (
-        this.jumps.some((j) => Math.abs(j.s - s) < 38) ||
-        this.pads.some((j) => Math.abs(j.s - s) < 20) ||
-        s > this.len - 28
-      )
-        continue
-      for (let k = -1; k <= 1; k++) this.stars.push({ s: s + k * 6, x: [-3.6, 0, 3.6, 0][i % 4] + k * 0.7 })
-    }
-    this.stars.push(...this.road.cells())
     this.rings = this.jumps.map((j) => ({ s: j.s + 17, x: j.x }))
-    this.items = [...this.rings.map((p) => ({ ...p, ring: true })), ...this.stars]
+    this.items = this.rings
   }
   // Rasterize superelevation once. All tyres, shadows, scenery and the track
   // sample the same continuous 2 m grid, even on a transition to a shoulder.

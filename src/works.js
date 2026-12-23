@@ -8,6 +8,7 @@ import { clamp } from './mesh.js'
 import { TIMES, SEEDS } from './medaltimes.js'
 import { arc } from './field.js'
 import { MOVES } from './moves.js'
+import { SLIDE, stage } from './slide.js'
 // drift, extras (launch, banked boost, tricks), brake: what this driver uses. lag, every: reaction and how often they look, in ticks.
 // fresh: takes what the last lap adds, the vents, the field line or the slab. care: how much of the errors goes while doing so.
 // wise: never slides against the bend. snap, link, clean: uses that move. tricks: how many it dares in a flight, 1 to 3. slip: slipshots in a race. sure: timing error in seconds, as a standard deviation
@@ -190,12 +191,16 @@ export function skilled(s, r, c) {
       if (p.drift) way = -1
     }
     if (s.snap && p.drift && i.drift) {
-      const rate = (p.charge - charge) * 60
-      if (rate > 0.05 && (p.charge - 0.94) / rate >= aim) {
+      const rate = (p.charge - charge) * 60,
+        n = stage(p.charge),
+        arc = (q) => angle(c.at(q + 6).a - c.at(q - 6).a) * p.drift
+      let left = 0
+      while (left < 2.5 && arc(p.s + p.speed * left) > SLIDE.arc[0] + 0.02) left += 0.1
+      const more = n < 3 && p.charge + Math.max(rate, 0.6) * left * 0.9 > SLIDE.at[n]
+      if (n && !more && (p.charge - SLIDE.at[n - 1]) / Math.max(rate, 0.3) >= aim) {
         i.drift = false
         way = -1
-      } else if (p.charge >= (s.hold ?? 1) - 0.01 && aim > 0 && (p.charge - 0.94) / Math.max(rate, 0.3) < aim)
-        i.drift = true
+      } else if (more || (n && aim > 0)) i.drift = true
     }
     was = p.drift
     charge = p.charge

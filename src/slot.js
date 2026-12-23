@@ -1,4 +1,4 @@
-// The power-up in the race: the slot with its porthole, the plate that warns of what comes from behind, and the words for moves and power-ups
+// The power-up in the race: the slot with its porthole, the plate that warns of what comes from behind. Pictures only: no names, no words, no seconds
 import { angle } from './course.js'
 import { draw, ready, warm, shut, LOOPS } from './bench.js'
 import { KIT, RULES } from './kit.js'
@@ -7,8 +7,8 @@ const el = (id) => document.getElementById(id)
 const PITCH = 1.55,
   HOLE = 0.72 // distance of two pictures on the reel; half the picture of one
 // ---- The art, drawn once. Each power-up is a strip of frames that loops, so that the race itself only copies small pictures.
-const FRAMES = [0, 24, 26, 26, 30, 28, 18, 16],
-  BLEND = new Set([2, 5]) // what has no loop of its own fades from its end into its start
+const FRAMES = [0, 30, 26, 26, 30, 28, 32, 32],
+  BLEND = new Set([1, 2, 5, 6, 7]) // what has no loop of its own fades from its end into its start
 let art = null
 const sheet = (w, h) => {
   const c = document.createElement('canvas')
@@ -81,44 +81,10 @@ function work() {
   while (art.todo.length && performance.now() - t < 0.5 && art.todo[0][0] === 'slot')
   if (!art.todo.length && art.touch) shut()
 }
-// What the HUD says when an event brings no words of its own. The second entry is the colour: '' praise, 'bad' a hit
-const MOVES = {
-  snap: ['Snap'],
-  link: ['Link'],
-  slipshot: ['Slipshot'],
-  roll: ['Barrel roll'],
-  spin: ['Full spin'],
-  clean: ['Clean landing'],
-  heavy: ['Heavy landing', 'bad'],
-}
-const NEWS = {
-  parry: 'Sent back',
-  ride: 'Riding the vent',
-  castoff: 'Cast off',
-  cut: 'Cable cut',
-  sling: 'Slung out',
-  dodge: 'Dodged',
-}
+// How many power-ups he has taken in his life. learn.js connects it to the save; 9 is more than enough to need no key any more
+export const taken = { get: () => 9, add() {} }
+const KEYS = 3 // so many times the key to fire stands on the slot
 const LASTS = { field: 5, burn: 1.7 }
-const BLANK = []
-// The words for an event and their colour, or nothing. kart: undefined for the player, else 1 to 5
-export function words(race, name, label, kart) {
-  if (!kart) {
-    if (MOVES[name]) return [label || MOVES[name][0], MOVES[name][1] || 'move']
-    if (name === 'struck') return [label ? 'Hit by ' + label : 'Hit', 'bad']
-    if (name === 'block') return ['Field held', 'move']
-    return NEWS[name] ? [NEWS[name], 'move'] : BLANK
-  }
-  if (race.kit?.by !== 0) return BLANK
-  const them = race.cars[kart - 1]?.name
-  return name === 'struck'
-    ? [label + ' hit ' + them, 'move']
-    : name === 'block'
-      ? [them + ' blocked it', 'bad']
-      : name === 'parry'
-        ? ['Coming back', 'bad']
-        : BLANK
-}
 // Where a slug from behind crosses the player: its way step by step along the bending road, with its bounces, and he may be on his way too.
 // Metres between the two then, 0 when they meet. Measured on 1739 slugs (lab/next/whole/slug.mjs): with this look in the last .6 s the badge
 // warns of 328 that pass by instead of 848, and one hit in 255 comes without a proper warning
@@ -167,16 +133,15 @@ export class Slot {
     this.alarm.hidden = true
     this.root.classList.toggle('touch', touch)
     this.root.classList.remove('ready', 'spin')
+    this.root.classList.add('empty')
     this.face = el('slotFace')
-    this.name = el('slotName')
     this.cap = el('slotKey')
     this.lens = el('alarmFace')
-    this.secs = el('alarmTime')
-    this.name.textContent = this.secs.textContent = ''
     this.cap.hidden = true
+    this.help = false
     this.item = this.wait = this.flash = this.tick = 0
     this.wait0 = 1
-    this.drawn = this.warned = this.words = this.shown = this.capped = ''
+    this.drawn = this.warned = this.capped = ''
     this.full = {}
     this.time = performance.now() / 1000
     this.beat = this.heat = 0
@@ -262,6 +227,10 @@ export class Slot {
       wait = item ? p.itemWait || 0 : 0
     if (wait > this.wait + 0.01) this.wait0 = wait
     if (item && this.wait > 0 && !wait) this.flash = 1 // the reel has stopped: ready
+    if (item && !this.item) {
+      this.help = taken.get() < KEYS
+      if (this.help) taken.add()
+    }
     this.item = item
     this.wait = wait
     this.flash = item ? Math.max(0, this.flash - dt * 2.4) : 0 // nothing left to announce once it is fired
@@ -282,15 +251,14 @@ export class Slot {
       active = 4
     }
     const kind = item || active
+    if (this.bare !== !kind) this.root.classList.toggle('empty', (this.bare = !kind)) // nothing in it, nothing on the screen
     const armed = !!item && !wait
     if (this.was !== armed + 2 * (wait > 0)) {
       this.was = armed + 2 * (wait > 0)
       this.root.classList.toggle('ready', armed)
       this.root.classList.toggle('spin', wait > 0)
     }
-    const words = wait > 0 || !kind ? '' : active === 4 && !item ? 'Cast off' : KIT[kind - 1].name
-    if (words !== this.words) this.name.textContent = this.words = words
-    const cap = armed || active === 4 ? hint : ''
+    const cap = this.help && (armed || active === 4) ? hint : ''
     if (cap !== this.capped) {
       this.capped = cap
       this.cap.innerHTML = cap
@@ -303,7 +271,7 @@ export class Slot {
           ? Math.floor(((now % LOOPS[kind]) / LOOPS[kind]) * FRAMES[kind])
           : 0
     const lamps = Math.ceil(ring * 36),
-      reel = wait > 0 ? 14 * (wait / this.wait0) ** 2 : 0
+      reel = 0
     const drawn = art && art.todo[0]?.[0] !== 'slot',
       look = wait > 0 || this.flash ? '' : kind + '/' + frame + '/' + lamps + '/' + (strip?.done > 0)
     if (drawn && (!look || look !== this.drawn)) {
@@ -322,8 +290,7 @@ export class Slot {
     let best = 9,
       kind = 0,
       side = 0,
-      sure = false,
-      words = ''
+      sure = false
     for (const l of r.kit.live) {
       if (!l.on) continue
       if (l.type === 1) {
@@ -337,20 +304,17 @@ export class Slot {
         best = t
         kind = 1
         sure = l.target === 0
-        words = ''
         side = l.side - p.side // across the road: far behind in a bend a slug lies on the inside whatever lane it is in
       } else if (l.type === 7 && l.target === 0 && l.phase < 2 && best > 0.9) {
         best = 0.9
         kind = 7
         side = 0
         sure = l.phase === 1
-        words = sure ? 'Get out' : 'Storm'
       } else if (l.type === 4 && l.target === 0 && best > 1.6) {
         best = 1.6
         kind = 4
         side = 0
         sure = false
-        words = 'Drift to cut'
       }
     }
     if (this.alarm.hidden === !!kind) this.alarm.hidden = !kind
@@ -365,12 +329,6 @@ export class Slot {
     if (this.sure !== sure) {
       this.sure = sure
       this.alarm.classList.toggle('sure', sure)
-    }
-    const text = words || best.toFixed(1)
-    if (text !== this.shown) {
-      this.shown = text
-      this.secs.textContent = text
-      this.alarm.classList.toggle('word', !!words)
     }
     this.beat = (this.beat + dt * (kind === 1 ? 1.5 + 3 / Math.max(0.35, best) : sure ? 6 : 2.5)) % 1
     const heat =

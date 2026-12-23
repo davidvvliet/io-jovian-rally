@@ -2,7 +2,7 @@
 // Every one has an answer that pays the kart it was aimed at, so a good driver turns the pack's weapons into speed.
 //
 //   race.kit=new Kit(race,seed)      race.kit.step(input) once per tick, after the rivals
-//   .cores[i]  {s,side,x,y,z,back}   back: race time from which it stands there again
+//   .cores[i]  {s,side,x,y,z,back,type,row}   three in a row, always three different ones. type: what hangs there, 1..7, 0 before the first kart has come near. back: race time from which it stands there again
 //   .live[i]   {on,type,s,side,x,y,z,a,age,life,owner,target,phase,q}, a fixed pool. owner, target: 0 player, 1..5 race.cars[k-1], -1 none
 //              y is the road there, as course.at gives it, or higher for what flies. An entry keeps its index for life
 //              1 slug   phase: bounces so far. q: speed in m/s. target: the kart it will reach next
@@ -17,22 +17,23 @@ import { angle, wrap, STEP as dt } from './course.js'
 import { clamp, lerp, random, PI } from './mesh.js'
 
 export const KIT = [
-  { id: 1, name: 'Slug', line: 'Steel shot down the road. It never steers: move over.' },
-  { id: 2, name: 'Vent', line: 'Gas jet in the road. Hop just before it and ride it.' },
-  { id: 3, name: 'Field', line: 'Stops one hit. Raised at the last moment, it pays a boost.' },
-  { id: 4, name: 'Tow', line: 'Cable to the kart ahead. Fire again to let go.' },
-  { id: 5, name: 'Well', line: 'Drags karts in and slows them. Skim its edge for a sling.' },
-  { id: 6, name: 'Overburn', line: 'The hardest boost there is, and the hardest to steer.' },
-  { id: 7, name: 'Storm', line: 'Lightning on those ahead. Leave the ring once it stops.' },
+  { id: 1, name: 'Meteor', line: 'A burning rock down the road. It never steers: move over.' },
+  { id: 2, name: 'Geyser', line: 'The moon breaks through the road. Hop just before it and ride it.' },
+  { id: 3, name: 'Magnetosphere', line: 'Stops one hit. Raised at the last moment, it pays a boost.' },
+  { id: 4, name: 'Flux Tube', line: 'A rope of plasma to the kart ahead. Fire again to let go.' },
+  { id: 5, name: 'Black Hole', line: 'Drags karts in and slows them. Skim its edge for a sling.' },
+  { id: 6, name: 'Solar Flare', line: 'The hardest boost there is, and the hardest to steer.' },
+  { id: 7, name: 'Great Red Storm', line: 'Lightning on those ahead. Leave the ring once it stops.' },
 ]
 export const SLOT = { item: 0, itemWait: 0, field: 0, burn: 0, stun: 0, tow: -1, immune: 0 }
 export const RULES = {
   calm: 5,
   safe: 3.5,
-  back: 3,
-  spin: 1.1,
+  back: 2,
+  spin: 0.2,
   surge: 1.5, // s without hits at the start, after a hit; until a core is back; until a new one can be used
-  reach: [1.8, 1.6], // a core counts within so many metres along and across
+  reach: [1.8, 1.9], // a core counts within so many metres along and across
+  see: 200, // so far ahead of the first kart a row is laid out. It stays like that until the first one comes round again
   slug: { v: 58, over: 20, rear: 40, life: 5, bounce: 2, half: 1.5, high: 1.1, keep: 0.6 }, // keep: share of the angle left after a rail
   vent: {
     ahead: 30,
@@ -72,6 +73,13 @@ const DEAL = [
   [27, 17, 11, 16, 15, 14, 0],
   [12, 2, 6, 25, 13, 32, 16],
 ]
+// From the mildest to the strongest: Magnetosphere, Geyser, Meteor, Flux Tube, Black Hole, Solar Flare, Great Red Storm
+const MILD = [0, 3, 2, 1, 4, 5, 6, 7]
+// How many metres further to the side a rival will drive for each of the seven: in the lead, and at the very back. In between by place; the weaker drivers care less
+const WANT = [
+  [0, 1, 5, 5, -6, -4, 3, -4],
+  [0, 1, -6, -3, 4, 3, 7, 8],
+]
 // Rivals by level. see: share of dangers noticed. ahead: s they look ahead. hop, skim, parry: how often they know the clever answer.
 // mercy: s after a hit on the player in which they aim nothing at him. spare: how often they leave the player alone, kind: when he is in the back half. wait: s before they use something anyway.
 export const MINDS = [
@@ -106,7 +114,7 @@ const KEEP = { 0: [1000, 1376], 1: [1160, 1420], 2: [1790, 1960], 3: [540, 790] 
 const SHELTER = new Set([4, 5]) // under ice or rock no lightning comes in
 const near = (d, l) => d - l * Math.round(d / l)
 
-// Rows of cores: on straights, clear of ramps and their landings, of strips, cells and last-lap places. The same on every visit.
+// Rows of cores: on straights, clear of ramps and their landings, of strips and last-lap places. The same on every visit.
 export function rows(course) {
   const L = course.len,
     n = L > 1200 ? 3 : 2,
@@ -124,10 +132,6 @@ export function rows(course) {
     for (const p of course.pads) {
       const d = Math.abs(near(s - p.s, L))
       if (d < 24) cost += 3 * (1 - d / 24) + 1
-    }
-    for (const p of course.stars) {
-      const d = Math.abs(near(s - p.s, L))
-      if (d < 9) cost += 1.2
     }
     if (course.road.half(s) < 7.6) cost += 3
     const f = course.road.fork
@@ -173,11 +177,29 @@ export class Kit {
     this.cores = []
     for (const s of (this.rows = rows(c))) {
       const w = c.road.half(s) - 2.5
-      for (const k of [-1, -1 / 3, 1 / 3, 1]) {
+      for (const k of [-1, 0, 1]) {
         const p = c.at(s, k * w)
-        this.cores.push({ s, side: k * w, x: p.x, y: p.y, z: p.z, back: 0 })
+        this.cores.push({
+          s,
+          side: k * w,
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          back: 0,
+          type: 0,
+          row: (this.cores.length / 3) | 0,
+        })
       }
     }
+    this.laps = this.rows.map(() => -1)
+    // Of the three places in a row the one on the racing line comes first, the one that costs most last. The same on every visit
+    const D = cpu.plan.lines[0].D
+    this.order = this.rows.map((s, n) => {
+      const d = D[Math.round(wrap(s, c.len) / c.size) % c.count]
+      return [0, 1, 2].sort(
+        (a, b) => Math.abs(this.cores[n * 3 + a].side - d) - Math.abs(this.cores[n * 3 + b].side - d) || a - b
+      )
+    })
     this.live = Array.from({ length: POOL }, () => ({
       on: false,
       type: 0,
@@ -403,42 +425,74 @@ export class Kit {
   place(i) {
     return i ? this.karts[i].place : this.cpu.me.place
   }
+  // Lay out row n for everybody: one thing each from what suits the leader, the middle and the last, always three different ones. The mildest hangs on the racing line, the strongest where the line costs most
+  deal(n) {
+    const row = this.cores.slice(n * 3, n * 3 + 3),
+      many = this.karts.length,
+      time = this.race.time,
+      W = this.W,
+      had = []
+    for (let j = 0; j < 3; j++) {
+      const u = j / 2
+      let all = 0
+      for (let t = 1; t <= 7; t++) {
+        let w =
+          u < 0.5
+            ? lerp(DEAL[0][t - 1], DEAL[1][t - 1], u * 2)
+            : lerp(DEAL[1][t - 1], DEAL[2][t - 1], u * 2 - 1)
+        if (
+          had.includes(t) ||
+          (t === 7 && (many < 4 || SHELTER.has(this.c.id) || time - this.rested < RULES.storm.rest))
+        )
+          w = 0
+        all += W[t] = w
+      }
+      let r = this.rand() * all,
+        pick = 1
+      for (let t = 1; t <= 7; t++)
+        if (W[t]) {
+          pick = t
+          r -= W[t]
+          if (r <= 0) break
+        }
+      had.push(pick)
+    }
+    had
+      .sort((a, b) => MILD[a] - MILD[b])
+      .forEach((t, j) => {
+        row[this.order[n][j]].type = t
+      })
+  }
+  // The first kart that comes near a row for a new round has it laid out. Somebody a lap down, just before it, keeps what he sees
+  layout() {
+    for (let n = 0; n < this.rows.length; n++) {
+      let first = -1,
+        round = this.laps[n],
+        behind = false
+      for (let i = 0; i < this.karts.length; i++) {
+        const d = near(this.rows[n] - this.karts[i].s, this.len)
+        if (d < 0 || d > RULES.see) continue
+        const m = Math.round((this.karts[i].s + d - this.rows[n]) / this.len)
+        if (m > round) {
+          behind = first >= 0 || behind
+          round = m
+          first = i
+        } else if (m < round) behind = true
+      }
+      if (first < 0) continue
+      const old = this.laps[n]
+      this.laps[n] = round
+      if (old < 0 || !behind) this.deal(n)
+    }
+  }
   take(i, core) {
     const k = this.karts[i],
       q = this.notes[i],
-      n = this.karts.length,
-      time = this.race.time,
-      u = n > 1 ? (this.place(i) - 1) / (n - 1) : 0,
-      W = this.W
+      time = this.race.time
     core.back = time + RULES.back
-    let lead = k.s,
-      next = 1e9,
-      all = 0
-    for (const o of this.karts) {
-      lead = Math.max(lead, o.s)
-      if (o !== k && o.s > k.s) next = Math.min(next, o.s - k.s)
-    }
-    for (let t = 1; t <= 7; t++) {
-      let w =
-        u < 0.5
-          ? lerp(DEAL[0][t - 1], DEAL[1][t - 1], u * 2)
-          : lerp(DEAL[1][t - 1], DEAL[2][t - 1], u * 2 - 1)
-      if (t === 4 && next > 120) w *= 0.25 // nobody in reach of the cable
-      if (t === 6) w *= 1 + clamp((lead - k.s) / 300)
-      if (t === 7 && (u <= 0.5 || n < 4 || SHELTER.has(this.c.id) || time - this.rested < RULES.storm.rest))
-        w = 0
-      all += W[t] = w
-    }
-    let r = this.rand() * all,
-      pick = 1
-    for (let t = 1; t <= 7; t++)
-      if (W[t]) {
-        pick = t
-        r -= W[t]
-        if (r <= 0) break
-      }
-    if (pick === 7) this.rested = time
-    k.item = pick
+    const type = core.type || 1 + ((this.rand() * 7) | 0) // a thing without a kind there is only in tests
+    if (type === 7) this.rested = time
+    k.item = type
     k.itemWait = RULES.spin
     q.ready = 0
     q.spare = this.rand()
@@ -524,6 +578,21 @@ export class Kit {
         n++
         this.say('mark', undefined, 1, j)
       }
+      if (!n)
+        for (const o of this.cpu.ranks) {
+          // nobody ahead: down on the first one behind
+          const j = o === this.cpu.me ? 0 : o.id + 1
+          if (o.place <= place || !this.able(this.karts[j])) continue
+          const e = this.spawn(7, i, R.storm.follow + R.storm.lock + R.storm.flash)
+          if (!e) return false
+          e.target = j
+          e.q = R.storm.r
+          this.follow(e)
+          this.notes[j].marked = this.race.time
+          n++
+          this.say('mark', undefined, 1, j)
+          break
+        }
       if (!n) return false
     }
     k.item = 0
@@ -578,6 +647,7 @@ export class Kit {
       K = this.karts,
       L = this.len
     if (input.item) this.fire(0, !!input.back)
+    this.layout()
     for (let i = 0; i < K.length; i++) {
       const k = K[i],
         q = this.notes[i]
@@ -606,7 +676,13 @@ export class Kit {
         for (let n = 0; n < this.cores.length; n++) {
           const o = this.cores[n],
             d = near(o.s - k.s, L)
-          if (d > R.reach[0] || d < -R.reach[0] || o.back > T || Math.abs(o.side - k.side) > R.reach[1])
+          if (
+            d > R.reach[0] ||
+            d < -R.reach[0] ||
+            o.back > T ||
+            !o.type ||
+            Math.abs(o.side - k.side) > R.reach[1]
+          )
             continue
           this.take(i, o)
           break
@@ -843,7 +919,6 @@ export class Kit {
           d = Math.hypot(this.dx(o.x - e.x), o.z - e.z)
         if (d < R.r + 0.4) this.hit(i, 7, e.owner)
         else if (i === e.target && d < R.near && this.open(o)) {
-          if (o.cells < 5) o.cells++
           this.by = e.owner
           this.say('dodge', 'Near miss', 1, i)
         }
@@ -964,8 +1039,12 @@ export class Kit {
       to = null
     for (const k of this.cores) {
       const ds = near(k.s - c.s, L)
-      if (ds < 4 || ds > v * 1.6 || k.back > this.race.time + ds / v) continue
-      const d = Math.abs(k.side - c.side)
+      if (ds < 4 || ds > v * 4.4 || !k.type || k.back > this.race.time + ds / v) continue // he moves over no faster than 1.8 m/s, so he has to make up his mind early
+      const far = Math.abs(k.side - this.cpu.lineAt(c, k.s) - c.shift)
+      if (far > (1.8 * ds) / v + RULES.reach[1]) continue // from where his line takes him anyway
+      const d =
+        far -
+        lerp(WANT[0][k.type], WANT[1][k.type], (c.place - 1) / Math.max(1, this.karts.length - 1)) * m.see
       if (d < best) {
         best = d
         to = k

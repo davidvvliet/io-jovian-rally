@@ -571,7 +571,7 @@ export function town(scene, c) {
   tick.set = 'town'
   tick.lens = (s) => lens(s, own)
   tick.build = (limit, gl) => {
-    card = gl
+    card = gl ?? card
     const t0 = performance.now()
     while (!up) {
       if (work.next().done) {

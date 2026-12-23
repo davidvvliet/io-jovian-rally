@@ -3,6 +3,8 @@
 // A dash ties the previous step and a dot cuts it. Each cue transposes the
 // whole chart, including the bass and the answering parts, from C / A minor.
 import { forge, KitSound } from './kitsound.js'
+import { brew, Rush } from './rush.js'
+import { tomorrow, undertow } from './themes.js'
 const harmony = {
   // Bass, then four keyboard voices
   C: [36, 55, 59, 62, 64],
@@ -294,7 +296,7 @@ function compile(song) {
       const [chord, ...groups] = line.split(' ')
       bars.push({
         notes: groups.join(''),
-        chord: harmony[chord].map((p) => p + song.key),
+        chord: (song.harmony || harmony)[chord].map((p) => p + song.key),
         lead: song.lead['ABC'.indexOf(section)],
         row,
         response,
@@ -308,9 +310,9 @@ function compile(song) {
   return { ...song, ...grid, bars, step: 15 / song.bpm }
 }
 
-const cues = [title, io, europa, ganymede, relay, eclipse, apogee].map(compile)
+const cues = [title, io, europa, ganymede, relay, eclipse, apogee, tomorrow, undertow].map(compile)
 // Which of them a course plays: its own, or the one of the moon it lies in
-const songs = { 0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 1, 6: 6, 118: 1 }
+const songs = { 0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 8, 6: 6, 118: 7 }
 
 // In garage order. Exhaust follows the crank through each gear. The
 // second loop is an intake, gear whine or turbine with its own inertia.
@@ -539,6 +541,7 @@ function bank(ctx, queue) {
     return bell * exp(-17 * t) + 0.86 * hiss() * exp(-10 * t)
   })
   forge(sample, noise)
+  brew(samples, queue, ctx)
   return samples
 }
 
@@ -759,6 +762,7 @@ export class Sound {
       this.mix.score.gain.value = this.musicLevel
       this.mix.effects.gain.value = this.effectsLevel
       this.setupDrive()
+      this.rush = new Rush(this)
       this.nextBeat = c.currentTime + 0.035
       this.step = 0
       this.levels()
@@ -975,6 +979,7 @@ export class Sound {
     this.wind.volume.setTargetAtTime(drive ? v * v * (soaring ? 0.21 : deep ? 0.045 : 0.102) : 0, t, 0.15)
     this.jet.volume.setTargetAtTime(drive && boost ? 0.22 : 0, t, 0.08)
     this.skid.volume.setTargetAtTime(drift ? roll * (ice ? 0.1 : 0.19) : 0, t, 0.027)
+    this.rush?.update(t, drive && !this.muted && race ? race : null)
   }
 
   // Notes, glissandi and one-shot samples all use the same envelope.
@@ -1129,7 +1134,8 @@ export class Sound {
   }
 
   // kart: whose it is, 0 or nothing the player
-  fx(name, strength = 1, kart = 0) {
+  fx(name, strength = 1, kart = 0, label) {
+    if (this.ctx && !this.muted && this.rush?.fx(name, strength, kart, label)) return
     if (!this.ctx || this.muted || (this.kit ??= new KitSound(this)).fx(name, strength, kart) || kart) return
     const t = this.ctx.currentTime + 0.004,
       bus = this.mix.fx,

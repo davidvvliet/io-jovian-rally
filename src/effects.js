@@ -38,7 +38,7 @@
 // ON RESTART: fx.clear(). ON COURSE CHANGE: also set moon, gravity and terrain.
 import * as T from 'three'
 import { TAU, clamp, random } from './mesh.js'
-import { puffs, PUFFS } from './puffs.js'
+import { puffs, octagon, PUFFS, CUT } from './puffs.js'
 
 const DT = 1 / 60,
   CELL = 128,
@@ -556,49 +556,80 @@ const KINDS = {
       cell: GLOW,
       add: 1,
       once: 1,
-      life: [0.13, 0.13],
-      size: [4.2, 2.4],
-      alpha: 0.32,
-      fade: 1.4,
-      color: [[0.4, 1.2, 2.8]],
+      life: [0.05, 0.05],
+      size: [2.6, 2.6],
+      alpha: 0.4,
+      color: [[1.1, 1.8, 2.8]],
+    }, // three pictures of white
+    {
+      cell: GLOW,
+      add: 1,
+      once: 1,
+      life: [0.17, 0.17],
+      size: [7.5, 3],
+      alpha: 0.18,
+      fade: 1.6,
+      color: [[0.35, 1.1, 2.8]],
     },
     {
       cell: GLOW,
       add: 1,
       once: 1,
       flat: 1,
-      life: [0.2, 0.2],
-      size: [9, 9],
-      alpha: 0.16,
+      life: [0.24, 0.24],
+      size: [11, 11],
+      alpha: 0.11,
       fade: 1.4,
       color: [[0.2, 0.8, 2.4]],
-    },
+    }, // the road lights up
     {
       cell: STREAK,
       add: 1,
-      rate: 0.6,
-      life: [0.12, 0.32],
-      size: [0.1, 0.04],
-      back: [6, 26],
-      cone: 15,
-      shut: 0.035,
-      color: [[0.5, 1.3, 2.8]],
-      cool: [0.5, 0.4, 1],
+      rate: 0.85,
+      life: [0.14, 0.42],
+      size: [0.12, 0.04],
+      back: [12, 46],
+      cone: 16,
+      rise: [0, 5],
+      shut: 0.03,
+      bounce: 0.4,
+      color: [
+        [0.6, 1.4, 2.8],
+        [1.8, 2.2, 2.8],
+      ],
+      cool: [0.4, 0.4, 1],
     },
-    crown({ life: [0.62, 0.62], size: [2.2, 10.5], pull: [0.9, 0.9], alpha: 0.85 }),
+    crown({ life: [0.5, 0.5], size: [2.2, 14], pull: [0.9, 0.9], alpha: 0.9 }),
     cloud({
-      rate: 0.6,
-      life: [0.35, 0.75],
-      size: [0.5, 2.1],
-      pull: [0.88, 0.92],
-      apex: [0.1, 0.7],
-      out: [6, 11],
-      ring: 1.1,
+      rate: 0.5,
+      life: [0.35, 0.8],
+      size: [0.6, 2.8],
+      pull: [0.86, 0.92],
+      apex: [0.1, 0.8],
+      out: [9, 17],
+      ring: 1.2,
       jit: 0.15,
-      alpha: 0.5,
+      shut: 0.02,
+      alpha: 0.55,
       near: 1.8,
       trail: 0,
     }),
+    {
+      cell: GRAIN,
+      cells: 2,
+      rate: 0.5,
+      life: [0.4, 0.9],
+      size: [0.08, 0.06],
+      pull: [0.8, 0.9],
+      apex: [0.3, 2.6],
+      out: [9, 20],
+      ring: 1.2,
+      jit: 0.2,
+      shut: 0.012,
+      color: 'grit',
+      near: 1.8,
+      spin: 9,
+    },
   ],
   // Fountain spatter. At this fraction of the scaled gravity it seems to drift.
   ember: [
@@ -741,82 +772,6 @@ const KINDS = {
   ],
   // The same, while it is close to the camera: a third shorter
   short: [],
-  // For the old slug and vent, until lab/next/powers is in
-  dart: [
-    {
-      cell: STREAK,
-      add: 1,
-      rate: 0.7,
-      life: [0.14, 0.42],
-      size: [0.09, 0.04],
-      pull: [0.08, 0.5],
-      cone: 2.2,
-      rise: [0, 2.2],
-      shut: 0.03,
-      bounce: 0.4,
-      color: [
-        [3, 1.2, 0.2],
-        [2.8, 0.8, 0.12],
-      ],
-      cool: [0.7, 0.4, 0.3],
-      trail: 1,
-    },
-  ],
-  vent: [
-    {
-      cell: GRAIN,
-      cells: 2,
-      rate: 0.7,
-      life: [0.7, 1.3],
-      size: [0.11, 0.09],
-      apex: [2, 9],
-      cone: 1.5,
-      jit: 0.55,
-      shut: 0.01,
-      bounce: 0.25,
-      color: 'grit',
-      spin: 9,
-    },
-    {
-      cell: SHARD,
-      rate: 0.22,
-      life: [0.7, 1.3],
-      size: [0.24, 0.2],
-      apex: [1, 7],
-      cone: 1.8,
-      jit: 0.5,
-      shut: 0.004,
-      bounce: 0.3,
-      color: 'grit',
-      spin: 12,
-    },
-    cloud({
-      rate: 0.4,
-      life: [0.4, 0.8],
-      size: [0.9, 3.2],
-      apex: [4, 9],
-      cone: 1,
-      jit: 0.5,
-      shut: 0.02,
-      alpha: 0.5,
-    }),
-    {
-      cell: STREAK,
-      add: 1,
-      rate: 0.45,
-      life: [0.3, 0.75],
-      size: [0.1, 0.04],
-      apex: [2, 9],
-      cone: 2,
-      jit: 0.5,
-      shut: 0.03,
-      color: [
-        [2.8, 0.8, 0.1],
-        [3, 1.3, 0.3],
-      ],
-      cool: [0.6, 0.3, 0.2],
-    },
-  ],
   // It catches fire as it leaves
   muzzle: [
     {
@@ -1352,92 +1307,44 @@ const KINDS = {
       color: 'charge',
     },
   ],
-  // Overburn: the boost with everything open. Level 2 is the first moment, still orange and full of soot
+  // Solar flare: matter of a star that is torn along behind it. The jets, the loop and the light on the road are drawn in kitfx.js. Level 2 is the first moment
   burn: [
     {
       cell: GLOW,
       add: 1,
       once: 1,
-      flat: 1,
       life: [0.045, 0.06],
-      size: [6.4, 6.4],
-      alpha: 0.05,
-      back: [14, 14],
-      color: [[0.2, 0.6, 2.4]],
-      near: 1.8,
-      top: 1,
+      size: [1.3, 1.0],
+      alpha: 0.22,
+      color: [[2.8, 1.9, 0.8]],
     },
-    {
-      cell: GLOW,
-      add: 1,
-      once: 1,
-      flat: 1,
-      level: 2,
-      life: [0.045, 0.06],
-      size: [6.4, 6.4],
-      alpha: 0.07,
-      back: [14, 14],
-      color: [[2, 0.5, 0.08]],
-      near: 1.8,
-    },
-    {
-      cell: GLOW,
-      add: 1,
-      once: 1,
-      top: 1,
-      life: [0.045, 0.06],
-      size: [1.5, 1.2],
-      alpha: 0.3,
-      color: [[0.6, 1.2, 2.8]],
-    },
-    {
-      cell: GLOW,
-      add: 1,
-      once: 1,
-      level: 2,
-      life: [0.045, 0.06],
-      size: [1.5, 1.2],
-      alpha: 0.28,
-      color: [[2.4, 0.9, 0.2]],
-    },
-    cloud({
-      level: 2,
-      rate: 0.4,
-      life: [0.25, 0.6],
-      size: [0.5, 2.2],
-      back: [12, 26],
-      rush: 1,
-      cone: 2,
-      alpha: 0.5,
-      color: [[0.05, 0.036, 0.032]],
-    }),
     {
       cell: STREAK,
       add: 1,
-      rate: 1,
-      life: [0.1, 0.34],
-      size: [0.09, 0.04],
+      rate: 0.3,
+      life: [0.12, 0.42],
+      size: [0.085, 0.035],
       back: [14, 40],
       rush: 1,
       cone: 8,
-      rise: [0, 3],
-      shut: 0.035,
+      rise: [0, 4],
+      shut: 0.022,
       bounce: 0.4,
       color: [
-        [0.6, 1.1, 2.8],
-        [2.8, 1.1, 0.2],
+        [3, 2.2, 1.1],
+        [2.8, 1.0, 0.16],
       ],
-      cool: [0.8, 0.5, 0.6],
+      cool: [1.6, 0.42, 0.05],
       trail: 1,
     },
     wisp({
-      rate: 1.1,
+      rate: 0.35,
       life: [0.2, 0.5],
       size: [0.4, 2],
       pull: [0.5, 0.85],
       apex: [0.05, 0.9],
       side: 10,
-      alpha: 0.5,
+      alpha: 0.4,
       near: 1.6,
     }),
   ],
@@ -1956,8 +1863,9 @@ attribute vec4 A,B,C,D;   // xyz size | stretch rotation | rgba | cell flat grou
 uniform vec3 sun;
 varying vec4 tint;varying vec2 uv0;varying float high;flat varying vec4 way;       // way: to the light, seen by the sprite; cut or age; cloud, or -1
 #include <fog_pars_vertex>
+${CUT}
 void main(){
-  vec2 q=position.xy;float size=A.w,fade=1.;
+  vec2 q=cut(position,D.x>15.5?floor(D.x)-16.:-1.);float size=A.w,fade=1.;
   vec4 mvPosition=viewMatrix*vec4(A.xyz,1.);
   float depth=-mvPosition.z;
   // Never smaller than about 1.3 px at 720p. Dim instead, so grains don't twinkle.
@@ -2056,7 +1964,6 @@ const blend = {
   blendEquation: T.AddEquation,
 }
 const uniforms = (o) => ({ ...T.UniformsUtils.clone(T.UniformsLib.fog), ...o })
-const quad = new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0])
 
 // Live particles stay packed at the front of one array: x y z | vx vy vz |
 // age life size rotation | r g b | ground slopeX slopeZ | layer
@@ -2076,8 +1983,7 @@ class Pool {
     this.out = new Float32Array(max * OUT)
     const buf = (this.buf = new T.InstancedInterleavedBuffer(this.out, OUT).setUsage(T.DynamicDrawUsage))
     const g = (this.geo = new T.InstancedBufferGeometry())
-    g.setAttribute('position', new T.BufferAttribute(quad, 3))
-    g.setIndex([0, 1, 2, 0, 2, 3])
+    octagon(g)
     for (const [k, s, o] of [
       ['A', 4, 0],
       ['B', 4, 4],
@@ -2230,8 +2136,12 @@ class Pool {
 // Each is one strip from inside the bell backwards that always faces the camera. The gas leaves the bell under too much pressure: it swells, falls in on
 // itself and swells again, which gives the chain of bright diamonds; its edge is deep blue and tears into tongues toward the end.
 // HEAT: middle x, y of the hot air behind the player on the picture, its size there and its strength, for the last pass of the picture (post.js)
+// PRESS: the ring of pressed air that runs outwards when the player's bells light. Middle x, y on the picture, how wide it is there (1: the height of the picture), how strong
 export const HEAT = { value: new T.Vector4(0, 0, 1, 0) },
-  BEAT = { value: 0 }
+  BEAT = { value: 0 },
+  PRESS = { value: new T.Vector4(0, 0, 1, 0) }
+const RING = 0.42,
+  still = globalThis.matchMedia?.('(prefers-reduced-motion:reduce)') // s the ring lives
 const FLAMES = 24,
   F = 12
 let grainMap
@@ -2280,6 +2190,7 @@ export { noise }
 class Flames {
   constructor(scene) {
     this.list = new Map()
+    this.press = { x: 0, y: 0, z: 0, vx: 0, vz: 0, age: 9, power: 0 }
     this.out = new Float32Array(FLAMES * F)
     this.time = 0
     this.cold = true
@@ -2328,7 +2239,7 @@ class Flames {
         float knot=exp(-(1.-q)*(1.-q)*13.-x*x*24.)*fall*step(.0,cell);                           // the bright point between two of them
         float throat=exp(-z*z*1.1-x*x*2.6)*(1.-smoothstep(.82,1.05,x));
         vec3 c=vec3(.018,.30,1.45)*body+vec3(.035,.20,1.30)*rim*(.15+.85*n)*.60+vec3(.34,.95,2.2)*core*(.35+.75*fall)*(.7+.6*n)+vec3(2.5,2.9,3.2)*knot*1.5+vec3(1.0,1.8,2.7)*throat;
-        c=mix(c,c.gbr*vec3(.9,.8,1.)+vec3(1.1,.5,.2)*body,first*.25);
+        c=mix(c,c.gbr*vec3(.9,.8,1.)+vec3(1.1,.5,.2)*body,first*.04);
         c*=on*(1.-fog);if(c.b<.004)discard;
         c=mix(c,1.-exp(-c*1.25),.75);
         gl_FragColor=vec4(c,1.);
@@ -2346,7 +2257,10 @@ class Flames {
   burn(key, x, y, z, vx, vz, dx, dy, dz, r, first, power) {
     let f = this.list.get(key)
     if (!f) this.list.set(key, (f = { on: 0, age: 0, seed: (key * 0.618) % 1 }))
-    if (f.on < 0.03) f.age = 0
+    if (f.on < 0.03) {
+      f.age = 0
+      f.on = 0.6 * power
+    } // it is there at once
     f.x = x
     f.y = y
     f.z = z
@@ -2360,8 +2274,17 @@ class Flames {
     f.power = power
     f.named = true
   }
+  // The player's bells light, or light again while they burn
+  hit(x, y, z, vx, vz, power) {
+    this.press = { x, y, z, vx, vz, age: 0, power }
+    for (const [key, f] of this.list) if (key < 8) f.age = 0
+  }
   step(dt) {
     this.time += dt
+    const p = this.press
+    p.age += dt
+    p.x += p.vx * dt * 0.93
+    p.z += p.vz * dt * 0.93
     for (const f of this.list.values()) {
       f.age += dt
       f.on = f.named ? f.on + clamp(f.power - f.on, -dt * 9, dt * 16) : Math.max(0, f.on - dt * 9)
@@ -2375,19 +2298,37 @@ class Flames {
   draw(cam, lag) {
     let k = 0
     const q = this.out,
-      t = this.time
-    HEAT.value.w = 0
+      t = this.time,
+      p = this.press
+    HEAT.value.w = PRESS.value.w = 0
+    if (p.age < RING && !still?.matches) {
+      hot.set(p.x - p.vx * lag, p.y, p.z - p.vz * lag).applyMatrix4(cam.matrixWorldInverse)
+      const d = -hot.z,
+        u = p.age / RING,
+        wide = 0.9 + 6.4 * (1 - (1 - u) ** 1.7),
+        out = Math.min(1, Math.max(0, (wide - 1.7) / 1.9)) // seen only once it has left the kart: before that it would be a soap bubble round it
+      if (d > 1) {
+        hot.applyMatrix4(cam.projectionMatrix)
+        PRESS.value.set(
+          hot.x * 0.5 + 0.5,
+          hot.y * 0.5 + 0.5,
+          ((wide * cam.projectionMatrix.elements[5]) / d) * 0.5,
+          p.power * out * Math.min(1, 1.25 - 1.25 * u)
+        )
+      }
+    }
     for (const [key, f] of this.list) {
       if (f.on <= 0.01 || k >= FLAMES) continue
       const o = k++ * F,
-        kick = 1 + 0.9 * Math.exp(-f.age * 7),
+        hard = f.age < 0.15 ? 1 : Math.exp(-(f.age - 0.15) * 9),
+        kick = 0.72 + 0.3 * hard,
         L = f.r * 13 * kick * (0.25 + 0.75 * f.on) * (0.95 + 0.05 * Math.sin(t * 83 + key * 2)),
         x = f.x - f.vx * lag,
         z = f.z - f.vz * lag
       q[o] = x - f.dx * 0.22
       q[o + 1] = f.y - f.dy * 0.22
       q[o + 2] = z - f.dz * 0.22
-      q[o + 3] = f.r
+      q[o + 3] = f.r * (1 - 0.1 * hard)
       q[o + 4] = f.dx * L
       q[o + 5] = f.dy * L
       q[o + 6] = f.dz * L
@@ -2704,6 +2645,7 @@ export class Effects {
     const step = clamp(Math.round(level), 1, 3) - 1
     const fast = Math.hypot(vx, vz) / 38 - 1
     if (kind === 'ember') n *= this.embers
+    if (kind === 'ignite') this.flames.hit(x, y, z, vx, vz, Math.min(1, 0.35 + n / 50))
     const away = Math.hypot(x - this.eye.x, z - this.eye.z),
       few = away < 1e6 ? clamp(1.36 - away / 62, 0.22, 1) : 1,
       large = 1 / Math.sqrt(few)

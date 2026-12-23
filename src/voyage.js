@@ -217,7 +217,7 @@ const BODIES = {
   ring: [['rust', 0.95, 0.2, 0.1, 0, 1]],
   station: [],
 }
-// A duel is fought over the moon of the stop before it: the same globe, closer and from its other side
+// A run is raced over the moon of the stop before it: the same globe, closer and from its other side
 const CLOSER = { under: 2.7, tube: 2.15 },
   IN = V(0.38, -0.48, 3.68)
 export const ORDER = ['callisto', 'ganymede', 'europa', 'under', 'io', 'tube', 'galilean', 'ring', 'station']

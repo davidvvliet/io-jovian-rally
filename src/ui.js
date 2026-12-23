@@ -1,6 +1,6 @@
 import { teams } from './kart.js'
 import { KARTS, player, kartOf } from './karts.js'
-import { moons } from './course.js'
+import { moons, angle } from './course.js'
 import { clamp } from './mesh.js'
 import { chart, R } from './juniper.js'
 import { Slot } from './slot.js'
@@ -20,6 +20,14 @@ const paths = {
   right: 'M9 5l7 7-7 7',
   up: 'M5 15l7-7 7 7',
   down: 'M5 9l7 7 7-7',
+  gas: 'M12 21V5m-7 7 7-8 7 8',
+  brake: 'M12 3v11m-6-6 6 7 6-7M5 20h14',
+  hop: 'M3 16C5 6 15 5 18 12m-4.500-1.500L18 13l2.500-4.500M3 21h18',
+  drift: 'M6 21c0-7 11-6 11-14m-4 3.500 4-5 4 5M2.500 21c0-4 1.500-6 4-8',
+  boost:
+    'M12 2.500c.5 4.500 5.500 7 5.500 12a5.500 5.500 0 0 1-11 0c0-2.500 1.500-4 2-6.500 1.700 1 2.500 2 2.700 3.500C12.400 9 12.500 6 12 2.500Z',
+  back180: 'M6 21V9a5.500 5.500 0 0 1 11 0v8m-4.500-4 4.500 5 4.500-5',
+  bend: 'M5 21v-8a4 4 0 0 1 4-4h11m-5-5.500L20.500 9 15 14.500',
   home: 'M3 11l9-8 9 8v10h-7v-7h-4v7H3Z',
   map: 'M3 5l6-2 6 3 6-2v15l-6 2-6-3-6 2zm6-2v15m6-12v15',
   check: 'M3 12l6 6L21 6',
@@ -94,11 +102,10 @@ export function wrongWay(r) {
 }
 
 export class Hud {
-  constructor(race, touch, controls, learn) {
+  constructor(race, touch, controls) {
     this.race = race
     this.touch = touch
     this.controls = controls
-    this.learn = learn
     this.slot = new Slot(race, touch)
     const c = race.course
     this.xy = coords(c)
@@ -113,123 +120,38 @@ export class Hud {
       ? [
           ['ArrowLeft', 'left'],
           ['ArrowRight', 'right'],
-          ['Space', 'Hop'],
-          ['ShiftLeft', 'Drift'],
-          ['ArrowDown', 'Brake'],
-          ['ArrowUp', 'Gas'],
-          ['KeyE', 'Boost'],
+          ['Space', 'hop'],
+          ['ShiftLeft', 'drift'],
+          ['ArrowDown', 'brake'],
+          ['ArrowUp', 'gas'],
+          ['KeyE', 'boost'],
         ]
           .map(
-            ([code, k]) =>
-              '<button data-hold="' +
-              code +
-              '" aria-label="' +
-              k +
-              '">' +
-              (paths[k] ? icon(k) : k) +
-              '</button>'
+            ([code, k]) => '<button data-hold="' + code + '" aria-label="' + k + '">' + icon(k) + '</button>'
           )
           .join('')
       : ''
-    this.strip = this.plate = null
-    this.notes = {}
-    this.sore = 0
-    this.say('')
-    this.passUntil = 0
-    this.lastGap = -1
+    this.split = -1
+    this.until = this.bent = -1
+    this.arrow = 0
+    el('turn').hidden = true
     this.mapDots = []
     this.prior = []
-    for (const k of ['ahead', 'behind']) {
-      const row = el(k)
-      row.innerHTML = '<i></i><span></span><b></b>'
-      row.hidden = true
-    }
-    el('slide').hidden = el('pass').hidden = true
   }
-  // kind is the game event behind the words: lap, crash, diversion or boost. move and bad: skill moves and power-ups
-  note(text, kind = 'lap') {
-    const now = this.race.time
-    this.notes[kind] = { text, until: now + 1.04, last: now + 3 }
+  // The road ahead is shut and there is another way round: an arrow for three seconds
+  bend() {
+    this.bent = this.race.time + 3 * (this.race.pace || 1)
   }
-  say(text, kind = '') {
-    const msg = el('msg')
-    if (msg.textContent !== text) msg.textContent = text
-    if (msg.className !== kind) msg.className = kind
-  }
-  // One line at a time: the first that applies. What needs an answer comes before news, and news before praise.
-  message(trick, tier, tip) {
+  // Which arrow stands there: -1 or 1 turn round this way, 2 the road goes right, 0 none
+  point(count) {
     const r = this.race,
-      p = r.player,
-      now = r.time,
-      note = (k) => (this.notes[k]?.until >= now ? this.notes[k].text : '')
-    // A draft is worth a word at speed only, and not while a hit is still being sorted out
-    if (p.rail || p.hit || p.grind || p.scrape > 0.2) this.sore = now + 1.6
-    const lap = this.notes.lap,
-      urgent = wrongWay(r) ? 'Wrong way' : note('diversion')
-    if ((urgent || trick || tip) && note('lap')) lap.until = Math.min(lap.last, now + 1.04) // the lap waits its turn
-    if (urgent) {
-      this.learn.hush()
-      return [urgent, 'bad loud']
-    }
-    if (tip) return [''] // a hint stands on the plate: nothing else speaks
-    if (trick) return [trick, 'cue']
-    if (note('lap')) return [note('lap'), 'big']
-    if (note('crash')) return [note('crash'), 'bad']
-    // Moves and power-ups share a line: the later one speaks
-    const move = note('move'),
-      bad = note('bad')
-    if (bad && !(move && this.notes.move.until > this.notes.bad.until)) return [bad, 'bad']
-    if (move) return [move, 'move']
-    if (tier >= 0) return [['Drift', 'Release', 'Super drift'][tier], 'tier' + tier]
-    if (p.air < 0.5 && !p.leap && r.course.road.rub(p.s, p.side) > 0.5) return ['Off track', 'bad']
-    if (note('boost')) return [note('boost'), 'big']
-    if (p.action > 0 && p.label !== 'Super drift') return [p.label]
-    if (p.boost) return ['Boost']
-    const on = el('msg').textContent === 'Drafting'
-    return [p.speed > 28 && p.draft > (on ? 0.3 : 0.55) && now > this.sore ? 'Drafting' : '']
-  }
-  gap(id, car) {
-    const row = el(id)
-    row.hidden = !car
-    if (!car) return
-    if (this[id] !== car) {
-      row.children[0].style.color = '#' + teams[kartOf(car.id)].toString(16).padStart(6, '0')
-      row.children[1].textContent = car.name
-      this[id] = car
-    }
-    const r = this.race,
-      dist = Math.round(Math.abs(car.s - r.cpu.me.s))
-    const laps = Math.floor(dist / r.course.len)
-    const text = car.finished ? 'FIN' : laps > 1 ? laps + ' LAPS' : laps ? '1 LAP' : dist + ' m'
-    if (row.children[2].textContent !== text) row.children[2].textContent = text
-  }
-  traffic() {
-    const r = this.race
-    if (!r.cars.length) return
-    if (r.time >= this.lastGap + 0.09 || this.position !== r.place) {
-      const order = r.cpu.order(),
-        me = order.indexOf(r.cpu.me)
-      this.gap('ahead', me > 0 ? order[me - 1] : null)
-      this.gap('behind', me >= 0 ? order[me + 1] : null)
-      this.lastGap = r.time
-    }
-    // Update rank immediately, but require a clean pass before flashing
-    // the gain. Side-by-side karts can swap order on consecutive ticks.
-    if (this.position !== r.place) this.changeTime = r.time
-    if (this.settled === undefined || r.time <= 0.55) this.settled = r.place
-    const stable = r.time - this.changeTime >= 0.15
-    if (stable && this.settled > r.place) {
-      const pass = el('pass')
-      this.passed = (this.passUntil > r.time ? this.passed : 0) + this.settled - r.place
-      this.passUntil = r.time + 1.08
-      pass.innerHTML = icon('up') + '+' + this.passed
-      pass.hidden = false
-    }
-    if ((stable && r.place > this.settled) || r.time >= this.passUntil) {
-      this.passUntil = 0
-      if (!el('pass').hidden) el('pass').hidden = true
-    }
-    if (stable) this.settled = r.place
+      p = r.player
+    if (count > 0) return 0
+    if (wrongWay(r)) {
+      const e = angle(r.course.at(p.s).a - p.heading)
+      return Math.abs(this.arrow) === 1 && Math.abs(e) > 2.6 ? this.arrow : e < 0 ? -1 : 1
+    } // straight the wrong way both sides are as good: no flicker
+    return r.time < this.bent ? 2 : 0
   }
   // Offset only the markers in a tight pack. Keep the arrow exactly on
   // the player's position and favour the direction of travel for ties.
@@ -289,21 +211,31 @@ export class Hud {
       p = r.player
     // Most of the HUD stays the same on consecutive ticks. Keep its
     // nodes in place while the WebGL scene and timer advance.
-    this.traffic()
     const ordinal = place(r.place)
     if (this.position !== r.place) {
       this.position = r.place
-      el('rank').innerHTML = r.cars.length ? r.place + '<sup>' + ordinal.slice(1) + '</sup>' : '<sup>TT</sup>'
+      el('rank').innerHTML = r.cars.length ? r.place + '<sup>' + ordinal.slice(1) + '</sup>' : ''
     }
-    el('clock').textContent = format(r.time)
+    const t = r.times,
+      n = t.length
+    if (this.split !== n) {
+      this.split = n
+      this.until = r.time + 2 * (r.pace || 1)
+      el('clock').classList.toggle('best', n > 1 && t[n - 1] <= Math.min(...t))
+    }
+    const split = n > 0 && r.time < this.until
+    el('clock').classList.toggle('split', split)
+    el('clock').textContent = format((split ? t[n - 1] : r.time) / (r.pace || 1))
     const delta = r.tape?.delta(p, r.time)
-    el('delta').textContent = delta === undefined ? '' : (delta < 0 ? '−' : '+') + Math.abs(delta).toFixed(2)
+    el('delta').textContent =
+      delta === undefined ? '' : (delta < 0 ? '−' : '+') + Math.abs(delta / (r.pace || 1)).toFixed(2)
     el('delta').style.color = delta < 0 ? '#64ffbd' : '#ffbc60'
     if (this.lap !== p.lap) {
       this.lap = p.lap
-      el('lap').innerHTML = '<small>LAP</small>' + p.lap + ' / ' + r.laps
+      el('lap').innerHTML = '<small>LAP</small><b>' + p.lap + ' / ' + r.laps + '</b>'
+      el('lap').classList.toggle('last', r.laps > 1 && p.lap === r.laps)
     }
-    const speed = Math.round(Math.abs(p.speed) * 3.6),
+    const speed = Math.round(Math.abs(p.speed) * 3.6 * (r.pace || 1)),
       segments = Math.floor(Math.abs(p.speed) * 0.316)
     if (this.speed !== speed) {
       this.speed = speed
@@ -314,53 +246,28 @@ export class Hud {
       for (let i = 0; i < 15; i++)
         el('rev').children[i].className = i < segments ? (i < 12 ? 'lit' : 'hot') : ''
     }
-    const ready = p.cells === 5
-    if (this.cells !== p.cells || this.pad !== pad) {
+    // The store is one bar now, p.store 0..1. The old rule counted five cells
+    const cells = p.store === undefined ? p.cells : Math.floor(p.store * 5 + 1e-6),
+      ready = p.store === undefined ? p.cells === 5 : p.store >= 0.12
+    if (this.cells !== cells || this.pad !== pad || this.ready !== ready) {
       this.pad = pad
-      el('reserve').hidden = !ready || this.touch
-      el('reserve').innerHTML = this.controls.hint('boost') + ' · BOOST'
       el('cells').classList.toggle('full', ready)
       if (this.touch) el('touch').querySelector('[data-hold=KeyE]').classList.toggle('ready', ready)
-      this.cells = p.cells
-      for (let i = 0; i < 5; i++) el('cells').children[i].className = p.cells > i ? 'lit' : ''
+      this.cells = cells
+      this.ready = ready
+      for (let i = 0; i < 5; i++) el('cells').children[i].className = cells > i ? 'lit' : ''
     }
-    el('count').textContent = count > 0 ? Math.ceil(count - 1e-6) : r.time < 0.79 ? 'GO!' : ''
+    el('count').textContent = count > 0 ? Math.ceil(count - 1e-6) : ''
     el('count').classList.toggle('armed', !!r.armed)
-    if (!count) this.rookieTip = false
-    el('rookieTip').hidden = !this.rookieTip
-    const strip = this.learn.strip()
-    if (this.strip !== strip) el('hints').innerHTML = this.strip = strip
-    el('hints').hidden = !strip || r.time > 4.6 || (r.time > 1.2 && p.steer !== 0)
-    const burn = el('burn')
-    burn.hidden = !p.boost
-    if (p.boost) {
-      const seconds = (Math.ceil(p.boost * 10) / 10).toFixed(1) + 's'
-      if (burn.lastChild.textContent !== seconds) burn.lastChild.textContent = seconds
-      burn.firstChild.style.transform = 'scaleX(' + clamp(p.boost / (p.burnTime || 1.68)) + ')'
-      burn.classList.toggle('covered', p.action > 0 && p.label === 'Boost active')
-    }
-    const gauge = el('slide')
-    const trick = p.trick
-      ? (this.learn.speaks('roll') && ['', '', 'Barrel roll', 'Full spin'][p.stunt || 0]) || 'Trick locked'
-      : ''
-    // Nothing charges in the air, so the bar leaves the line below it to the trick
-    const tier = !p.drift || p.rampFlight || p.air > 0.5 ? -1 : p.charge > 0.94 ? 2 : p.charge >= 0.56 ? 1 : 0
-    gauge.hidden = tier < 0
-    if (tier >= 0) {
-      gauge.firstChild.firstChild.style.transform = 'scaleX(' + clamp(p.charge / 0.94) + ')'
-      if (this.driftTier !== tier) {
-        this.driftTier = tier
-        gauge.dataset.tier = tier
-      }
-    }
-    this.say(...(count > 0 ? [''] : this.message(trick, tier, this.learn.line)))
-    const plate = this.learn.plate(count, r.armed, this.rookieTip)
-    if (this.plate !== plate) {
-      el('launch').innerHTML = this.plate = plate
-      el('hud').classList.toggle('tip', !!plate && !count)
+    const arrow = this.point(count)
+    if (this.arrow !== arrow) {
+      this.arrow = arrow
+      const q = el('turn')
+      q.hidden = !arrow
+      q.className = arrow < 0 ? 'left' : ''
+      q.innerHTML = arrow ? icon(arrow === 2 ? 'bend' : 'back180') : ''
     }
     this.slot.update(this.touch ? '' : this.controls.hint('fire'))
-    if (el('msg').textContent || plate) el('hints').hidden = true
     const g = el('map').getContext('2d')
     g.clearRect(0, 0, 360, 360)
     g.lineJoin = 'round'

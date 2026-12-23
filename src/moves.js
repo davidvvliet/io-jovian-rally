@@ -11,13 +11,14 @@
 //   tone       seconds since the sparks last changed colour           due     seconds until they do, 9 if not in sight
 //   draftTime  seconds in the draft                                   event 'tone', strength 1 or 2: they change now
 import { angle } from './course.js'
+import { SLIDE, stage } from './slide.js'
+import { FIRE, fill } from './fire.js'
 export const MOVES = {
   cap: 7,
   push: 22,
   fade: 0.7, // a full surge: m/s on top, m/s² more thrust, seconds until it is gone
   snap: 0.12,
-  small: 0.4,
-  big: 0.8, // window, surge for the first and for the second colour
+  kick: [0.4, 0.8, 1.2], // window, surge for the first and for the second colour
   link: 0.65,
   head: 0.12,
   more: 0.08,
@@ -68,14 +69,14 @@ export class Moves {
       c = p.charge
     if (p.surge) p.surge = Math.max(0, p.surge - dt / M.fade)
     // The sparks change colour. due counts down to it, so that eyes and ears can be there in time
-    if (c - this.was < 0.1 && ((this.was < 0.56 && c >= 0.56) || (this.was < 0.94 && c >= 0.94))) {
+    if (c - this.was < 0.1 && stage(c) > stage(this.was)) {
       // only by sliding
       p.tone = 0
-      this.race.event('tone', undefined, c < 0.94 ? 1 : 2)
+      this.race.event('tone', undefined, stage(c))
     } else p.tone += dt
     p.due =
-      p.drift && c > this.was && c < 0.94
-        ? Math.max(0, ((c < 0.56 ? 0.56 : 0.94) - c) / (c - this.was) - 1) * dt
+      p.drift && c > this.was && stage(c) < 3
+        ? Math.max(0, (SLIDE.at[stage(c)] - c) / (c - this.was) - 1) * dt
         : 9
     this.was = c
     this.free += dt
@@ -146,12 +147,11 @@ export class Moves {
     const p = this.p
     this.free = 0
     this.dir = Math.sign(p.drift)
-    const snap = p.tone <= M.snap + 1e-6
-    p.surge = Math.max(
-      p.surge,
-      (snap ? (p.charge >= 0.94 ? M.big : M.small) : 0) + M.pay * p.link * this.race.tune.link
-    )
-    if (snap) this.race.event('snap', undefined, p.charge >= 0.94 ? 2 : 1)
+    const snap = p.tone <= M.snap + 1e-6,
+      n = stage(p.charge)
+    p.surge = Math.max(p.surge, (snap ? M.kick[n - 1] : 0) + M.pay * p.link * this.race.tune.link)
+    this.race.event(snap ? 'snap' : 'release', undefined, n)
+    return snap
   }
   // Hop pressed in the air, h metres up
   press(h, g) {
@@ -179,13 +179,16 @@ export class Moves {
       !p.rail &&
       Math.abs(angle(p.travel - road)) < M.level
     ) {
-      if (p.rampFlight || p.crest || p.leap)
+      if (p.rampFlight || p.crest || p.leap) {
         p.surge = Math.max(p.surge, (p.crest ? M.crest : M.land) * race.tune.land)
+        fill(p, FIRE.clean * (p.crest ? 0.5 : 1))
+      } // never for a hop of his own
       else p.speed /= 0.955 // your own hop: only what it took
       if (input.drift && Math.abs(p.steer) > 0.19) {
         p.drift = Math.sign(p.steer)
         p.charge = M.ready
-        p.idle = 0
+        p.idle = p.slid = 0
+        race.event('slide', undefined, p.drift)
       }
       race.event('clean')
     }

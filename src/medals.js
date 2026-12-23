@@ -51,6 +51,10 @@ export function medalStyle() {
 .award h2{color:#fff;font-size:2.4rem}
 @media(max-aspect-ratio:1.15){.award h1{font-size:7rem}}`
 }
+let by = 1
+export const paced = (v) => {
+  by = v || 1
+} // the limits are kept in seconds of the simulation and shown in seconds of the clock
 export function medalRow(prefs, id) {
   medalStyle()
   const have = won(prefs, id)
@@ -65,7 +69,7 @@ export function medalRow(prefs, id) {
           (r <= have ? ' class="got"' : '') +
           '>' +
           coin(r, r > have) +
-          format(TIMES[id][r - 1]) +
+          format(TIMES[id][r - 1] / by) +
           '</span>'
       )
       .join('') +
@@ -90,7 +94,7 @@ export function medalLine(prefs, id, time, got, rookie, kit) {
       ? '<em>' +
         RANKS[r + 1] +
         ' ' +
-        (rookie && r > 1 ? 'from Sport up' : kit && r > 2 ? 'without power-ups' : format(next)) +
+        (rookie && r > 1 ? 'from Sport up' : kit && r > 2 ? 'without power-ups' : format(next / by)) +
         '</em>'
       : '') +
     '</div>'

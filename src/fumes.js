@@ -4,7 +4,7 @@
 //   veils(env)                      Europa's geysers: tall thin curtains of vapour that bend over at the top. env.sites: [x,y,z,h]
 import * as T from 'three'
 import { random, TAU } from './mesh.js'
-import { puffs, PUFFS } from './puffs.js'
+import { puffs, octagon, PUFFS, CUT } from './puffs.js'
 import { noise } from './effects.js'
 const over = {
   transparent: true,
@@ -26,11 +26,7 @@ function quads(list, names) {
   const g = new T.InstancedBufferGeometry(),
     n = names.reduce((s, q) => s + q[1], 0),
     buf = new T.InstancedInterleavedBuffer(new Float32Array(list.flat()), n)
-  g.setAttribute(
-    'position',
-    new T.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3)
-  )
-  g.setIndex([0, 1, 2, 0, 2, 3])
+  octagon(g)
   let o = 0
   for (const [k, s] of names) {
     g.setAttribute(k, new T.InterleavedBufferAttribute(buf, s, o))
@@ -65,12 +61,12 @@ export function ash(scene, time, vents, title) {
       ...over,
       uniforms: { puffs: { value: puffs() }, clock: time, fogRange: range(scene) },
       vertexShader: `
-    attribute vec4 A,B;uniform float clock;uniform vec2 fogRange;varying vec2 q;flat varying vec4 way;flat varying vec4 say;
+    attribute vec4 A,B;uniform float clock;uniform vec2 fogRange;varying vec2 q;flat varying vec4 way;flat varying vec4 say;${CUT}
     void main(){
       float t=fract(B.y+clock*.0155),up=1.-(1.-t)*(1.-t)*.35-.65*(1.-t);                    // quick at the mouth, slow above
       vec3 p=A.xyz+vec3(sin(B.z*3.)*A.w*(.35+t*1.5)+t*t*B.x*.50,up*B.x,cos(B.z*5.)*A.w*(.35+t*1.2));
-      vec4 mv=viewMatrix*vec4(p,1.);float s=A.w*(2.3+8.8*t),a=B.z+(B.z>3.14?-1.:1.)*(t*1.7);vec2 u=vec2(cos(a),sin(a));
-      mv.xy+=mat2(u.x,u.y,-u.y,u.x)*position.xy*s;q=position.xy;
+      vec4 mv=viewMatrix*vec4(p,1.);float s=A.w*(2.3+8.8*t),a=B.z+(B.z>3.14?-1.:1.)*(t*1.7);vec2 u=vec2(cos(a),sin(a));q=cut(position,B.w);
+      mv.xy+=mat2(u.x,u.y,-u.y,u.x)*q*s;
       vec2 l=normalize((mat3(viewMatrix)*vec3(-.78,.9,.62)).xy+vec2(0.,.3));
       way=vec4(dot(l,u),dot(l,vec2(-u.y,u.x)),-u.y,-u.x);                                   // to the sun, and down to the fire
       say=vec4(t,B.w,min(1.,t*14.)*(1.-smoothstep(.55,1.,t))*(1.-smoothstep(fogRange.x,fogRange.y,-mv.z)),0.);
@@ -119,14 +115,15 @@ export function bombs(scene, time, vents, title) {
       ...over,
       uniforms: { boil: { value: noise() }, clock: time, fogRange: range(scene) },
       vertexShader: `
-    attribute vec4 A,B;attribute float C;uniform float clock;uniform vec2 fogRange;varying vec2 q;flat varying vec4 say;
+    attribute vec4 A,B;attribute float C;uniform float clock;uniform vec2 fogRange;varying vec2 q;flat varying vec4 say;${CUT}
     void main(){
+      vec2 e=cut(position,-1.);
       float t=fract(B.w+C*clock);vec3 way=vec3(B.x,B.y*(4.-8.*t),B.z);
       vec4 mv=viewMatrix*vec4(A.xyz+vec3(B.x*t,B.y*4.*t*(1.-t),B.z*t),1.);
       vec2 d=(mat3(viewMatrix)*way).xy;float l=length(d);d/=max(l,.001);
       float tail=A.w*3.+l*min(.16,t),wide=A.w*2.6;                                       // the trail is what it flew in the last moments
-      q=vec2(position.x*2.6,(.5-position.y)*(tail+A.w*2.6)/A.w-1.3);say=vec4(t,B.w,(1.-smoothstep(fogRange.x,fogRange.y,-mv.z))*smoothstep(0.,.02,t)*(1.-smoothstep(.9,1.,t)),tail/A.w);
-      mv.xy+=vec2(d.y,-d.x)*position.x*wide+d*((position.y-.5)*(tail+A.w*2.6)+A.w*1.3);
+      q=vec2(e.x*2.6,(.5-e.y)*(tail+A.w*2.6)/A.w-1.3);say=vec4(t,B.w,(1.-smoothstep(fogRange.x,fogRange.y,-mv.z))*smoothstep(0.,.02,t)*(1.-smoothstep(.9,1.,t)),tail/A.w);
+      mv.xy+=vec2(d.y,-d.x)*e.x*wide+d*((e.y-.5)*(tail+A.w*2.6)+A.w*1.3);
       gl_Position=projectionMatrix*mv;
     }`,
       fragmentShader: `

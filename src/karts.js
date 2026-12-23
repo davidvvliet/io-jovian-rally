@@ -2,7 +2,6 @@
 //   KARTS[k]       name, number, colour, usual driver, a line of character, and tune: multipliers near 1 for physics.js
 //   player()       the kart you drive. choose(k) sets it, main.js keeps it in prefs.kart
 //   kartOf(i)      the kart rival i drives: their own, except that whoever owns the one you took drives Kestrel
-//   meet(k)        a duel: from now on rival 0 is DRIVERS[k]. meet(-1) is the usual field
 import { DRIVERS } from './rivals.js'
 
 // top: speed. accel: thrust. grip: how much of it the tyres keep in a bend. turn: how quickly the nose comes round.
@@ -144,9 +143,4 @@ KARTS.forEach((k, i) => {
 let mine = 0
 export const player = () => mine
 export const choose = (k) => (mine = KARTS[k] ? +k : 0)
-let guest = -1
-export const meet = (k) => (guest = k)
-export const kartOf = (i, pick = mine) => {
-  if (guest >= 0) i = guest
-  return i + 1 === pick ? 0 : i + 1
-}
+export const kartOf = (i, pick = mine) => (i + 1 === pick ? 0 : i + 1)

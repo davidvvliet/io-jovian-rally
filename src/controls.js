@@ -95,6 +95,14 @@ export const cap = (code) =>
   ARROWS[code] ? icon(ARROWS[code]) : word(code).replace(/[&<>]/g, (c) => '&#' + c.charCodeAt(0) + ';')
 // Short pulses. They expire on their own, even when a pad disconnects or the tab loses focus
 const pulses = {
+  boost: [260, 0.85, 0.75],
+  tone: [60, 0.12, 0.42],
+  launch: [320, 0.9, 0.6],
+  crash: [210, 1, 0.7],
+  bump: [90, 0.55, 0.45],
+  land: [120, 0.6, 0.25],
+  link: [70, 0.2, 0.5],
+  lap: [140, 0.2, 0.3],
   erupt: [320, 0.54, 0.16],
   leap: [115, 0.19, 0.42],
   bomb: [175, 0.44, 0.67],
@@ -115,6 +123,9 @@ const pulses = {
   ride: [220, 0.5, 0.4],
   tow: [120, 0.4, 0.2],
   cut: [90, 0.1, 0.6],
+  vent: [190, 0.6, 0.15],
+  field: [280, 0.1, 0.45],
+  well: [420, 0.5, 0.1],
   sling: [200, 0.25, 0.5],
   burn: [420, 0.6, 0.35],
   mark: [130, 0.05, 0.55],
@@ -372,11 +383,43 @@ export class Controls {
     }
     this.tilt = tilt
   }
-  pulse(cue) {
+  // What goes on under the wheels, a little at a time and only while nothing bigger speaks. Two motors, 0..1
+  hum(strong, weak) {
+    const now = performance.now(),
+      motor = this.pad?.vibrationActuator
+    if (
+      strong + weak < 0.03 ||
+      now < (this.quiet || 0) ||
+      !motor?.playEffect ||
+      this.prefs.controls?.rumble === false ||
+      reducedMotion.matches
+    )
+      return
+    this.quiet = now + 75
+    try {
+      motor
+        .playEffect('dual-rumble', {
+          duration: 110,
+          strongMagnitude: clamp(strong),
+          weakMagnitude: clamp(weak),
+        })
+        ?.catch(() => {})
+    } catch {}
+  }
+  pulse(cue, strength = 1) {
     const p = pulses[cue],
       motor = this.pad?.vibrationActuator
     if (!p || this.prefs.controls?.rumble === false || reducedMotion.matches) return
-    const [duration, strongMagnitude, weakMagnitude] = p
+    const k =
+      cue === 'crash' || cue === 'bump'
+        ? 0.35 + 0.65 * clamp(strength)
+        : cue === 'tone' && strength > 1
+          ? 1.8
+          : 1
+    const duration = p[0],
+      strongMagnitude = clamp(p[1] * k),
+      weakMagnitude = clamp(p[2] * k)
+    this.quiet = performance.now() + duration
     try {
       if (motor?.playEffect)
         motor.playEffect('dual-rumble', { duration, strongMagnitude, weakMagnitude })?.catch(() => {})

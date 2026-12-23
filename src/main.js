@@ -14,6 +14,9 @@ import {
 } from './course.js'
 import { bonusData } from './bonus.js'
 import { View } from './view.js'
+import { Motion, board } from './motion.js'
+import { fact, browse, after as aside } from './arrive.js'
+import { PACE, TRIAL } from './chase.js'
 import { Race } from './physics.js'
 import { Sound } from './audio.js'
 import { Tape, recordVersion } from './ghost.js'
@@ -28,14 +31,12 @@ import { globe, paintGlobes } from './globes.js'
 import { bringOver } from './saves.js'
 import { haunt, warm } from './works.js'
 import { news, wear } from './liveries.js'
-import { earn, medalRow, medalLine, medalCount, present, coin, won as medal } from './medals.js'
+import { earn, medalRow, medalLine, medalCount, present, coin, won as medal, paced } from './medals.js'
 import { Controls, cap } from './controls.js'
 import { Options } from './options.js'
-import { words } from './slot.js'
 import { trim, shut } from './bench.js'
-import { DRIVERS } from './rivals.js'
 import { Learn } from './learn.js'
-import { Career, STOPS, opens, unlocked, slide, tally, meet } from './career.js'
+import { Career, opens, unlocked, slide, tally } from './career.js'
 registerRuns(bonusData)
 const lists = [CIRCUITS, RUNS],
   listOf = (i) => lists.findIndex((l) => l.includes(i)),
@@ -102,6 +103,7 @@ try {
 
 view.graphics.set(prefs.graphics)
 view.looks.set(prefs.look)
+view.chase.set = prefs.camera ?? 1
 let state = 'home',
   mode = 'race',
   id = 0,
@@ -128,6 +130,7 @@ let sel = 0,
 let round = 0,
   garage
 const levels = ['Rookie', 'Sport', 'Pro', 'Expert']
+const pace = () => PACE[mode === 'trial' ? TRIAL : prefs.level] ?? 1 // how fast the clock of the whole race runs. Rules, rivals and ghosts know nothing of it
 const sounds = (k) => {
   sound.unlock()
   sound.fx(k)
@@ -144,6 +147,7 @@ const controls = new Controls({
   tabs: () => ['pick', 'garage', 'help', 'career'].includes(state),
 })
 const learn = new Learn({ prefs, save, controls, touch })
+const motion = new Motion({ view, touch, sound })
 const button = (task, text, attr = '') => '<button data-cmd="' + task + '" ' + attr + '>' + text + '</button>'
 const action = (cmd, svg, text, on = false) =>
   button(cmd, '<span>' + icon(svg) + text + '</span>', 'class="action' + (on ? ' on' : '') + '"')
@@ -166,6 +170,7 @@ function screen(s, html, selected = 0) {
   const list = menu.querySelectorAll('.action')
   if (list.length) list[sel]?.classList.add('on')
   hud.hidden = s !== 'drive'
+  motion.screen(s)
   tools()
 }
 function background(idx = 0, preview = false) {
@@ -183,6 +188,7 @@ function home(from = 'race') {
   if (shown > -2) background(0)
   sound.mode('title')
   sound.warm()
+  motion.warm()
   warmSmoke(() => state === 'home' || (state === 'pick' && id === 0))
   paintGlobes(view.gl, () => state !== 'drive' && state !== 'finish' && state !== 'ending')
   screen(
@@ -197,6 +203,7 @@ function home(from = 'race') {
       '</div></div><div class="footer">' +
       button('advance', key(icon('up')) + key(icon('down')) + ' Navigate', 'class="keys"') +
       button('accept', key('Enter') + ' Select', 'class="keys"') +
+      button('howto', icon('flag') + ' How to drive') +
       button('help', icon('pad') + ' Controls') +
       button('audio', icon('sound') + ' Settings') +
       '</div>',
@@ -232,7 +239,7 @@ const openGarage = (head, back, go) => (
   mode === 'trial' && warm(prefs, id),
   garage.open({ head, go: state === 'pick' && mode === 'trial' ? 'Start trial' : 'Race', back, start: go })
 )
-// What the career may use of the game. play({id} or {cup}, rivals 5 or [k], need, done(result), leave()) runs one stop
+// What the career may use of the game. play({id,laps} or {cup}, need, done(result), leave()) runs one stop
 const career = new Career({
   view,
   touch,
@@ -257,7 +264,7 @@ const career = new Career({
   },
   difficulty: () => difficulty(),
   play(spec) {
-    stage = { ...spec, rivals: Array.isArray(spec.rivals) ? spec.rivals : null }
+    stage = spec
     mode = 'race'
     score = []
     round = 0
@@ -268,9 +275,9 @@ const career = new Career({
 })
 let returnTo
 const options = new Options({ screen, touch, controls, learn, sound: (k) => sounds(k), back })
-function instructions() {
+function instructions(page) {
   returnTo = { s: state, pos: sel }
-  options.open()
+  options.open(page)
 }
 const difficulty = () =>
   '<div class="choice"><span>Difficulty</span>' +
@@ -303,14 +310,17 @@ function championship() {
     })
   )
 }
-// Course select. A bonus run is shut until its duel in the career is won, and says so
+// Course select. A bonus run is shut until its stop of the career is cleared, and says so
+let told = {} // the facts of this visit: looking through the courses must not use them up
 function pick(next = id) {
+  if (state !== 'pick') told = {}
   id = next
   tab = listOf(id)
   if (!tab) suburbWarm() // the houses of Juniper Heights are built in idle moments, before anybody goes there
   const open = unlocked(prefs, id),
     stop = opens(id),
-    time = prefs.records[recordKey()]
+    time = prefs.records[recordKey()] / (mode === 'trial' ? pace() : 1)
+  paced(pace())
   background(id, true)
   const items = lists[tab]
     .map((k) => {
@@ -321,7 +331,7 @@ function pick(next = id) {
           '<span>' +
           title(k) +
           '<small>' +
-          (free ? sub(k) : 'Beat ' + STOPS[opens(k)].name + ' in the career') +
+          (free ? sub(k) : 'Career stop ' + (opens(k) + 1)) +
           '</small></span>' +
           (free ? coin(medal(prefs, k)) : icon('lock')),
         'class="selectable' + (k === id ? ' on' : '') + (free ? '' : ' shut') + '"'
@@ -346,11 +356,9 @@ function pick(next = id) {
       items +
       '</div>' +
       (!open
-        ? '<p class="trialtip">Beat ' +
-          STOPS[stop].name +
-          ' at career stop ' +
+        ? '<p class="trialtip">Finish in the top three at career stop ' +
           (stop + 1) +
-          ' and ' +
+          ', and ' +
           title(id) +
           ' is yours to race.</p>'
         : mode === 'trial'
@@ -374,6 +382,7 @@ function pick(next = id) {
       '</p>' +
       (kitBest(id) ? '<p>With power-ups ' + kitBest(id) + '</p>' : '') +
       medalRow(prefs, id) +
+      ((told[id] ??= browse(prefs, id, save)) && '<p class="fact">' + told[id] + '</p>') +
       '</div>' +
       '<div class="footer">' +
       backBtn() +
@@ -392,21 +401,17 @@ const kitBest = (i) => {
 // kart: whose it is, undefined for the player, else 1 to 5
 function gameEvent(k, label, strength, kart) {
   if (k === 'lap' && race.laps > 1 && race.player.lap === race.laps) sound.finalLap()
-  if (k === 'lap' || k === 'crash' || k === 'diversion' || label === 'Super drift') overlay.note(label, k)
-  const [text, colour] = words(race, k, label, kart)
-  learn.event(k, label, kart)
-  if (text && learn.speaks(k)) overlay.note(text, colour)
+  if (k === 'diversion') overlay.bend()
   const cue =
     k === 'crash' && label === 'Lava bomb' ? 'bomb' : k === 'land' && strength === 2 ? 'touchdown' : k
-  if (!kart) controls.pulse(cue)
+  motion.event(k, label, strength, kart)
+  if (!kart) controls.pulse(cue, strength)
   view.event(k, strength, kart)
-  sound.fx(cue, strength, kart)
+  sound.fx(cue, strength, kart, label)
 }
 function start() {
   shown = -1
   course = view.preview && view.c.id === id ? view.c : new Course(id)
-  const duel = stage?.rivals
-  meet(duel ? duel[0] : -1)
   race = new Race(
     course,
     mode,
@@ -414,8 +419,11 @@ function start() {
     gameEvent,
     __TEST__ ? 932 : Math.floor(Math.random() * 999999),
     KARTS[player()].tune,
-    { kit: mode === 'race' && learn.kit(), ...(duel && { count: 1, drivers: [DRIVERS[duel[0]]] }) }
+    { kit: mode === 'race' && learn.kit(), laps: stage?.laps }
   )
+  race.pace = pace()
+  race.slow = 1
+  paced(race.pace)
   if (__TEST__) window.fakeKit?.(race)
   if (mode === 'trial') {
     race.tape = new Tape(course)
@@ -425,18 +433,25 @@ function start() {
   }
   view.load(course, race)
   touch ? shut() : trim() // the workshop of the small pictures: a phone has few contexts to spare
-  learn.begin(race)
-  overlay = new Hud(race, touch, controls, learn)
-  if (race.rookie && course.road.data?.turns && !prefs.rookieTip) {
-    overlay.rookieTip = true
-    prefs.rookieTip = true
-    save()
-  }
+  overlay = new Hud(race, touch, controls)
+  motion.begin(race)
   count = race.count = 3
   jump = boost = launch = wasGas = item = itemBack = false
   sound.grid(player())
   sound.mode('drive', id)
   screen('drive', '')
+  if (motion.fresh(id) && (!__TEST__ || window.arrive))
+    motion.arrive({
+      id,
+      card: learn.card(),
+      fact: fact(prefs, id, save),
+      detail: grand
+        ? 'Race ' + (round + 1) + ' of ' + grand.courses.length + '  •  ' + levels[prefs.level]
+        : race.laps +
+          (race.laps > 1 ? ' laps' : ' lap') +
+          '  •  ' +
+          (mode === 'trial' ? 'Time trial' : levels[prefs.level]),
+    })
   overlay.update(count)
   view.draw(worldTime, 0)
   acc = 0
@@ -479,11 +494,15 @@ function finish() {
   const r = race,
     trial = mode === 'trial',
     kit = !!race.kit,
-    mine = recordKey(id, kit),
-    pb = prefs.records[mine]
-  const best = !pb || pb > r.time
+    mine = recordKey(id, kit)
+  // A trial is always driven in the same class and keeps the time of its ghost. A race keeps real seconds
+  const own = r.laps === laps(id),
+    clock = r.time / r.pace,
+    kept = own ? prefs.records[mine] : 0,
+    pb = trial ? kept / r.pace : kept,
+    best = own && (!kept || pb > clock)
   if (best) {
-    prefs.records[mine] = r.time
+    prefs.records[mine] = trial ? r.time : clock
     if (race.tape) {
       race.tape.save()
       ;(prefs.tapes ??= {})[id] = player()
@@ -492,10 +511,11 @@ function finish() {
   tally(prefs, r, player())
   learn.end()
   const first = !medalCount(prefs),
-    got = earn(prefs, id, r.time, r.rookie, kit)
+    got = own ? earn(prefs, id, r.time, r.rookie, kit) : 0
   save()
   new Finale(view, r)
   screen('finish', view.shot.card)
+  motion.finish(r, { time: r.time / (r.pace || 1), trial })
   after = () => {
     sound.mode('pause')
     // Run the remaining competitors to the flag without rendering. That makes
@@ -513,8 +533,10 @@ function finish() {
           s = { name, pt: 0, time: 0 }
           score.push(s)
         }
-        s.pt += points[i]
-        s.time += driver.time || r.time + (r.laps * r.course.len - driver.s) / Math.max(1, driver.s / r.time)
+        s.pt += s.got = points[i]
+        s.time +=
+          (driver.time || r.time + (r.laps * r.course.len - driver.s) / Math.max(1, driver.s / r.time)) /
+          r.pace
       })
       score.sort((a, b) => b.pt - a.pt || a.time - b.time)
       cupPlace = score.findIndex((q) => q.name === 'You') + 1
@@ -535,7 +557,9 @@ function finish() {
         .join('')
       total = '<div class="head">Cup standings</div>'
     } else if (trial)
-      rows = r.times.map((v, i) => '<div><span>Lap ' + (i + 1) + '</span>' + format(v) + '</div>').join('')
+      rows = r.times
+        .map((v, i) => '<div><span>Lap ' + (i + 1) + '</span>' + format(v / r.pace) + '</div>')
+        .join('')
     else
       rows = r.cpu
         .order()
@@ -548,7 +572,7 @@ function finish() {
             ' &nbsp; ' +
             (v === r.cpu.me ? 'You' : v.name) +
             '</span>' +
-            (v === r.cpu.me ? format(r.time) : v.finished ? format(v.time) : 'Racing') +
+            (v === r.cpu.me ? format(clock) : v.finished ? format(v.time / r.pace) : 'Racing') +
             '</div>'
         )
         .join('')
@@ -558,7 +582,7 @@ function finish() {
     if (stage && last)
       stage.result = {
         place: grand ? cupPlace : r.place,
-        time: grand ? score.find((s) => s.name === 'You').time : r.time,
+        time: grand ? score.find((s) => s.name === 'You').time : clock,
         won,
         points: grand ? score.find((s) => s.name === 'You').pt : 0,
         race: r,
@@ -583,7 +607,7 @@ function finish() {
         ? action('sport', 'flag', (stage ? 'Continue' : grand ? 'New cup' : 'Race again') + ' on Sport')
         : '' // won on Rookie: time for the next level
     const overall = grand && round === 3 ? score.find((s) => s.name === 'You') : null
-    const time = overall ? overall.time : r.time
+    const time = overall ? overall.time : clock
     const caption = overall
       ? 'Cup time'
       : trial
@@ -601,6 +625,18 @@ function finish() {
               : 'Race PB ' + format(pb)
     const unlocked = news(prefs)
     save()
+    motion.next = board(r, {
+      grand,
+      round,
+      score,
+      id,
+      level: levels[prefs.level],
+      time,
+      caption,
+      best: /^New/.test(caption),
+    })
+    const [lead, words] = aside(prefs, id, save, kit),
+      told = words && '<p class="fact">' + (lead && '<b>' + lead + '</b>') + words + '</p>'
     const show = () =>
       screen(
         'results',
@@ -616,8 +652,9 @@ function finish() {
             '</h2><span class="head">' +
             caption +
             '</span></div>' +
-            (overall ? '' : medalLine(prefs, id, r.time, got, r.rookie, kit)) +
+            (overall || !own ? '' : medalLine(prefs, id, r.time, got, r.rookie, kit)) +
             unlocked +
+            told +
             total +
             '<div class="table">' +
             rows +
@@ -643,7 +680,7 @@ function finish() {
       after = show
     }
     if (!got) return rest()
-    const award = (view.shot = present(view, course, got, first, r.time, (k) => sound.fx(k)))
+    const award = (view.shot = present(view, course, got, first, clock, (k) => sound.fx(k)))
     screen('finish', award.card)
     after = () => {
       award.end()
@@ -774,6 +811,7 @@ function command(k) {
     else if (state === 'pick') pick()
   }
   if (k === 'help') instructions()
+  if (k === 'howto') instructions(2)
   if (k === 'audio') {
     returnTo = { s: state, pos: sel }
     screen(
@@ -864,11 +902,12 @@ function command(k) {
 // One press of an action while driving, from a key, a button or a thumb
 function act(name) {
   if (name === 'ghost' && race.tape?.best) {
-    overlay.note(race.tape.turn())
+    race.tape.turn()
     save()
     view.summon()
   }
   if (name === 'reset' && count <= 0) race.reset()
+  motion.hurry()
   if (count) return
   if (name === 'hop') jump = true
   if (name === 'boost') boost = true
@@ -881,7 +920,12 @@ function press(code) {
   if (state === 'finish') return view.shot.skip()
   if (career.press(code) || options.press(code) || garage.press(code)) return
   if (code === 'Escape' || code === 'KeyP') return command('back')
-  if (state === 'drive') return
+  if (code === 'KeyC' && state === 'drive') {
+    view.chase.next()
+    prefs.camera = view.chase.set
+    return save()
+  }
+  if (state === 'drive') return motion.hurry()
   if (code === 'Enter' || code === 'Space') command('accept')
   if (code === 'Tab' && state === 'pick') command('nextTab')
   if (code === 'KeyH' && state === 'home') command('help')
@@ -915,6 +959,7 @@ function fire(back) {
 document.addEventListener('pointerdown', (e) => {
   sound.unlock()
   if (state !== 'drive') return
+  motion.hurry()
   if (e.target.closest('#slot')) {
     e.preventDefault()
     shot = { id: e.pointerId, x: e.clientX, y: e.clientY }
@@ -976,6 +1021,12 @@ document.addEventListener('visibilitychange', () => {
 function step() {
   const hands = controls.read(),
     gas = !!hands.gas
+  if (motion.lead) {
+    if (gas && motion.stood > (wasGas ? 2.5 : 0.3)) motion.hurry()
+    wasGas = gas
+    jump = boost = launch = item = itemBack = false
+    return motion.approach(STEP)
+  }
   if (count > 0) {
     if (!gas) launch = false
     else if (!wasGas && count <= 1 + 1e-6 && race.time === 0) launch = true
@@ -985,7 +1036,8 @@ function step() {
     count = Math.max(0, count - STEP)
     if (count < 0.00001) count = 0
     race.count = count
-    if (Math.ceil(count) !== Math.ceil(t)) sound.fx(count ? 'select' : 'start')
+    if (Math.ceil(count) !== Math.ceil(t)) motion.beat(Math.ceil(count))
+    if (Math.ceil(count) !== Math.ceil(t)) sound.fx(count ? 'count' : 'go', Math.ceil(count))
     jump = item = false
     return
   }
@@ -994,6 +1046,7 @@ function step() {
     gas: hands.gas || hands.assist,
     brake: hands.brake,
     boost,
+    burn: controls.is('boost') || controls.button('boost'),
     launch,
     steer: hands.steer,
     drift: hands.drift,
@@ -1002,14 +1055,13 @@ function step() {
     back: hands.back || itemBack,
   })
   slide(race)
-  learn.step(hands.back || itemBack)
   race.tape?.record(race.player)
   view.step()
   jump = boost = launch = item = itemBack = false
   if (race.done) finish()
 }
 function coast(dt) {
-  view.shot?.update(dt)
+  view.shot?.update(motion.held ? 0 : dt)
   if (state === 'finish' && view.shot.done) {
     const run = after
     after = null
@@ -1017,15 +1069,34 @@ function coast(dt) {
   }
 }
 function render(dt) {
-  const live = state === 'drive'
+  const live = state === 'drive',
+    wall = dt
+  if (motion.held) dt = 0
   // Reserve the last half-second before launch for the race itself.
   if (grand && ((live && count < 2.85 && count > 0.55) || (state === 'results' && round < 3)))
     preparePodium(view)
   if (live || view.shot || !view.race) {
     worldTime += dt
-    view.draw(worldTime, dt, live && (controls.is('back') || controls.button('back')))
+    view.show(
+      worldTime,
+      dt,
+      live && (controls.is('back') || controls.button('back')),
+      live && !frozen ? acc / STEP : 1
+    )
   }
   if (live) overlay.update(count, !!controls.pad)
+  motion.frame(wall, live, count > 0 ? Math.max(0, count - acc) : 0, live ? overlay.arrow : 0)
+  if (live && !count) {
+    const p = race.player,
+      b = view.chase.buzz
+    controls.hum(
+      0.55 * b + (p.boost > 0 ? 0.16 : 0),
+      0.45 * b +
+        (p.drift ? 0.1 + 0.22 * clamp(p.charge) : 0) +
+        (p.boost > 0 ? 0.3 : 0) +
+        0.05 * view.chase.at.flow
+    )
+  }
   if (live || state === 'finish') {
     const p = race.player
     const rumble = live && !count ? (view.blast?.rumble ?? view.fracture?.rumble) : 0
@@ -1049,7 +1120,9 @@ function frame(now) {
   if (state === 'career' || state === 'ending') career.frame?.(dt)
   if (state === 'drive') {
     if (count < 2.85) view.sample(dt)
-    acc += dt
+    const run = dt * (count > 0 ? 1 : race.pace * view.chase.breathe())
+    acc += run
+    if (!count) acc += view.chase.creep(run, acc % STEP)
     while (acc >= STEP && state === 'drive') {
       step()
       acc -= STEP
@@ -1089,6 +1162,7 @@ if (__TEST__) {
     get hud() {
       return overlay?.slot
     },
+    motion,
     controls,
     options,
     learn,

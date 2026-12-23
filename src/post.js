@@ -5,7 +5,7 @@
 //   post.draw({glow:1,rush:0})                     after gl.render(scene,cam)
 //   post.on=false                                  skips everything
 import * as T from 'three'
-import { HEAT, BEAT, noise } from './effects.js'
+import { HEAT, PRESS, BEAT, noise } from './effects.js'
 // What the last step makes of colour c and light b around it: glow on top, and colour a little fuller. No dark corners, no brown veil
 export const GRADE =
   'vec3 grade(vec3 c,vec3 b){c=1.-(1.-c)*(1.-min(b,vec3(.9)));float l=dot(c,vec3(.3,.59,.11));return clamp(mix(vec3(l),c,1.14),0.,1.);}vec3 haze(sampler2D near,sampler2D wide,vec2 v,float glow){return (texture2D(near,v).rgb*.95+texture2D(wide,v).rgb*1.1)*glow;}'
@@ -57,14 +57,19 @@ export class Post {
         glow: { value: 1 },
         rush: { value: 0 },
         heat: HEAT,
+        press: PRESS,
         boil: { value: noise() },
         time: BEAT,
       },
       `
       uniform sampler2D near,wide;uniform float glow,rush;${GRADE}
-      uniform sampler2D boil;uniform vec4 heat;uniform float time;
+      uniform sampler2D boil;uniform vec4 heat,press;uniform float time;
       void main(){
-        vec2 at=v;
+        vec2 at=v;float ring=0.;
+        if(press.w>.01){                                                                     // pressed air: it bends what lies behind it, and its edge catches the light
+          vec2 s=vec2(textureSize(map,0)),h=(v-press.xy)*vec2(s.x/s.y,1.);float l=length(h),e=(l-press.z)/(.010+press.z*.085);
+          if(abs(e)<2.6){ring=exp(-e*e)*press.w*(.40+1.15*texture2D(boil,h/max(l,.001)*.31+press.z*.4).r);at+=h/max(l,.001)*vec2(s.y/s.x,1.)*e*ring*.055;ring*=e>0.?1.:1.+1.5*e;}                       // light on the edge in front, a shade behind it, and nowhere quite the same
+        }
         if(heat.w*rush>.01){                                                                 // hot air behind the player's flames
           vec2 s=vec2(textureSize(map,0)),h=(v-heat.xy)*vec2(s.x/s.y,1.)/heat.z;float k=exp(-dot(h,h)*1.1)*heat.w;
           if(k>.03)at+=(texture2D(boil,h*vec2(.55,.28)-vec2(0.,time*1.9)).rg-.5)*vec2(s.y/s.x,1.)*heat.z*k*.075;
@@ -72,10 +77,10 @@ export class Post {
         #define v at
         vec2 d=v-vec2(.5,.6);float r=length(d*vec2(1.,.8));
         vec3 c=texture2D(map,v).rgb;
-        float k=rush*smoothstep(.42,.86,r);                    // the road ahead stays sharp
+        float k=0.;                    // the road ahead stays sharp
         if(k>.004){float j=fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))));vec3 s=c;
           for(int i=0;i<6;i++)s+=texture2D(map,v-d*k*.085*(float(i)+j)/6.).rgb;c=s/7.;}
-        c=grade(c,haze(near,wide,v,glow));
+        c=grade(c,haze(near,wide,v,glow));c=c*(1.+.38*ring)+vec3(.62,.80,1.)*max(ring,0.)*.07;
         gl_FragColor=vec4(c,1.);}`
     )
     this.rt = [0, 1, 2, 3, 4].map(target)

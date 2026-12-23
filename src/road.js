@@ -13,7 +13,6 @@ import {
   rocket,
   robot,
   depot,
-  powerCell,
   slipGate,
   jumpRamp,
   boostPad,
@@ -194,26 +193,16 @@ function roadObjects(scene, c, b) {
     }
   // The gate sits between the kart and its chase camera for several frames
   // after a jump. Share one mesh, with independent fades for each gate.
-  const sample = part(null, powerCell),
-    gate = part(null, slipGate)
+  const gate = part(null, slipGate)
   const pickups = c.items.map((o) => {
     const p = c.at(o.s, o.x)
-    if (o.ring) {
-      const m = gate.clone()
-      m.material = gate.material.clone()
-      m.material.transparent = true
-      m.material.forceSinglePass = true
-      m.position.set(p.x, p.y + 3.57, p.z)
-      m.rotation.y = -p.a
-      scene.add(m)
-      return m
-    }
-    const m = sample.clone()
-    m.scale.setScalar(0.85)
-    m.rotation.z = 0.195
-    m.userData.h = p.y + 1.15
+    const m = gate.clone()
+    m.material = gate.material.clone()
+    m.material.transparent = true
+    m.material.forceSinglePass = true
+    m.position.set(p.x, p.y + 3.57, p.z)
+    m.rotation.y = -p.a
     scene.add(m)
-    m.position.set(p.x, p.y + 1.28, p.z)
     return m
   })
   return (t, race, reverse = false) => {
@@ -236,19 +225,10 @@ function roadObjects(scene, c, b) {
         m.visible = false
         return
       }
-      if (c.items[i].ring) {
-        const d = race ? race.player.s - c.items[i].s : 0
-        const passed = (d - Math.round(d / c.len) * c.len) * (reverse ? -1 : 1)
-        m.material.opacity = passed > 0 && passed < 18 ? clamp(1 - passed / 5) : 1
-        m.visible = m.material.opacity > 0
-        return
-      }
-      m.visible =
-        !race ||
-        (race.cooldowns[i] <= race.time &&
-          c.dx(race.player.x - m.position.x) ** 2 + (race.player.z - m.position.z) ** 2 < 132 ** 2)
-      m.position.y = m.userData.h + Math.sin(t * 3 + i) * 0.177
-      m.rotation.y = t * 2.5 + i
+      const d = race ? race.player.s - c.items[i].s : 0
+      const passed = (d - Math.round(d / c.len) * c.len) * (reverse ? -1 : 1)
+      m.material.opacity = passed > 0 && passed < 18 ? clamp(1 - passed / 5) : 1
+      m.visible = m.material.opacity > 0
     })
   }
 }

@@ -44,164 +44,153 @@ vec3 tone(vec3 c){c=max(c,0.);c=c/(1.+c*.28);return pow(c*1.02,vec3(1./1.95));}
 `
 // ---- the seven power-ups. Each lives in a ball of radius .97 around the origin
 const ITEMS = `
+// The seven power-ups for the slot, out of space. Each lives in a ball of radius .97 around the origin. The same names as before, the same way to use them:
+//   float item(vec3 p,int k)   distance to the solid parts; sets mat, adds light to glow          vec4 seen(vec3 o,vec3 v,int k)   colour and cover along one ray
+// mat: 11 rock that burns, 12 broken road, 13 a small planet, 14 nothing at all, 15 the bell of an engine, 16 a cloud, 17 red-hot rim
 float mat;vec3 glow;
-// A tungsten needle from a mass driver, the same as in the world (kitview): shares of its length from nose to tail, 1.35 times as thick here
-vec3 dart(vec3 p){p.xy=rot(-.74)*p.xy;p.yz=rot(.60)*p.yz;return p;}
-float slug(vec3 p){
-  p=dart(p);p.xz=rot(time*1.6)*p.xz;
-  const float L=1.62;float a=.5-p.y/L;vec2 q=p.xz/(L*1.35);float r=length(q),u=clamp(a/.38,0.,1.);
-  float R=.0035+.0345*pow(sin(u*PI*.5),.9)-.002*clamp((a-.88)/.12,0.,1.);
-  R-=.004*(smoothstep(.011,.006,abs(a-.4375))+smoothstep(.010,.005,abs(a-.706)));                 // two dark grooves
-  float body=max(r-R,max(-a,a-1.));
-  vec2 f=vec2(max(abs(q.x),abs(q.y)),min(abs(q.x),abs(q.y)));         // two sets of four shoes that ran in the rails
-  float shoe=max(max(f.y-.019,f.x-.057),abs(abs(a-.5725)-.065)-.0385+max(0.,f.x-.034)*.55);
-  vec2 g=rot(PI*.25)*q;g=vec2(max(abs(g.x),abs(g.y)),min(abs(g.x),abs(g.y)));                    // four long fins between them
-  float fin=max(max(g.y-.0068,g.x-.098),max((g.x-.036-(a-.70)*.27)*.96,a-.985-(g.x-.034)*.39));
-  mat=6.;float d=body;
-  if(shoe<d){d=shoe;mat=f.x>.052?2.:10.;}if(fin<d){d=fin;mat=10.;}
-  float cup=max(r-.029,abs(a-1.)-.03);if(-cup>d){d=-cup;mat=3.;}
-  return d*L*.80;
-}
-float vent(vec3 p){
-  p.y+=.36;p.yz=rot(.46)*p.yz;
-  float r=length(p.xz),a=atan(p.z,p.x),n=noise(p.xz*7.+3.)*.05+noise(p.xz*17.)*.018;
-  float crack=1.;
-  for(int i=0;i<5;i++){float t=float(i)*1.2566+.35*sin(r*9.+float(i)*2.1),w=abs(sin(a-t))*r+(cos(a-t)<0.?1.:0.);crack=min(crack,w+.02*r);}
-  crack=min(crack,r-.10);
-  float R=.56+.035*sin(a*7.+1.)+.02*sin(a*13.);
-  float lift=.07*smoothstep(.40,.14,r);
-  float slab=max(r-R,abs(p.y)-.085-n-lift);
-  float gap=(.045-.05*r)-crack;
-  mat=4.;
-  if(gap>-.004&&p.y>-.02)mat=5.;
-  return max(slab,gap-(p.y>-.03?0.:9.))*.55;
-}
-float field(vec3 p){
-  p.xy=rot(.30)*p.xy;p*=.90;
-  float ball=length(p)-.185,band=max(abs(length(p.xz)-.19)-.018,abs(p.y)-.045);
-  float pole=min(cyl(p-vec3(0,.20,0),.035,.085,.012),cyl(p+vec3(0,.20,0),.035,.085,.012));
-  mat=1.;float d=ball;if(band<d){d=band;mat=2.;}if(pole<d){d=pole;mat=6.;}
-  // lines of force: r = L sin^2, seen as light and not as a surface
-  float r=length(p)+1e-4,s=max(.02,1.-(p.y*p.y)/(r*r)),L=r/s,f=atan(p.z,p.x)+time*.55;
-  float w=abs(sin(f*4.))*r*sqrt(s)*.25;
-  float l=min(abs(L-.60),abs(L-.38)*1.2)*s;
-  float line=exp(-pow(length(vec2(l,w))/.014,2.))*smoothstep(.21,.27,r);
-  glow+=vec3(.20,.62,1.)*line*(1.05+.6*sin(time*4.4-p.y*13.));
-  return d*.9;
-}
-float hook(vec3 p){
-  p.xy=rot(.62)*p.xy;p.y-=.02;p.xz=rot(time*.8)*p.xz;
-  float shank=cyl(p-vec3(0,.06,0),.20,.062,.015),collar=cyl(p-vec3(0,.27,0),.045,.115,.02),hub=cyl(p+vec3(0,.14,0),.07,.12,.03);
-  float eye=length(vec2(length(p.xy-vec2(0,.385))-.072,p.z))-.026;
-  float a=atan(p.z,p.x),k=PI*2./4.;a=mod(a+k*.5,k)-k*.5;
-  float r=length(p.xz);vec3 q=vec3(r*cos(a),p.y,r*sin(a));
-  // each arm: out and up from the hub, then a flat barbed tip
-  vec2 c=q.xy-vec2(.245,-.16);
-  float arc=abs(length(c)-.225);
-  float arm=(c.y<.0||c.x>.1&&c.y<.12)?length(vec2(arc,q.z))-.040:9.;
-  float tip=length(max(abs(rot(-.30)*(q.xy-vec2(.445,-.03)))-vec2(.018,.085),0.));tip=length(vec2(tip,max(0.,abs(q.z)-.028)))-.018;
-  float barb=length(max(abs(rot(.75)*(q.xy-vec2(.405,.035)))-vec2(.014,.05),0.));barb=length(vec2(barb,max(0.,abs(q.z)-.02)))-.012;
-  mat=1.;float d=smin(shank,hub,.03);
-  float claw=min(arm,min(tip,barb));if(claw<d){d=claw;mat=6.;}
-  if(collar<d){d=collar;mat=2.;}
-  if(eye<d){d=eye;mat=1.;}
-  // the cable: three twisted strands, running up and out of the porthole
-  float t=p.y*26.,rope=9.;
-  for(int i=0;i<3;i++){float b=t+float(i)*2.094;rope=min(rope,length(p.xz-.026*vec2(cos(b),sin(b)))-.026);}
-  rope=max(rope,.43-p.y);if(rope<d){d=rope;mat=7.;}
-  return d*.62;
-}
-float well(vec3 p){
-  p.yz=rot(.82)*p.yz;p.xy=rot(.16)*p.xy;
-  float r=length(p.xz),sink=-.30*exp(-r*5.5),a=atan(p.z,p.x);
-  // dust on its way in: arms that wind tighter towards the middle
-  float arm=.5+.499*cos(a*2.+7.5*log(r+.05)+time*3.4),grain=noise(vec2(cos(a),sin(a))*5.+vec2(18.*log(r+.06)+time*4.,r*16.));
-  float dens=exp(-pow((p.y-sink)/(.030+.045*r),2.))*smoothstep(.66,.46,r)*smoothstep(.03,.10,r);
-  vec3 c=mix(vec3(.75,.92,1.35),mix(vec3(1.25,.72,.26),vec3(.62,.30,.14),smoothstep(.20,.60,r)),smoothstep(.06,.27,r));
-  glow+=c*dens*(.10+1.15*pow(arm,2.6))*(.35+1.1*grain)*.34;
-  vec3 m=p-vec3(0,-.23,0);
-  glow+=vec3(.85,.97,1.3)*exp(-length(m)*17.)*.62;
-  // a few lumps of rock caught in the turn
-  float d=9.;for(int i=0;i<4;i++){float f=mod(float(i),2.),R=.27+.21*f,t=-time*1.7+f*1.2+(i>1?PI:0.);
-    vec3 q=p-vec3(R*cos(t),-.30*exp(-R*5.5)+.03,R*sin(t));d=min(d,length(q*vec3(1.,1.25,1.))-.032-.016*f+.008*sin(q.x*60.)*sin(q.y*70.+f));}
-  mat=4.;return d*.6;
-}
-float burn(vec3 p){
-  p.xy=rot(-.80)*p.xy;p.y-=.20;
-  float r=length(p.xz),y=p.y;                                        // the bell opens downwards
-  float R=.105+.155*pow(clamp((.17-y)/.36,0.,1.),.62);
-  float bell=max(abs(r-R)-.016,max(y-.17,-y-.19));
-  float lip=torus(p+vec3(0,.19,0),R,.021),neck=cyl(p-vec3(0,.23,0),.075,.135,.02),pipe=length(vec2(r-.155,p.y-.19))-.027;
-  float rib=max(abs(r-R-.015)-.012,abs(mod(y+.02,.085)-.0425)-.007);rib=max(rib,max(y-.13,-y-.16));
-  mat=8.;float d=bell;if(lip<d){d=lip;mat=8.;}if(rib<d){d=rib;mat=1.;}if(neck<d){d=neck;mat=6.;}if(pipe<d){d=pipe;mat=2.;}
-  float z=-y-.12;                                                    // the flame with its shock diamonds
-  if(z>0.){float w=.165*(1.-.55*z/.72)*(1.+.06*sin(time*34.9+z*30.)),k=exp(-pow(r/w,2.)*2.2)*smoothstep(.80,.25,z);
-    float dia=pow(.5+.499*cos(z*34.-1.1*sin(time*6.98)),3.)*exp(-pow(r/(w*.45),2.));
-    glow+=(vec3(.13,.36,1.25)*k+vec3(.9,1.1,1.35)*(dia*.8+exp(-pow(r/(w*.40),2.))*.45)*smoothstep(.62,.0,z))*.26;}
-  return d*.75;
-}
-vec2 bolt(float i){return i<.5?vec2(.13,.66):i<1.5?vec2(-.07,.33):i<2.5?vec2(.085,.22):i<3.5?vec2(-.09,-.05):i<4.5?vec2(.045,-.13):vec2(0.,-.34);}
-float storm(vec3 p){
-  vec3 q=p;q.y+=.36;q.yz=rot(.46)*q.yz;
-  float r=length(q.xz),a=atan(q.z,q.x);
-  float slab=max(r-.56-.02*sin(a*9.),abs(q.y)-.045);
-  float ring=torus(q-vec3(0,.05,0),.41,.028);
-  mat=9.;float d=slab;if(ring<d){d=ring;mat=5.;}
-  float seg=step(.35,fract(a*6./(2.*PI)+time*1.3));
-  glow+=vec3(1.3,.42,.08)*exp(-max(0.,torus(q-vec3(0,.05,0),.41,.02))*34.)*(.10+.10*seg);
-  float beat=.72+.28*step(.35,fract(time*1.3))+.5*exp(-fract(time*1.3)*9.);
-  for(int i=0;i<5;i++){
-    vec3 A=vec3(bolt(float(i)),0.),B=vec3(bolt(float(i)+1.),0.);
-    float t=max(0.,capsule(p,A,B,.028-.003*float(i)));
-    glow+=(vec3(1.2,1.3,1.4)*exp(-t*70.)*.75+vec3(.22,.45,1.2)*exp(-t*15.)*.075)*beat;}
+float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);float a=dot(i,vec3(1.,57.,113.));
+  #define h1(x) fract(sin(x)*43758.5453)
+  return mix(mix(mix(h1(a),h1(a+1.),f.x),mix(h1(a+57.),h1(a+58.),f.x),f.y),mix(mix(h1(a+113.),h1(a+114.),f.x),mix(h1(a+170.),h1(a+171.),f.x),f.y),f.z);}
+float line_(float d,float w){return exp(-d*d/(w*w));}
+// 1 Meteor: it comes toward us, down to the left, and burns up the other way
+const vec3 FALL=vec3(-.60,-.55,.58);
+vec3 rolled(vec3 p){p-=FALL*.36;p.xy=rot(.5)*p.xy;p.yz=rot(time*3.49066)*p.yz;return p;}
+float meteor(vec3 p){
+  vec3 q=rolled(p);float r=length(q);vec3 n=q/max(r,.001);
+  float d=r-.355-.085*(n3(n*2.3+4.)-.5)-.030*(n3(n*6.5)-.5);
+  for(int i=0;i<5;i++){float f=float(i);vec3 c=normalize(vec3(sin(f*2.4+.4),cos(f*1.7),sin(f*3.9+1.)));float a=length(n-c)-.34-.05*sin(f*5.);d=max(d,-(length(n-c)-.30)*.12+(r-.355)-.0);d+=.030*smoothstep(.34,.10,length(n-c));}
+  mat=11.;
+  vec3 w=p-FALL*.36;float back=-dot(w,normalize(FALL)),side=length(w+normalize(FALL)*back);                      // the fire it drags along, all round it and far behind
+  float u=clamp(back/1.80,-.3,1.),ta=atan(w.z,dot(w,vec3(.68,-.74,0.))),tongue=.5+.5*cos(ta*2.+3.*n3(vec3(back*2.2-time*2.6,1.,2.))),wide=.47*(1.-(.78+.22*tongue)*max(u,0.))*smoothstep(-.42,-.05,back);
+  float t=n3(vec3(w.xy*5.+FALL.xy*time*5.,w.z*5.+time*4.))*.6+n3(w*11.+vec3(time*7.))*.4,k=smoothstep(1.15,.35,side/max(wide,.03)+t*.75-.25)*smoothstep(1.,.62,u+.20*tongue*u)*step(-.35,back);
+  glow+=mix(vec3(1.5,.27,.022),vec3(2.2,1.10,.30),clamp(k*1.4-u*1.0,0.,1.))*k*1.55;
+  glow+=vec3(1.5,.45,.08)*exp(-max(0.,r-.40)*11.)*.05;
   return d*.8;
 }
-float item(vec3 p,int k){
-  if(k==1)return slug(p);if(k==2)return vent(p);if(k==3)return field(p);if(k==4)return hook(p);
-  if(k==5)return well(p);if(k==6)return burn(p);if(k==7)return storm(p);return 9.;
+// 2 Geyser: plates of the road that stand up round a hole, and a column out of it
+float geyser(vec3 p){
+  p.y+=.50;p.yz=rot(.40)*p.yz;float r=length(p.xz),a=atan(p.z,p.x),k=PI*2./7.,id=floor(a/k+.5);a-=id*k;
+  float h=fract(sin(id*12.9)*43758.5);vec3 q=vec3(r*cos(a)-.42,p.y,r*sin(a));q.xy=rot(-.42-.45*h)*q.xy;                                // seven of them, each tilted in its own way
+  float slab=box(q,vec3(.23,.048,.165-.05*q.x),.012)-.008*n3(q*20.);
+  float base=max(r-.60,abs(p.y+.085)-.035);
+  mat=12.;float d=slab;if(base<d){d=base;mat=r<.40?5.:12.;}
+  glow+=vec3(1.5,.42,.05)*exp(-max(0.,r-.16)*11.)*exp(-abs(p.y)*9.)*.18;
+  return d*.62;
 }
-vec3 itemNormal(vec3 p,int k){vec3 g=glow;float m=mat;vec2 e=vec2(.0018,-.0018);
+// 3 Magnetosphere: a planet and its field, pressed flat by the wind of the sun on the left, drawn out into a tail on the right. Few lines, thick, with air between them
+float who;                                                                                 // which strand, or how far from the pole: the colour of what gives light by itself
+float magneto(vec3 p){
+  p.xz=rot(.38*sin(time*2.61799+1.))*p.xz;p.xy=rot(.15)*p.xy;p/=1.+.045*sin(time*2.61799);             // it breathes
+  float bow=length(vec2((p.x+.95-.80*dot(p.yz,p.yz))*.75,p.z))-.024*smoothstep(.62,.30,abs(p.y))+step(.62,abs(p.y))*.3;
+  p.x+=.24;float ball=length(p)-.200;vec3 q=p;q.x*=mix(1.36,.655,smoothstep(-.10,.30,q.x));q.y*=.60;
+  float r=length(q)+1e-4,s=max(.03,1.-q.y*q.y/(r*r)),L=r/s,f=atan(q.z,q.x),w=abs(sin(f*2.))*.5*r*sqrt(s),l=min(abs(L-.76),abs(L-.43)*1.15)*s*1.15;
+  float line=length(vec2(l,w))-.030*smoothstep(.10,.24,length(p)-.10);line=max(line,.215-length(p));
+  mat=13.;float d=ball;if(line<d){d=line;mat=18.;who=clamp(abs(p.y)/(length(p)+.01),0.,1.);}if(bow<d){d=bow;mat=18.;who=-1.;}
+  glow+=vec3(.10,.45,1.3)*exp(-max(line,0.)*26.)*.030;return d*.55;
+}
+// 4 Flux tube: a rope of three strands, taut and twisted, that comes apart at both feet as the lines of a field do
+float flux(vec3 p){
+  p.xy=rot(-.76)*p.xy;float y=p.y,h=abs(y),fray=smoothstep(.46,.93,h),R=.135+.21*fray*fray,t=y*(6.6-1.4*fray)+time*3.49066,d=9.;
+  for(int i=0;i<3;i++){float b=t+float(i)*2.0944,l=length(vec3(p.xz-R*vec2(cos(b),sin(b)),max(0.,h-.92)))-(.050-.030*fray);if(l<d){d=l;who=float(i);}}
+  mat=19.;glow+=(who<.5?vec3(1.5,.62,.10):vec3(.10,.42,1.4))*exp(-max(d,0.)*13.)*.075;return d*.55;
+}
+// 5 Black hole: a ball of nothing. The disc and its bent image are drawn in seen(), from the ray itself
+float hole_(vec3 p){mat=14.;return length(p)-.265;}
+// 6 Solar flare: one loop of fire on the edge of the sun, closed at the top. It breathes and sways. It only tears once it is used (ARCH in kitplasma.js)
+const vec3 SUN=vec3(0.,-1.56,0.);const float SR=1.03;
+float flare_(vec3 p){
+  float up=.94+.07*sin(time*2.99199+1.);
+  float d=length(p-SUN)-SR-.012*n3(p*9.+time*.4);mat=15.;
+  vec3 q=p-vec3(0.,-.66,0.);q.xz=rot(.35*sin(time*2.99199))*q.xz;q.y/=up;float a=atan(q.x/.54,q.y/1.24),l=9.;
+  for(int i=0;i<3;i++){float b=a*.55+.5*sin(time*2.99199)+float(i)*2.0944;vec2 k=.070*vec2(cos(b),sin(b));
+    float g=(length(vec2(q.x/.54,q.y/1.24))-1.)*mix(.54,1.05,smoothstep(.75,.15,abs(a)))-k.x;l=min(l,length(vec2(g,q.z-k.y))-(.046-.010*float(i))*(.75+.5*n3(vec3(a*5.,time*2.5,float(i)*7.))));}
+  if(q.y<-.02)l=9.;
+  if(l<d){d=l;mat=20.;}
+  glow+=vec3(1.5,.42,.05)*exp(-max(l,0.)*13.)*.055+vec3(1.5,.50,.07)*exp(-max(0.,length(p-SUN)-SR)*12.)*.06;return d*.6;
+}
+// 7 Great Red Storm: the spot itself, turning slowly, two arms of cloud torn out of its edge, and the bolt under it
+vec2 bolt(float i){return i<.5?vec2(.02,.16):i<1.5?vec2(-.11,-.10):i<2.5?vec2(.09,-.20):i<3.5?vec2(-.07,-.48):i<4.5?vec2(.07,-.56):vec2(-.03,-.93);}
+vec2 whirl(vec2 p){float r=length(p),a=atan(p.y,p.x);float s=r*27.-a*2.-time*2.61799,n=n3(vec3(p*6.,1.5));return vec2(.5+.5*sin(s+(n-.5)*2.6),n);}
+float cloud_(vec3 p){
+  p.y-=.33;p.yz=rot(-.72)*p.yz;p.xy=rot(.12)*p.xy;p.xz/=vec2(1.12,.90);float r=length(p.xz),a=atan(p.z,p.x);
+  float arm=pow(.5+.5*cos(2.*a+r*7.5-time*2.61799),2.6),edge=.55+.33*arm;                       // where the arms are it reaches far out, between them one sees through
+  vec2 w=whirl(p.xz);float h=.070*sqrt(max(0.,1.-pow(r/edge,2.)))+.026*w.x*smoothstep(edge,.3,r)+.010*w.y;
+  float eye=.10*exp(-r*r*40.);mat=16.;return max(abs(p.y+eye*.6)-h,r-edge)*.42;
+}
+float storm(vec3 p){
+  float d=cloud_(p),t=9.;
+  for(int i=0;i<5;i++)t=min(t,capsule(p,vec3(bolt(float(i)),.02),vec3(bolt(float(i)+1.),.02),.034-.0045*float(i)));
+  if(t<d){d=t;mat=21.;}glow+=vec3(.20,.62,1.35)*exp(-max(t,0.)*17.)*.075*(.6+.4*step(.35,fract(time*.83333)));
+  return d;
+}
+float item(vec3 p,int k){
+  if(k==1)return meteor(p);if(k==2)return geyser(p);if(k==3)return magneto(p);if(k==4)return flux(p);
+  if(k==5)return hole_(p);if(k==6)return flare_(p);if(k==7)return storm(p);return 9.;
+}
+vec3 itemNormal(vec3 p,int k){vec3 g=glow;float m=mat;vec2 e=vec2(.0022,-.0022);
   vec3 n=e.xyy*item(p+e.xyy,k)+e.yyx*item(p+e.yyx,k)+e.yxy*item(p+e.yxy,k)+e.xxx*item(p+e.xxx,k);glow=g;mat=m;return normalize(n);}
+// Gas in the disc of the black hole, at l (in radii of the hole) and angle a. co: 1 where it comes toward us
+vec4 gas(float l,float a,float co){
+  float lg=log(l),s=.5+.5*sin(lg*15.+a*2.+time*3.2),n=n3(vec3(cos(a+lg*2.+time*.9)*4.,sin(a+lg*2.+time*.9)*4.,lg*11.)),band=smoothstep(1.45,1.80,l)*(1.-smoothstep(2.5,3.5,l)),d=clamp(.25+.55*s*n+.55*n,0.,1.)*band,hot=clamp(1.25-(l-1.6)*.62+(n-.5)*.6,0.,1.);
+  return vec4(mix(mix(vec3(.75,.12,.012),vec3(1.7,.62,.08),smoothstep(0.,.5,hot)),vec3(2.3,1.95,1.4),smoothstep(.45,1.,hot))*(.35+1.2*d)*pow(1.+.5*co,2.),1.)*min(1.,d*1.9);
+}
+vec4 abyss(vec2 p){
+  p=rot(.22)*p;float r0=.265,b=1.60,t=.30,px=.03;vec2 q=p/r0;float r=length(q);vec4 o=vec4(0.);
+  if(q.y>0.){float tt=t*t,w=b*b-q.y*q.y-q.x*q.x*tt,L=(-w+sqrt(w*w+4.*tt*q.x*q.x*b*b))/(2.*tt),l=sqrt(max(L,0.));if(l>1.3)o=gas(l,atan(q.y/sqrt(l*l*tt+b*b)*l,q.x),-q.x/l);}
+  float dark=1.-smoothstep(1.02-px,1.02+px,r);o*=1.-dark;o.a=max(o.a,dark);
+  float ring=exp(-pow((r-1.14)/.075,2.));o.rgb+=vec3(2.2,1.75,1.1)*ring*(1.1-.5*q.x/max(r,.1));o.a=max(o.a,ring*.9);
+  o.rgb+=vec3(1.5,.60,.14)*exp(-pow((r-1.40)/.14,2.))*smoothstep(.1,-.6,q.y)*.55;
+  if(q.y<=0.){float l=length(vec2(q.x,q.y/t));if(l>1.3){vec4 g=gas(l,atan(q.y/t,q.x),-q.x/l);o=o*(1.-g.a)+g;}}
+  o.rgb+=vec3(1.2,.45,.10)*exp(-max(0.,r-1.)*1.3)*.20*(1.-dark);return o;
+}
 // Colour and cover of a power-up along one ray
 vec4 seen(vec3 o,vec3 v,int k){
+  vec2 f=o.xy+v.xy*(-o.z/v.z);
+  if(k==5){vec4 h=abyss(f);return vec4(h.rgb,clamp(max(h.a,dot(h.rgb,vec3(.3))),0.,1.));}
   glow=vec3(0.);vec3 light=vec3(0.);bool hit=false;
   float b=dot(o,v),c=dot(o,o)-.95,h=b*b-c;if(h<0.)return vec4(0.);
   h=sqrt(h);float t=-b-h,end=-b+h;vec3 p;
-  for(int i=0;i<84;i++){
-    p=o+v*t;glow=vec3(0.);float d=item(p,k),st=clamp(d,.006,.032);
-    light+=glow*st*24.;
-    if(d<.0012){hit=true;break;}
+  for(int i=0;i<96;i++){
+    p=o+v*t;glow=vec3(0.);float d=item(p,k),st=clamp(d,.005,k==4||k==6?.026:.030);
+    light+=glow*st*(k==1?5.5:k==6?9.:k==4?10.:k==3?12.:24.);
+    if(d<.0014){hit=true;break;}
     t+=st;if(t>end)break;
   }
   vec3 col=vec3(0.);
   if(hit){
-    float m=mat;vec3 n=itemNormal(p,k);
-    float ao=clamp(.35+.65*(item(p+n*.09,k)/.09),0.,1.)*.6+.4;
-    if(m<1.5)col=shade(p,n,v,vec3(.80,.84,.90),1.,.12,ao);
-    else if(m<2.5)col=shade(p,n,v,vec3(1.,.56,.27),1.,.22,ao);                 // copper
-    else if(m<3.5)col=vec3(2.6,1.75,.85);                                      // white-hot
-    else if(m<4.5)col=shade(p,n,v,vec3(.30,.235,.19)*(.6+.8*noise(p.xz*22.)),0.,.9,ao);
-    else if(m<5.5)col=vec3(2.5,.72,.10)*(1.+.25*sin(time*6.+p.x*20.));         // molten
-    else if(m<6.5)col=shade(p,n,v,vec3(.50,.53,.58),.85,.30,ao);               // blackened steel
-    else if(m<7.5)col=shade(p,n,v,vec3(.62,.60,.55),.7,.42,ao);                // cable
-    else if(m>9.5)col=shade(p,n,v,vec3(.20,.21,.24),.7,.35,ao);                  // fins
-    else if(m<8.5){float q=clamp((dot(p,normalize(vec3(-.7,-.7,0.)))+.30)*2.1,0.,1.);   // a nozzle that has been through the fire
-      col=shade(p,n,v,mix(vec3(.82,.84,.90),mix(vec3(.95,.66,.32),vec3(.36,.46,.80),smoothstep(.45,.9,q)),smoothstep(.1,.5,q)),1.,.16,ao);}
-    else col=shade(p,n,v,vec3(.085,.085,.095)*(.7+.6*noise(p.xz*18.)),0.,.7,ao);
-    if(k==1){float a=.5-dart(p).y/1.62;if(m>5.5&&m<6.5)col*=1.3;col+=mix(vec3(1.5,.42,.06),vec3(2.4,1.7,.95),smoothstep(.93,1.,a))*smoothstep(.86,.98,a)*(m>9.5?.22:1.);}
+    float m=mat;vec3 n=itemNormal(p,k);float ao=clamp(.35+.65*(item(p+n*.09,k)/.09),0.,1.)*.6+.4;
+    if(m>17.5){                                                     // gas that shines by itself: full in the middle, deeper in colour at the edge, so that it is round
+      float e=clamp(dot(n,-v),0.,1.),y=e*e;vec3 c=vec3(1.),w=vec3(2.1,2.1,1.9);
+      if(m<18.5){c=who<-.5?vec3(.42,.80,1.5):mix(vec3(.10,.46,1.75),vec3(.10,1.45,.62),smoothstep(.52,.90,who));w=c+vec3(.75,.95,.95);y*=.55+.45*sin(p.y*12.-time*5.23599);}
+      else if(m<19.5){vec3 q=p;q.xy=rot(-.76)*q.xy;float k=.60+.40*sin(q.y*9.-time*6.98132);c=who<.5?vec3(1.75,.50,.03):who<1.5?vec3(.03,.22,1.5):vec3(.05,.42,1.9);w=who<.5?vec3(2.9,2.0,.9):vec3(1.5,2.3,3.0);y=pow(e,5.)*(.35+.85*k);c*=.55+.7*k;}
+      else if(m<20.5){float g=n3(p*13.-vec3(0.,time*3.,0.));c=vec3(1.75,.44,.03)*(.55+.7*g);w=vec3(2.7,1.75,.62);y*=.35+g;}
+      col=mix(c,w,clamp(y,0.,1.));}
+    else if(m>10.5&&m<11.5){                                              // rock: grey-brown crust, and in the cracks and at the front it glows
+      vec3 q=rolled(p);float a=n3(q*9.),g=n3(q*21.),crack=smoothstep(.045,.0,abs(n3(q*4.6+7.)-.5)),front=clamp(dot(n,normalize(FALL))*.9+.15,0.,1.);
+      col=shade(p,n,v,mix(vec3(.075,.060,.055),vec3(.27,.215,.18),a*.6+g*.4),0.,.9,ao);
+      col=mix(col,mix(vec3(1.7,.28,.02),vec3(2.7,1.5,.45),clamp(crack*front*1.4,0.,1.)),clamp(crack*(.15+1.2*front),0.,1.));col+=vec3(1.7,.46,.06)*pow(front,3.)*(.20+.6*a);col+=vec3(1.5,.42,.06)*pow(1.+dot(n,v),2.6)*.75;}
+    else if(m<12.5&&m>11.5){col=shade(p,n,v,vec3(.27,.225,.20)*(.55+.9*n3(p*19.)),0.,.8,ao);col+=vec3(1.7,.46,.055)*exp(-length(vec2(length(p.xz)*.8,p.y+.52))*4.2)*1.5*max(0.,.35+.65*dot(n,normalize(vec3(-p.x,-.1,-p.z))));}
+    else if(m<13.5&&m>12.5){vec3 q=p;q.xy=rot(.15)*q.xy;float y=q.y/.200,a=n3(vec3(q.xz*6.,y*3.)),band=.5+.5*sin(y*11.+a*2.2);col=shade(p,n,v,mix(vec3(.62,.30,.13),vec3(.94,.80,.58),band),0.,.55,ao)*1.15;col+=vec3(.10,.9,.38)*smoothstep(.62,1.,abs(y))*.8;}
+    else if(m>16.5)col=vec3(2.9,2.0,.95);
+    else if(m>15.5){vec3 q=p;q.y-=.33;q.yz=rot(-.72)*q.yz;q.xy=rot(.12)*q.xy;q.xz/=vec2(1.12,.90);float r=length(q.xz);vec2 w=whirl(q.xz);
+      vec3 c=mix(vec3(.92,.36,.10),vec3(.34,.030,.008),smoothstep(.30,.70,w.x));c=mix(c,mix(vec3(1.,.70,.40),vec3(.62,.24,.09),w.x),smoothstep(.40,.60,r));c=mix(c,vec3(.50,.018,.004)*(.7+.6*w.x),1.-smoothstep(.12,.34,r));
+      col=c*(.40+1.35*max(0.,dot(n,normalize(vec3(-.5,.75,.6)))))*(.60+.75*w.y)*ao+c*vec3(.7,1.1,1.8)*exp(-length(p.xz)*4.)*.6;}          // cloud: it has no shine
+
+    else if(m>14.5){vec3 q=normalize(p-SUN);q.xz=rot(time*.35)*q.xz;float a=n3(q*5.+time*.3)*.5+n3(q*13.+time*.4)*.5,b=n3(q*31.-time*.5),e=clamp(dot(n,-v),0.,1.),w=clamp(a*.75+b*.45-.10,0.,1.);   // the skin of the sun: it boils, and it is darker towards the edge
+      col=mix(vec3(1.25,.20,.012),mix(vec3(2.0,.70,.07),vec3(2.7,1.75,.62),smoothstep(.45,.85,w)),smoothstep(.12,.50,w))*(.45+.75*e);
+      float spot=smoothstep(.36,.22,length(q-normalize(vec3(.35,.25,.9))))+smoothstep(.20,.12,length(q-normalize(vec3(-.8,.1,.5))));col*=1.-.72*spot*smoothstep(.2,.6,a+.2);col+=vec3(2.,.65,.10)*pow(1.-e,3.)*.8;}
+    else if(m>4.5&&m<5.5)col=vec3(2.6,1.0,.20);
+    else col=shade(p,n,v,vec3(.50,.53,.58),.85,.30,ao);
   }
-  vec2 f=o.xy+v.xy*(-o.z/v.z);
-  if(k==1){vec2 q=rot(-.74)*f;q/=1.05;float y=-q.y-.62,w=.050*(1.-y*2.6);                      // a thin streak behind the tail
-    if(y>-.03&&w>.0&&!hit)light+=mix(vec3(2.6,2.0,1.3),vec3(1.5,.55,.12),smoothstep(0.,.26,y))*exp(-pow(q.x/w,2.)*2.)*smoothstep(.34,.05,y);
-    if(!hit)light+=vec3(1.5,.60,.14)*.30*exp(-dot(q+vec2(0.,.64),q+vec2(0.,.64))*60.);}
-  if(k==2){float y=f.y+.30;                                                          // the column of gas and grit
-    if(y>0.){float w=.085+.17*y,n=fbm(vec2(f.x*5./(.5+y),y*3.4-time*2.6)),e=smoothstep(1.,.15,abs(f.x+.03*sin(y*9.-time*6.))/w)*smoothstep(.98,.55,y);
-      float dens=e*smoothstep(.22,.62,n+.22);vec3 g=mix(vec3(1.7,.72,.22),vec3(.60,.56,.53),smoothstep(.02,.52,y));
-      col=mix(col,g*(.62+.6*n),dens*.92);light+=vec3(1.5,.55,.12)*e*exp(-y*7.)*.5;return vec4(col+light,clamp(max(hit?1.:0.,dens*.92)+dot(light,vec3(.3)),0.,1.));}}
+  if(k==2){float y=f.y+.44;                                          // the column: white-hot where it leaves, then fire, then smoke that rolls over at the top
+    if(y>0.){float w=.080+.060*y+.34*pow(max(0.,y-.42),1.25),n=fbm(vec2(f.x*5.5/(.55+y*.6),y*3.0-time*2.7)),g=fbm(vec2(f.x*9.+3.,y*6.-time*4.2)),e=smoothstep(1.05,.25,abs(f.x+.03*sin(y*8.-time*5.))/w+(g-.5)*.8)*smoothstep(1.40,1.05,y+.10*n);
+      float dens=clamp(e*(1.3-.35*y),0.,1.),q=clamp(y*1.05+(n-.5)*1.15,0.,1.);vec3 s=mix(vec3(.10,.082,.080),vec3(.62,.50,.40),clamp(.35+(g-.35)*1.6-(f.x/w)*.35,0.,1.));
+      vec3 G=mix(vec3(2.8,2.0,1.0),mix(vec3(2.0,.62,.06),s,smoothstep(.50,.78,q)),smoothstep(.10,.38,q));
+      col=mix(col,G,dens*.96);light+=vec3(1.5,.50,.08)*exp(-abs(f.x)*7.)*exp(-y*4.)*.45;return vec4(col+light,clamp(max(hit?1.:0.,dens*.96)+dot(light,vec3(.3)),0.,1.));}}
   return vec4(col+light,clamp((hit?1.:0.)+dot(light,vec3(.4)),0.,1.));
 }
 `
-export const LOOPS = [0, 0.982, 1.6, 1.428, 1.963, 1.848, 0.9, 0.769]
+export const LOOPS = [0, 1.8, 1.6, 2.4, 1.8, 1.848, 2.1, 2.4]
 // The frame: an octagon of turned steel with a porthole, four bolts, and a tongue below for the name.
 // Layers: 0 the frame and the dark behind the hole, 1 the glass, 2 the lamps in the rim, all lit, 3 the flash when something is ready. 2 and 3 are light, to be added
 const SLOT =
@@ -209,12 +198,9 @@ const SLOT =
   `
 uniform int layer;uniform float hot;
 float octagon(vec2 p,float h,float c){p=abs(p);return max(max(p.x,p.y)-h,(p.x+p.y-2.*h+c)*.7071);}
-float slab2(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+r;return length(max(q,0.))+min(max(q.x,q.y),0.)-r;}
 float relief(vec2 p){                                                // height of the metal at p
-  float o=octagon(p,1.0,.38),r=length(p),t=slab2(p+vec2(0,1.165),vec2(.80,.235),.07);
+  float o=octagon(p,1.0,.38),r=length(p);
   float z=.20*smoothstep(.0,-.075,o);
-  z=max(z,.13*smoothstep(.0,-.05,t));
-  z-=.055*smoothstep(-.016,-.030,slab2(p+vec2(0,1.185),vec2(.735,.150),.04))*step(p.y,-.98);
   z+=.055*smoothstep(.905,.875,r)*smoothstep(.70,.73,r);             // raised ring round the porthole
   z-=.20*smoothstep(.755,.70,r);
   z-=.028*smoothstep(.014,.004,abs(o+.115))*step(.93,r);             // a milled groove along the edge
@@ -224,7 +210,7 @@ float relief(vec2 p){                                                // height o
 }
 void main(){
   vec2 p=(gl_FragCoord.xy-size*.5)/zoom+mid;float px=1.2/zoom,r=length(p);
-  float o=octagon(p,1.0,.38),t=slab2(p+vec2(0,1.165),vec2(.80,.235),.07),edge=min(o,t);
+  float o=octagon(p,1.0,.38),edge=o;
   float a=fract(atan(p.x,p.y)/(2.*PI)+1.),band=smoothstep(.0,px*1.5,.022-abs(r-.722)),cell=smoothstep(.02,.10,.5-abs(fract(a*36.)-.5));
   vec3 lamp=mix(vec3(.25,.80,1.05),vec3(1.2,.55,.12),hot);
   if(layer==2){vec3 c=tone(lamp*1.9)*cell*band+tone(lamp*.5)*.35*exp(-abs(r-.722)*20.)*smoothstep(px,-px,edge);ink=vec4(c,max(c.r,max(c.g,c.b)));return;}
@@ -260,9 +246,6 @@ void main(){
   col*=.74+.30*smoothstep(-1.4,.9,p.y);
   col*=1.-.82*smoothstep(.79,.745,r)*smoothstep(.70,.72,r);          // dirt and shadow in the seam
   col*=1.-.50*smoothstep(.045,.0,abs(r-.925))*step(o,-.02);          // where the ring sits on the plate
-  col*=1.-.55*smoothstep(.03,.0,abs(p.y+1.0))*step(abs(p.x),.80);
-  float label=smoothstep(px,-px,slab2(p+vec2(0,1.185),vec2(.725,.142),.035));
-  col=mix(col,vec3(.018,.022,.032)+.05*env(vec3(0.,.5-p.y,.6),.6)*smoothstep(-1.33,-1.04,p.y),label);
   col=mix(col,vec3(.022,.028,.038)*cell,band);                       // the lamps in the rim, out
   // through the porthole
   vec3 inside=mix(vec3(.030,.040,.062),vec3(.006,.008,.014),smoothstep(.0,.70,r))+vec3(.05,.075,.11)*smoothstep(.25,-.65,p.y)*.7;
@@ -270,7 +253,7 @@ void main(){
   ink=vec4(tone(col),1.)*cover;
 }`
 // One power-up alone, or (plate 1) behind the red lens of the warning plate
-const ITEM =
+export const ITEM =
   COMMON +
   ITEMS +
   `

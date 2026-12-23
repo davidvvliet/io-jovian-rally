@@ -93,8 +93,8 @@ export class Finale {
     this.gap = [p.x - q.x, p.z - q.z, angle(p.a - q.a)]
     this.card = card(
       c.data.name + ' • ' + c.data.track,
-      trial ? 'Finish' : ordinal(race.place),
-      format(race.time)
+      trial ? format(race.time / (race.pace || 1)) : ordinal(race.place),
+      trial ? '' : format(race.time / (race.pace || 1))
     )
   }
   skip() {

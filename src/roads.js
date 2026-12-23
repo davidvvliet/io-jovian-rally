@@ -37,6 +37,7 @@ const TOP = {
   rock: 5,
   cliff: 25,
 }
+export const APRON = { hold: 0.18, drag: 0.1 } // share of the grip it takes, and drag in 1/s
 export const GUIDE_ANGLE = 0.11 // radians toward the road, shared by every kart
 export const impactStrength = (v, normal) => clamp((Math.abs(v) * normal) / 21)
 export const retention = (normal, impact, weight = 1) =>
@@ -358,15 +359,6 @@ export class Road {
       i = Math.floor(f) % this.n
     return T[i] + (T[(i + 1) % this.n] - T[i]) * (f - Math.floor(f))
   }
-  // One cell on the cut marks the driving line without filling most of a bank.
-  cells() {
-    return this.fork
-      ? [0.38].map((u) => {
-          const s = lerp(this.fork.from, this.fork.to, u)
-          return { s, x: this.mix(this.C, s) }
-        })
-      : []
-  }
   half(s) {
     return this.data ? this.mix(this.W, s) : HALF
   }
@@ -391,6 +383,27 @@ export class Road {
     if (!this.fork) return null
     const i = Math.floor(wrap(s, this.c.len) / this.h) % this.n
     return this.B[i] && this.B[(i + 1) % this.n] ? [this.mix(this.A, s), this.mix(this.B, s)] : null
+  }
+  // How the ground holds and rolls here at time t. One shared object, so copy out what you need. A course fills it in: road.skin=(f,s,side,t)=>{}
+  //   hold  share of the grip, .35 to 1.2    pace  times the top speed    drag  1/s    ice  0..1, tyres keep their force while they slip    carry  -1..1, the ground pushes along
+  feel(s, side, t) {
+    const f = (this.felt ??= { hold: 1, pace: 1, drag: 0, ice: 0, carry: 0 })
+    f.hold = this.grip ? this.grip(s, side, t) : 1
+    f.ice = this.slick ? this.slick(s, side, t) : 0
+    f.carry = this.carry ? this.carry(s, side, t) : 0
+    f.pace = 1
+    f.drag = 0
+    // The paved run-off beside the road is dusty: a slide may end there, but nobody drives there for free
+    if (this.data && side) {
+      const out = (side < 0 ? -side : side) - this.half(s)
+      if (out > 0 && this.kind(s, side) === 'apron') {
+        const x = clamp(out / 1.5)
+        f.hold *= 1 - APRON.hold * x
+        f.drag = APRON.drag * x
+      }
+    }
+    this.skin?.(f, s, side, t)
+    return f
   }
   lane(s, side) {
     if (!this.fork || side < 6) return 0
@@ -428,6 +441,22 @@ export class Road {
       if (V[i] && V[j])
         w.turn = clamp(Math.atan(((V[j] - V[i]) * (V === this.L ? -1 : 1)) / this.h), -0.5, 0.5)
     }
+    return w
+  }
+  // The same for a kart that stands at an angle and so reaches further to both sides
+  touch(s, side, air, far) {
+    let w = this.wall(s, side + far, air)
+    if (w && w.over > 0) {
+      w.far = far
+      return w
+    }
+    w = this.wall(s, side - far, air)
+    if (w && w.over < 0) {
+      w.far = far
+      return w
+    }
+    w = this.wall(s, side, air)
+    if (w) w.far = 0
     return w
   }
   rub(s, side, time, rival) {

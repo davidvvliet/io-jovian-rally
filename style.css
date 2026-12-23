@@ -94,10 +94,10 @@ canvas#display,
     var(--edge) var(--pair)
   );
 }
-[data-look='console'] #hud {
+[data-look='console'] :is(#hud, #metal) {
   filter: blur(var(--soft));
 }
-[data-look='tube'] #hud {
+[data-look='tube'] :is(#hud, #metal) {
   filter: blur(var(--soft)) saturate(1.2) contrast(1.05);
 }
 [data-look='console'] #menu > *,
@@ -632,81 +632,22 @@ strong {
 #cells .lit {
   background: var(--gold);
 }
-#count,
-#msg,
-#hints {
+#count {
   left: 50%;
   transform: translateX(-50%) skew(-9deg);
   text-align: center;
   white-space: nowrap;
 }
 #count {
-  font-size: 11rem;
+  font-size: 7rem;
   color: var(--gold);
   top: 24%;
-  -webkit-text-stroke: 0.96rem var(--ink);
+  -webkit-text-stroke: 0.7rem var(--ink);
   paint-order: stroke fill;
   text-shadow: 0 0.84rem var(--ink);
 }
 #hud {
   --slot: 11.8%;
-}
-#msg {
-  top: calc(100% - var(--slot) + 0.5rem);
-  font: 1.46rem Rally;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: #a4faff;
-  -webkit-text-stroke: 0.38rem var(--ink);
-  paint-order: stroke fill;
-}
-#msg:empty {
-  display: none;
-}
-#msg.cue {
-  font-size: max(12px, 1.8rem);
-}
-#msg.tier0 {
-  color: #f8fafb;
-}
-#msg.tier1 {
-  color: #ffc228;
-}
-#msg.tier2 {
-  color: #57ebff;
-}
-#msg.big {
-  font-size: 2.72rem;
-  line-height: 1.1;
-  letter-spacing: 0.04em;
-  color: #ffde42;
-  -webkit-text-stroke-width: 0.53rem;
-}
-#msg.bad {
-  font: max(10px, 1.3rem) Text;
-  letter-spacing: 0.07em;
-  color: #ff7d5c;
-  background: #060917e0;
-  border-left: 0.38rem solid #ff4b26;
-  border-radius: 0.2rem;
-  padding: 0.28em 0.8em;
-  transform: translateX(-50%);
-  -webkit-text-stroke: 0;
-  text-shadow: none;
-}
-#msg.loud {
-  font-size: max(13px, 1.95rem);
-}
-#hints {
-  bottom: 2.5rem;
-  display: flex;
-  align-items: center;
-  gap: 0.8rem;
-  padding: 0.74rem 1.27rem;
-  border-radius: 0.6rem;
-  font: 1.28rem Text;
-  background: #070d20cf;
-  transform: translateX(-50%);
 }
 #hud {
   --pad: max(52px, 7rem);
@@ -815,9 +756,6 @@ strong {
   #menu:has(.courses) {
     background: #071021a8;
   }
-  #hints {
-    display: none;
-  }
   .panel.wide,
   .panel {
     max-width: 92vw;
@@ -832,8 +770,7 @@ strong {
   }
 }
 @media (pointer: coarse) {
-  .footer .keys,
-  #hints {
+  .footer .keys {
     display: none;
   }
   #map {
@@ -861,107 +798,11 @@ strong {
     inset 0 0 0 0.21rem #050b1999,
     0 0.3rem 0.6rem #030b2077;
 }
-#aheadBehind {
-  left: 4.1rem;
-  top: 11.7rem;
-  width: 18.2rem;
-  display: grid;
-  gap: 0.3rem;
-  transform: skew(-8deg);
-  font: 1.38rem Rally;
-}
-#aheadBehind > div {
-  background: #081123e8;
-  display: flex;
-  align-items: center;
-  gap: 0.61rem;
-  padding: 0.5rem 0.76rem;
-  border-radius: 0.26rem;
-  border-right: 0.2rem solid #ffffff77;
-}
-#aheadBehind i {
-  display: block;
-  width: 0;
-  height: 0;
-  border-bottom: 1.03rem solid;
-  border-left: 0.63rem solid transparent;
-  border-right: 0.63rem solid transparent;
-}
-#behind i {
-  transform: rotate(180deg);
-}
-#aheadBehind b {
-  margin-left: auto;
-  white-space: nowrap;
-  font-weight: 400;
-  color: #ffce47;
-}
-#pass {
-  top: 5rem;
-  left: 16.5rem;
-  font: 2.22rem Rally;
-  transform: skewX(-10deg);
-  color: #71ffc8;
-  -webkit-text-stroke: 0.36rem var(--ink);
-  paint-order: stroke fill;
-}
-#pass svg {
-  width: 1em;
-  margin-right: 0.2rem;
-  stroke-width: 4;
-  vertical-align: -0.09em;
-  filter: drop-shadow(0.1rem 0.14rem 0.14rem #040a19);
-}
-#slide {
-  bottom: var(--slot);
-  left: 50%;
-  width: 16rem;
-  transform: translateX(-50%) skewX(-10deg);
-  color: #f8fafb;
-}
-#slide div {
-  position: relative;
-  padding: 0.15rem;
-  border: 0.23rem solid #050c1c;
-  border-radius: 0.26rem;
-  background: #14223cee;
-  box-shadow: 0 0.2rem 0.28rem #050d2077;
-}
-#slide i {
-  display: block;
-  height: 0.64rem;
-  background: currentColor;
-  transform-origin: left;
-}
-#slide div:after {
-  content: '';
-  position: absolute;
-  left: 59.57%;
-  top: -0.21rem;
-  height: 1.3rem;
-  width: 0.29rem;
-  background: #ffbd19;
-  box-shadow: 0 0 0 0.11rem #070d19;
-}
-#slide[data-tier='1'] {
-  color: #ffc228;
-}
-#slide[data-tier='2'] {
-  color: #57ebff;
-}
-#slide[data-tier='2'] div:after {
-  display: none;
-}
 @media (max-height: 520px) and (orientation: landscape) {
   #map {
     width: 14.4rem;
     height: 14.4rem;
     left: 2rem;
-  }
-  #aheadBehind {
-    left: 3rem;
-    font-size: 1.53rem;
-    width: 19.5rem;
   }
 }
 @media (pointer: coarse) and (orientation: landscape) {
@@ -972,10 +813,6 @@ strong {
   }
 }
 @media (max-aspect-ratio: 3/4) {
-  #aheadBehind {
-    width: 21rem;
-    font-size: 1.61rem;
-  }
   #hud {
     --slot: 17%;
   }
@@ -1265,53 +1102,6 @@ strong {
 }
 
 /* The reserve light sits on the gauge. Keep the centre of the road clear. */
-#burn {
-  position: absolute;
-  bottom: 100%;
-  left: 0;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  background: var(--ink);
-  padding: 0.25rem 0.53rem;
-  border-radius: 0.24rem;
-  color: var(--ice);
-  font-size: 1.45rem;
-  letter-spacing: 0.04em;
-}
-#burn i {
-  width: 4rem;
-  height: 0.68rem;
-  background: currentColor;
-  transform-origin: left;
-}
-#burn span {
-  width: 3.4rem;
-  text-align: center;
-}
-#burn.covered {
-  color: var(--gold);
-}
-@media (pointer: coarse) {
-  #burn {
-    font-size: max(10px, 1.46rem);
-  }
-  #burn span {
-    width: 2.6em;
-  }
-}
-#reserve {
-  position: absolute;
-  bottom: 100%;
-  right: 0;
-  padding: 0.25rem 0.8rem;
-  border-radius: 0.24rem;
-  font-size: 1.45rem;
-  letter-spacing: 0.08em;
-  color: var(--ink);
-  background: var(--gold);
-  text-shadow: none;
-}
 #cells.full {
   outline: 0.16rem solid #ffe985;
 }
@@ -1373,86 +1163,11 @@ strong {
   .mix input {
     min-height: 30px;
   }
-  #msg:not(.big, .bad, .cue) {
-    font-size: max(10px, 1.5rem);
-  }
-}
-#launch {
-  top: calc(24% + 13.8rem);
-  left: 50%;
-  transform: translateX(-50%) skew(-9deg);
-  font: 1.78rem Rally;
-  color: var(--gold);
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  padding: 0.32rem 0.97rem;
-  border-radius: 0.37rem;
-  background: #060917cb;
-}
-#launch:empty {
-  display: none;
-}
-#launch kbd {
-  margin-right: 0.35em;
-  font-size: 0.82em;
-  letter-spacing: 0;
-}
-#launch kbd + kbd {
-  margin-left: 0.1em;
-}
-#hud.tip #launch {
-  top: 25%;
-}
-#hud.tip #alarm.word #alarmTime {
-  visibility: hidden;
-}
-#cxHints b {
-  font-weight: 400;
-  color: #ffc34d;
-  margin-left: 0.6rem;
-}
-#count.armed + #launch {
-  color: var(--ice);
-}
-#rookieTip {
-  left: 50%;
-  bottom: 6.6rem;
-  transform: translateX(-50%);
-  font: max(12px, 1.35rem) Text;
-  white-space: nowrap;
-  background: #060917e6;
-  padding: 0.42em 1em;
-  border-radius: 0.2em;
-  text-shadow: none;
-}
-@media (pointer: coarse) and (min-aspect-ratio: 1.151) {
-  #rookieTip {
-    bottom: 1.4rem;
-  }
-}
-@media (max-aspect-ratio: 1.15) {
-  #rookieTip {
-    bottom: auto;
-    top: 41%;
-  }
-  #msg.loud {
-    white-space: normal;
-    width: max-content;
-    max-width: 32vw;
-  }
 }
 @media (pointer: coarse) and (max-aspect-ratio: 1.15) {
   #map {
     width: 13.4rem;
     height: 13.4rem;
-  }
-}
-#rookieTip b {
-  color: var(--gold);
-}
-@media (pointer: coarse) {
-  #launch {
-    font-size: max(12px, 1.78rem);
   }
 }
 @media (max-height: 450px) and (pointer: coarse) and (orientation: landscape) {
@@ -1490,6 +1205,15 @@ strong {
   width: 12.2rem;
   filter: drop-shadow(0 0.5rem 0.5rem #0008);
 }
+#slot {
+  transition: opacity 0.12s;
+}
+#slot.empty,
+#slot.touch.empty {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s;
+}
 #slot canvas,
 #alarm canvas {
   display: block;
@@ -1497,27 +1221,6 @@ strong {
 }
 #slot canvas {
   aspect-ratio: 1/1.2;
-}
-#slotName {
-  position: absolute;
-  left: 12%;
-  right: 12%;
-  top: 89.8%;
-  transform: translateY(-50%);
-  text-align: center;
-  font: max(9px, 1.16rem)/1 Rally;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: #cfe6f2;
-  text-shadow:
-    0 0 0.5em #57c8ff80,
-    0 0.1em 0.1em #000;
-}
-#slot.ready #slotName {
-  color: #ffe08a;
-  text-shadow:
-    0 0 0.5em #ff9a1890,
-    0 0.1em 0.1em #000;
 }
 #slotKey {
   position: absolute;
@@ -1575,36 +1278,6 @@ strong {
   height: calc(13rem + var(--nb));
   background: radial-gradient(ellipse 50% 100% at 50% 100%, #ff2a0ab8, #ff2a0a38 48%, transparent 72%);
   opacity: var(--heat);
-}
-#alarmTime {
-  position: absolute;
-  left: calc(100% + 0.5rem);
-  top: 50%;
-  transform: translateY(-50%) skewX(-9deg);
-  font: max(20px, 3.5rem)/1 Rally;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  color: #ffb39c;
-  -webkit-text-stroke: 0.46rem var(--ink);
-  paint-order: stroke fill;
-  font-variant-numeric: tabular-nums;
-}
-#alarm.sure #alarmTime {
-  color: #ff5a38;
-}
-#alarm.word #alarmTime {
-  font-size: max(13px, 1.9rem);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-#alarm:not([hidden]) ~ #msg {
-  top: auto;
-  bottom: calc(var(--slot) + 2.1rem);
-}
-#msg.move {
-  font-size: max(12px, 2.05rem);
-  letter-spacing: 0.06em;
-  color: #ffde42;
 }
 /* Difficulty and power-ups on one line, over the start button */
 .choices {
@@ -2192,10 +1865,6 @@ strong {
     right: -14rem;
     background: radial-gradient(ellipse 50% 50% at 50% 50%, #ff2a0ab8, #ff2a0a38 48%, transparent 72%);
   }
-  #hud #alarm:not([hidden]) ~ #msg {
-    top: calc(100% - var(--slot) + 0.5rem);
-    bottom: auto;
-  }
   .cxTabs {
     margin-left: 0;
   }
@@ -2331,5 +2000,397 @@ strong {
   }
   :is([data-cmd='graphics'], [data-cmd='look']) b {
     font-size: max(11px, 1.42rem);
+  }
+}
+/* The motion graphics, motion.js. body.metal: the chrome speaks, and the plain HUD keeps still where it does. It stays in the page: for screen readers, and to say where things belong */
+#metal {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.metal :is(#rank, #count, #speed, #rev, #cells) {
+  opacity: 0;
+}
+.metal #turn {
+  display: none;
+}
+#display.flag {
+  filter: contrast(1.15) saturate(0.35) brightness(0.92) sepia(0.4);
+}
+.metal #menu:has(.finale:not(.cup, .award)) {
+  background: none;
+}
+.metal .finale:not(.cup, .award):is(:before, :after) {
+  display: none;
+}
+.metal .finale:not(.cup, .award) :is(.head, h1, h2) {
+  opacity: 0;
+  animation: none;
+}
+.metal .finale:not(.cup, .award) p {
+  left: 4rem;
+  right: auto;
+  bottom: 3rem;
+  text-shadow: 0 0.2rem 0.3rem #000;
+}
+/* Results: the table is chrome on the left, the panel keeps what one can press, on the right */
+.screen.chrome {
+  justify-content: flex-end;
+  align-items: flex-end;
+  padding: 0 max(4.5vw, env(safe-area-inset-right)) 5vh;
+  background: linear-gradient(90deg, #030716a6, #03071633 38%, transparent 55%);
+}
+.screen.chrome .panel {
+  width: 35rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
+  zoom: 1;
+  & h1 {
+    margin: 0;
+  }
+}
+.screen.chrome .panel > :is(.head, h1, .result, .table) {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.screen.chrome .medalLine {
+  margin: 0 0 1.2rem;
+  padding: 0.7rem 1.2rem;
+  background: #0a1429d9;
+  border-radius: 0.4rem;
+  flex-wrap: wrap;
+}
+/* Before the lights: nothing but the name of the place and a fact about it */
+#hud.arrive > * {
+  visibility: hidden;
+}
+#fact,
+.fact {
+  position: relative;
+  margin: 0;
+  font-family: Text, sans-serif;
+  color: #eef4ff;
+  line-height: 1.32;
+  text-wrap: balance;
+}
+#fact {
+  position: fixed;
+  left: max(5.6rem, env(safe-area-inset-left));
+  bottom: 4.4rem;
+  max-width: min(53rem, 100vw - 8rem);
+  padding: 0.95rem 2.6rem 1rem 2.2rem;
+  font-size: max(13px, 2.05rem);
+  animation: fact 0.24s 0.34s cubic-bezier(0.2, 0.9, 0.3, 1) backwards;
+  transition:
+    opacity 0.14s,
+    translate 0.16s ease-in;
+  isolation: isolate;
+}
+#fact:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, #0b1428f2, #0b1428d9);
+  border-left: 0.55rem solid #b04a17;
+  transform: skewX(-11.3deg);
+  border-radius: 0.2rem;
+}
+#fact.gone {
+  opacity: 0;
+  translate: -3rem 0;
+}
+@keyframes fact {
+  from {
+    opacity: 0;
+    transform: translateX(-7rem);
+  }
+}
+/* The keys, once, before the very first race */
+#keys {
+  position: fixed;
+  right: max(4.4rem, env(safe-area-inset-right));
+  bottom: 4.4rem;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.75rem 1.5rem;
+  align-items: center;
+  padding: 1.5rem 2.6rem 1.5rem 2.4rem;
+  font:
+    max(13px, 1.9rem)/1.1 Text,
+    sans-serif;
+  color: #eef4ff;
+  isolation: isolate;
+  animation: keys 0.24s 0.34s cubic-bezier(0.2, 0.9, 0.3, 1) backwards;
+  transition:
+    opacity 0.14s,
+    translate 0.16s ease-in;
+}
+#keys[hidden] {
+  display: none;
+}
+#keys:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, #0b1428d9, #0b1428f2);
+  border-right: 0.55rem solid #b04a17;
+  transform: skewX(-6deg);
+  border-radius: 0.2rem;
+}
+#keys span {
+  display: flex;
+  gap: 0.4rem;
+  justify-content: flex-end;
+}
+#keys svg {
+  width: 1.5em;
+  height: 1.5em;
+}
+#keys.gone {
+  opacity: 0;
+  translate: 3rem 0;
+}
+@keyframes keys {
+  from {
+    opacity: 0;
+    transform: translateX(7rem);
+  }
+}
+@media (max-aspect-ratio: 1.3) {
+  #keys {
+    bottom: auto;
+    top: max(5rem, env(safe-area-inset-top));
+  }
+}
+/* Somebody who crosses the line sees the time of the lap where the clock is, for two seconds */
+#clock.split {
+  color: #ffcc35;
+}
+#clock.best {
+  color: #64ffbd;
+}
+#lap b {
+  display: inline-block;
+  font-weight: 400;
+  animation: lapped 0.3s ease-out;
+}
+#lap.last {
+  color: #ffcc35;
+}
+@keyframes lapped {
+  from {
+    transform: scale(1.3);
+  }
+}
+.route .fact {
+  max-width: 36rem;
+  margin-top: 0.6rem;
+  font-size: max(12px, 1.6rem);
+  text-align: right;
+  color: #fff;
+}
+@media (max-aspect-ratio: 1.15) and (max-height: 700px) {
+  .route .fact {
+    display: none;
+  }
+}
+.fact b {
+  display: block;
+  font-size: 0.8em;
+  letter-spacing: 0.06em;
+  color: #ffbd23;
+}
+.cxCards p em {
+  display: block;
+  margin-top: 0.2em;
+  font-style: normal;
+  color: #ffd98a;
+}
+/* A fact on every card: two lines more, so everything on it moves closer together */
+@media (pointer: fine) and (max-height: 519px),
+  (pointer: fine) and (max-width: 799px),
+  (pointer: coarse) and (min-aspect-ratio: 1.151) and (max-height: 380px) {
+  .cxCards p em {
+    display: none;
+  }
+}
+@media (min-width: 800px) and (min-height: 520px) {
+  .cxCards:has(em) {
+    gap: 0.8rem 1.1rem;
+  }
+  .cxCards:has(em) > div {
+    padding: 0.3rem 1.4rem;
+    gap: 0;
+  }
+  .cxCards:has(em) h3 {
+    min-height: 2.1rem;
+    font-size: 1.6rem;
+  }
+  .cxCards:has(em) p {
+    font-size: 1.42rem;
+    line-height: 1.24;
+  }
+  .cxCards:has(em) .pic {
+    padding-left: 10.6rem;
+  }
+  .cxCards:has(em) canvas {
+    left: 1.2rem;
+    width: 8.4rem;
+    height: 8.4rem;
+  }
+}
+.panel .fact {
+  margin: 0 0 1.2rem;
+  padding: 0.9rem 1.3rem;
+  font-size: max(12px, 1.6rem);
+  background: #0a1429d9;
+  border-left: 0.4rem solid #b04a17;
+  border-radius: 0.3rem;
+}
+/* With the chrome table it stands below it, where the eye ends */
+.screen.chrome .fact {
+  position: absolute;
+  left: max(5.6rem, env(safe-area-inset-left));
+  bottom: 2.4rem;
+  max-width: 56rem;
+  margin: 0;
+  padding: 0.8rem 2.4rem 0.9rem 2.1rem;
+  font-size: max(12px, 1.95rem);
+  border: 0;
+  background: none;
+  isolation: isolate;
+  animation: fact 0.24s 0.9s cubic-bezier(0.2, 0.9, 0.3, 1) backwards;
+}
+.screen.chrome .fact:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, #0b1428f2, #0b1428d9);
+  border-left: 0.5rem solid #b04a17;
+  transform: skewX(-11.3deg);
+  border-radius: 0.2rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  #keys,
+  #lap b {
+    animation: none;
+    transition: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #fact,
+  .screen.chrome .fact {
+    animation: none;
+    transition: none;
+  }
+}
+/* No words while driving: an arrow turns when somebody drives the wrong way. The chrome has its own */
+#turn {
+  left: 50%;
+  top: 22%;
+  width: 9rem;
+  height: 9rem;
+  margin-left: -4.5rem;
+  padding: 1.2rem;
+  border-radius: 1rem;
+  background: #0a1020e0;
+  box-shadow: 0 0 0 0.28rem #a52a12;
+  color: var(--gold);
+  animation: turn 1.2s ease-in-out infinite;
+}
+#turn[hidden] {
+  display: none;
+}
+#turn svg {
+  width: 100%;
+  height: 100%;
+}
+#turn.left svg {
+  transform: scaleX(-1);
+}
+@keyframes turn {
+  50% {
+    transform: rotateY(38deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #turn {
+    animation: none;
+  }
+}
+/* How to drive: a small sign on every card */
+.cxCards .pic:has(.how) {
+  padding-left: 12rem;
+}
+.cxCards svg.how {
+  position: absolute;
+  left: 1rem;
+  top: 50%;
+  translate: 0 -50%;
+  width: 10rem;
+  height: 6.4rem;
+  border-radius: 0.4rem;
+  background: #171b24;
+  box-shadow: inset 0 0 0 1px #ffffff24;
+}
+@media (max-aspect-ratio: 1.5) {
+  .cxCards .pic:has(.how) {
+    padding-left: 8.4rem;
+  }
+  .cxCards svg.how {
+    left: 0.8rem;
+    width: 6.8rem;
+    height: 4.35rem;
+  }
+}
+@media (pointer: coarse) {
+  .cxCards .pic:has(.how) {
+    padding-left: 74px;
+  }
+  .cxCards svg.how {
+    left: 6px;
+    width: 60px;
+    height: 38px;
+  }
+}
+@media (max-aspect-ratio: 1) and (max-height: 700px), (max-aspect-ratio: 1) and (pointer: fine) {
+  .cxCards .pic:has(.how) {
+    padding-left: 0.9rem;
+  }
+  .cxCards svg.how {
+    display: none;
+  }
+}
+@media (max-aspect-ratio: 1) and (max-height: 700px) and (pointer: coarse) {
+  .cxCards {
+    gap: 3px;
+  }
+  .cxCards p {
+    font-size: 11px;
+    line-height: 1.15;
+  }
+  .cxCards h3 {
+    font-size: 11.5px;
+  }
+}
+@media (max-aspect-ratio: 1) {
+  .home .footer .keys,
+  .home ~ .footer .keys {
+    display: none;
+  }
+  .footer button {
+    white-space: nowrap;
   }
 }

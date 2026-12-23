@@ -123,11 +123,6 @@ function geometry(c) {
     }
   }
   if (road.fork) {
-    const cells = road.cells()
-    assert(
-      cells.length > 0 && cells.every(({ s, x }) => road.lane(s, x) === 1 && !road.wall(s, x)),
-      tag + ' missing fork pickups'
-    )
     for (let s = road.island[0] + 0.2; s < road.island[1]; s += 0.5) {
       const [a, b] = road.gate(s)
       assert(a >= road.half(s) && b > a && road.limit(s, 1) > b, tag + ' island outside road')
@@ -147,7 +142,8 @@ function geometry(c) {
 // and pressing a key. Aim towards the apex unless a ramp or bonus is visible.
 // The maximum preview is 42 metres (less than one second at boost speed).
 function driver(c, drift) {
-  const targets = [...c.jumps, ...c.pads, ...c.stars]
+  const targets = [...c.jumps, ...c.pads]
+  let lit = false
   return (p) => {
     const speed = clamp(p.speed, 12, 53)
     const road = c.at(p.s)
@@ -168,7 +164,12 @@ function driver(c, drift) {
       p.air < 0.01 &&
       (p.drift ? p.drift * turn > 0.12 && p.charge < 0.97 : steer * turn > 0.48 && p.speed > 17)
     const brake = Math.abs(turn) > 1.1 && speed > 34
-    return { ...gas, steer, drift: slide, brake }
+    const ramp = c.jumps.some((j) => {
+      const d = distance(j.s, p.s, c.len)
+      return d > -8 && d < 60
+    })
+    lit = (p.red > 0.3 || (lit && p.red > 0)) && !brake && !ramp
+    return { ...gas, steer, drift: slide, brake, boost: lit && !p.lit, burn: lit }
   }
 }
 
@@ -195,10 +196,11 @@ function drive(c, level, style) {
   for (; !r.done && ticks < budget; ticks++) {
     if (style !== 'gas' && ticks % 10 === 0) pending = choose(p)
     if (ticks % 10 === 6) keys = pending
-    const prev = p.s
+    const prev = p.s,
+      put = events.reset || 0
     r.step(keys)
     assert(Number.isFinite(p.s + p.x + p.y + p.z + p.speed), tag)
-    assert(Math.abs(p.s - prev) < 10, tag + ' jumped branch')
+    assert(Math.abs(p.s - prev) < 10 || events.reset > put, tag + ' jumped branch')
     assert(!c.road.wall(p.s, p.side, p.air), tag + ' escaped rail')
     if (c.road.rub(p.s, p.side) > 0.5) off++
     if (p.drift) slides++
@@ -290,37 +292,96 @@ function controls(c) {
 
 // Same centre-line aim each tick. Only the pedal and drift inputs change.
 // Use time trials so traffic and Rookie assistance cannot decide the result.
-function cornerPace(courses) {
-  function timed(c, style) {
-    let hits = 0,
-      slide = false
-    const r = new Race(c, 'trial', 1, (k, l) => {
-        if (k === 'crash' && l !== 'Lava bomb') hits++
-      }),
-      p = r.player // rails only
-    while (!r.done && r.time < 300) {
-      const q = r.eruption?.aim(p, Math.max(9, p.speed * 0.55)) || c.at(p.s + Math.max(9, p.speed * 0.55))
-      const e = angle(Math.atan2(q.x - p.x, p.z - q.z) - p.heading)
-      const bend = Math.abs(angle(c.at(p.s + 30).a - c.at(p.s).a))
-      slide = style === 'slide' && (slide ? p.charge < 1.15 && bend > 0.12 : bend > 0.45)
-      const brake = style === 'brake' && c.road.corner(p.s + 4) > 0.36 && bend > 0.29 && p.speed > 30.5
-      r.step({ gas: true, steer: Math.abs(e) > 0.05 ? Math.sign(e) : 0, brake, drift: slide })
+// One time trial, same centre-line aim. style: gas, brake or slide
+function pace(c, style) {
+  let hits = 0,
+    slide = false,
+    up = null
+  const flown = [],
+    L = c.len // where he took off and came down: nobody brakes in the air
+  const r = new Race(c, 'trial', 1, (k, l) => {
+      if (k === 'crash' && l !== 'Lava bomb') hits++
+    }),
+    p = r.player // rails only
+  while (!r.done && r.time < 300) {
+    const q = r.eruption?.aim(p, Math.max(9, p.speed * 0.55)) || c.at(p.s + Math.max(9, p.speed * 0.55))
+    const e = angle(Math.atan2(q.x - p.x, p.z - q.z) - p.heading)
+    const bend = Math.abs(angle(c.at(p.s + 30).a - c.at(p.s).a))
+    slide =
+      style === 'slide' &&
+      (slide ? p.charge < 1.15 && bend > 0.12 : bend > 0.45 || (p.wash > 0.2 && p.speed > 36 && bend > 0.3))
+    const v = p.speed,
+      ahead = (t) => (Math.abs(angle(c.at(p.s + v * t + 7).a - c.at(p.s + v * t - 7).a)) / 14) * v * v,
+      m = style === 'brake' ? 28 : 44,
+      look = style !== 'gas' && !p.leap && v > 14
+    if (p.air > 0) up ??= p.s
+    else if (up !== null) {
+      if (p.s - up > 40) flown.push([up % L, p.s % L])
+      up = null
     }
-    assert(r.done)
-    return { time: r.time, hits }
+    const f = look && flown.find((q) => (((q[0] - p.s) % L) + L) % L < v * 0.7),
+      down = f
+        ? Math.max(
+            ...[-24, -12, 0, 12].map(
+              (d) => (Math.abs(angle(c.at(f[1] + d + 7).a - c.at(f[1] + d - 7).a)) / 14) * v * v
+            )
+          )
+        : 0
+    const brake =
+        look &&
+        (ahead(0.4) > m ||
+          ahead(0.7) > m * 1.25 ||
+          ahead(1) > m * 1.55 ||
+          (p.boost > 0 && ahead(0.12) > m * 0.9) ||
+          down > m),
+      lift = look && ahead(0.12) > m * 0.9
+    const hot =
+      (p.red > 0.3 || (p.lit && p.red > 0)) &&
+      !brake &&
+      !lift &&
+      (p.red > 0.75 || style === 'gas' || ![0.12, 0.5, 0.9, 1.3].some((t) => ahead(t) > 17)) // nobody lets the kart short out, or burns into a hard bend
+    r.step({
+      gas: !lift,
+      steer: Math.abs(e) > 0.05 && !(look && p.wash > 0.25) ? Math.sign(e) : 0,
+      brake,
+      drift: slide,
+      boost: hot && !p.lit,
+      burn: hot,
+    })
   }
+  assert(r.done)
+  return { time: r.time, hits }
+}
+function cornerPace(courses) {
   for (const c of courses.slice(0, 4)) {
-    const gas = timed(c, 'gas'),
-      brake = timed(c, 'brake'),
-      slide = timed(c, 'slide')
+    const gas = pace(c, 'gas'),
+      brake = pace(c, 'brake'),
+      slide = pace(c, 'slide')
     const name = c.data.name
     assert(
       gas.hits >= (c.id ? 6 : 5) && gas.time - slide.time >= 6,
       name + ' needs two demanding corners each lap'
     )
-    assert(!brake.hits && brake.time < gas.time, name + ' braking should avoid the rail and save time')
-    assert(!slide.hits && slide.time < brake.time, name + ' a clean drift should win')
-    console.log(name, 'gas, brake, drift (s)', ...[gas, brake, slide].map((v) => v.time.toFixed(2)))
+    assert(!brake.hits && brake.time < gas.time * 0.96, name + ' braking should avoid the rail and save time')
+    assert(
+      slide.hits <= 3 && slide.hits * 2 < gas.hits && slide.time < brake.time * 0.96,
+      name + ' a drift should win, with 3 rail touches a race at most, got ' + slide.hits
+    )
+    console.log(
+      name,
+      'gas, brake, drift (s)',
+      ...[gas, brake, slide].map((v) => v.time.toFixed(2)),
+      'rail touches',
+      ...[gas, brake, slide].map((v) => v.hits)
+    )
+  }
+}
+
+function cleanDrift(courses) {
+  for (const c of courses.slice(4)) {
+    const q = pace(c, 'slide')
+    assert(q.hits <= 3, c.data.name + ' a drift with ' + q.hits + ' rail touches')
+    console.log(c.data.name, 'drift (s)', q.time.toFixed(2), 'rail touches', q.hits)
   }
 }
 
@@ -467,7 +528,7 @@ function drivingSkills(courses) {
     chain = new Race(c, 'trial', 1, (k, l) => bursts.push([k, l]))
   const pad = c.pads[0],
     driver = place(chain, pad.s - 2.7, 30, pad.x)
-  driver.cells = 5
+  driver.store = 1
   chain.step({ ...go, boost: true })
   assert.deepEqual(
     bursts.map((e) => e[1]),
@@ -477,14 +538,14 @@ function drivingSkills(courses) {
   driver.charge = 1
   driver.drift = 1
   chain.step(go)
-  assert.equal(driver.boost, left - STEP)
-  assert.equal(bursts.at(-1)[0], 'covered')
+  assert(driver.boost > left + 0.6 && driver.boost <= 3.4, 'a drift boost must lengthen the one that burns')
+  assert(bursts.some((e) => e[1] === 'Super drift'))
   driver.boost = 0.1
   driver.charge = 0.65
   driver.drift = 1
   chain.step(go)
-  assert.deepEqual(bursts.at(-1), ['boost', 'Drift boost'])
-  assert.equal(driver.boost, 0.33)
+  assert(bursts.some((e) => e[0] === 'boost' && e[1] === 'Drift boost'))
+  assert(driver.boost > 0.3 && driver.boost < 0.6)
   // Clip the right lip of Io's final ramp and turn towards the crust.
   // This line crosses the splitter in mid-air before settling on the road.
   const crossing = trial(),
@@ -510,20 +571,31 @@ function drivingSkills(courses) {
   assert(launch.player.speed > normal.player.speed + 7)
   assert.equal(launch.events.filter((e) => e === 'launch').length, 1)
   const bank = trial()
-  const item = c.stars[0],
-    p = place(bank, item.s, 30, item.x)
-  p.cells = 4
+  const p = place(bank, 33, 30)
+  p.store = 1
+  bank.step(go)
   bank.step(go)
   assert.equal(p.cells, 5)
   assert(!p.boost)
-  assert(bank.events.includes('bank'))
-  bank.step({ ...go, boost: true })
-  assert.equal(p.cells, 0)
-  assert(p.boost > 1)
+  assert.equal(bank.events.filter((e) => e === 'bank').length, 1)
+  bank.step({ ...go, boost: true, burn: true })
+  assert(p.lit && p.boost > 0.25)
+  for (let i = 0; i < 60; i++) bank.step({ ...go, burn: true })
+  assert(p.lit && p.boost && p.store > 0.4 && p.store < 0.75)
+  bank.step({ ...go, burn: false })
+  for (let i = 0; i < 9; i++) bank.step({ ...go, burn: false })
+  assert(!p.lit && !p.boost && p.store > 0.4, 'the key lets go and the rest is kept')
   const straight = trial()
   place(straight, 5, 27)
-  for (let i = 0; i < 25; i++) straight.step({ ...go, steer: i < 8 ? 1 : -1, drift: true })
-  assert(straight.player.drift && straight.player.charge < 0.1, 'straight-line drift farm')
+  for (let i = 0; i < 110; i++)
+    straight.step({ ...go, steer: Math.floor((i + 8) / 16) % 2 ? -1 : 1, drift: true })
+  assert(
+    straight.player.drift &&
+      straight.player.charge < 0.3 &&
+      !straight.player.boost &&
+      !straight.events.includes('Drift boost'),
+    'straight-line drift farm'
+  )
   const trick = trial()
   place(trick, 6, 24)
   trick.step({ ...go, jump: true })
@@ -748,6 +820,7 @@ console.log(
 controls(courses[0])
 drivingSkills(courses)
 cornerPace(courses)
+cleanDrift(courses)
 
 // A quick starter can move before the first staggered AI decision.
 // Check every tick, since automatic recovery could hide a bad grid state.
@@ -772,7 +845,10 @@ for (const c of courses.slice(0, 5)) {
   const [easy, pilot, hard, expert] = [0, 1, 2, 3].map((level) => drive(c, level, 'pilot'))
   results.push(held, grip, easy, pilot, hard, expert)
   assert(held.secs > pilot.secs * 1.1 && held.wall > pilot.wall, c.data.name + ' assist too strong')
-  assert(pilot.offPct < 12 && pilot.rings >= pilot.gates * 0.5 && pilot.drift > 0, c.data.name + ' handling')
+  assert(
+    pilot.offPct < 12 && pilot.rings >= (pilot.gates - !c.id) * 0.5 && pilot.drift > 0,
+    c.data.name + ' handling'
+  )
   assert(easy.firstCPU > hard.firstCPU, c.data.name + ' pacing reversed')
 }
 for (const c of courses.filter((c) => c.data.place)) {

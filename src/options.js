@@ -2,6 +2,8 @@
 import { icon, key } from './ui.js'
 import { ACTIONS, PAD, names, word, cap, FIXED } from './controls.js'
 import { KIT } from './kit.js'
+import { POWERS } from './facts.js'
+import { HOW } from './how.js'
 import { draw } from './bench.js'
 import { forge, pad } from './forge.js'
 import { wrap } from './course.js'
@@ -115,14 +117,22 @@ const project = ([x, y, z], w, h, zoom) => {
 }
 const MOVES = [
   ['Fast start', ['gas'], 'Press the gas on 1, not before.'],
-  ['Drift', ['drift'], 'Hold it through a bend. Let go on gold for a boost, on blue for a longer one.'],
+  [
+    'Drift',
+    ['drift'],
+    'Hold it: three colours of sparks, each pays more. Let go before the bend ends. It also tears off a flux tube.',
+  ],
   ['Snap', ['drift'], 'Let go in the very moment the sparks change colour: the boost hits harder.'],
   [
     'Link',
     ['drift', 'left', 'right'],
     'Flick straight into a drift the other way. It starts part charged, up to three in a row.',
   ],
-  ['Boost', ['boost'], 'Five yellow cells fill the tank. Spend it on a straight.'],
+  [
+    'Boost',
+    ['boost'],
+    'Slides, slipstream and clean landings fill the bar. Hold the key on a straight to burn it.',
+  ],
   ['Slipshot', ['left', 'right'], 'Draft behind a kart for a second, then pull out: a short surge.'],
   [
     'Tricks',
@@ -133,7 +143,7 @@ const MOVES = [
   [
     'Side hop',
     ['hop', 'left', 'right'],
-    'Hop while steering hard: one kart to the side, past a slug or a vent.',
+    'Hop while steering hard: one kart to the side, past a meteor or a geyser.',
   ],
   ['Racing line', ['brake'], 'Brake or drift at the amber bars. On Rookie the kart eases off for you.'],
 ]
@@ -195,7 +205,7 @@ export class Options {
               '"' +
               (i === this.page ? ' class="on"' : '') +
               '>' +
-              p +
+              (p === 'Moves' ? 'How to drive' : p) +
               '</button>'
           )
           .join('') +
@@ -206,9 +216,7 @@ export class Options {
         ' Back</button><span id="cxNote"></span>' +
         (this.page < 2 && name !== 'Touch'
           ? '<button data-cmd="cx-reset" id="cxReset">Standard settings</button>'
-          : name === 'Moves'
-            ? '<button data-cmd="cx-hints" id="cxHints" role="switch">Hints in the race <b></b></button>'
-            : '') +
+          : '') +
         '</div></section></div>'
     )
     this.hadPad = !!controls.pad
@@ -369,7 +377,7 @@ export class Options {
             '<div data-metal="lens"' +
             (kind ? ' class="pic"' : '') +
             '>' +
-            (kind ? '<canvas data-kind="' + kind + '"></canvas>' : '') +
+            (kind ? (+kind ? '<canvas data-kind="' + kind + '"></canvas>' : kind) : '') +
             '<h3>' +
             title +
             (this.host.touch ? '' : '<span>' + how + '</span>') +
@@ -384,25 +392,31 @@ export class Options {
   moves() {
     const c = this.host.controls
     return this.cards(
-      MOVES.map(([t, a, x]) => [
+      MOVES.map(([t, a, x], i) => [
         t,
         (c.pad ? a.filter((n) => n !== 'right') : a)
           .map((n) => key(c.pad && n === 'left' ? 'Stick' : c.hint(n)))
           .join(''),
         x,
+        HOW[i],
       ])
     )
   }
   kit() {
     const h = (n) => key(this.host.controls.hint(n))
     return this.cards([
-      ...KIT.map((k) => [k.name, '', k.line, k.id]),
+      ...KIT.map((k) => [
+        k.name,
+        '',
+        k.line + '<em>' + POWERS[k.id - 1][(this.host.learn.host.prefs.facts?.race ?? 0) % 2] + '</em>',
+        k.id,
+      ]),
       [
         'How to use them',
         this.host.touch ? '' : h('fire') + h('back'),
         this.host.touch
-          ? 'Drive through a core to fill the slot. Tap it to fire, slide away from it to fire behind you.'
-          : 'Drive through a core, then fire. Look back as you fire and it goes behind you.',
+          ? 'Drive through one on the road. Tap the slot to fire, slide away from it to fire behind you.'
+          : 'Drive through one on the road, then fire. Look back as you fire and it goes behind you.',
         '',
       ],
     ])
@@ -453,19 +467,7 @@ export class Options {
         )
       const reset = el('cxReset')
       if (reset) reset.hidden = !c.changed
-    } else
-      this.tell(
-        this.host.touch
-          ? ''
-          : (name === 'Moves' ? key(c.pad ? 'A' : 'Enter') + ' Hints &nbsp; ' : '') +
-              key(c.pad ? 'RB' : 'Tab') +
-              ' Next page'
-      )
-    const h = el('cxHints')
-    if (h) {
-      h.lastChild.textContent = this.host.learn.on ? 'On' : 'Off'
-      h.setAttribute('aria-checked', this.host.learn.on)
-    }
+    } else this.tell(this.host.touch ? '' : key(c.pad ? 'RB' : 'Tab') + ' Next page')
     const v = this.root.querySelector('.cxSwitch b')
     if (v) v.textContent = c.set.rumble === false ? 'Off' : 'On'
     const o = this.root.querySelector('.cxSlide output')
@@ -517,7 +519,6 @@ export class Options {
       this.close()
       return true
     }
-    if (k === 'accept' && el('cxHints')) k = 'cx-hints'
     if (k === 'accept') {
       if (this.page < 2 && !(this.host.touch && !this.page)) this.catch()
       return true
@@ -547,9 +548,6 @@ export class Options {
       c.save()
       this.mark()
       c.pulse('burn')
-    } else if (what === 'hints') {
-      this.host.learn.turn()
-      this.mark()
     } else if (what === 'reset') {
       c.defaults()
       this.open()

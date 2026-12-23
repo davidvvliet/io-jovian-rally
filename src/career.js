@@ -1,8 +1,8 @@
 // The career: nine stops on the way in from the outermost moon to Jupiter. No story, no lives. First the rules, the save and
 // the numbers, which node can test; then the screen, class Career, which flies through voyage.js.
-//   STOPS[i]              {id, name, course | cup, duel | final}. voyage.js knows the view by the same id
+//   STOPS[i]              {id, name, course | cup, opens | final}. voyage.js knows the view by the same id
 //   passed(prefs,i)       has this stop been won. here(prefs): the next one to win, 9 when all are
-//   opens(id)             the duel that opens a bonus run, or -1. unlocked(prefs,id): may this course be raced outside the career
+//   opens(id)             the stop that opens a bonus run, or -1. unlocked(prefs,id): may this course be raced outside the career
 //   spec(prefs,i,...)     what host.play() needs to run it
 //   settle(prefs,i,res)   writes a result down, true when it counted
 //   complete(prefs)       {all,career,cup,medals} in per cent
@@ -11,7 +11,6 @@
 import { CUP, trophy } from './cups.js'
 import { globe } from './globes.js'
 import { Course, moons, COURSES, JUNIPER, STEP, title, sub } from './course.js'
-import { DRIVERS } from './rivals.js'
 import { KARTS, player } from './karts.js'
 import { diagram, el, icon, key, place } from './ui.js'
 import { coin, won, medalStyle } from './medals.js'
@@ -21,33 +20,26 @@ import { Voyage, calm } from './voyage.js'
 import { Ending, gild } from './ending.js'
 import { career as cue, ending } from './score.js'
 import { liveries, mix, worn } from './liveries.js'
-export { meet } from './karts.js'
 
 const race = (id, course, kart, line) => ({ id, course, kart, name: moons[course].name, need: 3, line })
-const duel = (id, course, rival, line) => ({
+const open = (id, course, line) => ({
   id,
-  duel: true,
   course,
-  rival,
-  get driver() {
-    return DRIVERS[rival]
-  },
-  get kart() {
-    return KARTS[rival + 1]
-  },
+  opens: true,
   get name() {
-    return this.driver.name
+    return title(course)
   },
-  need: 1,
+  need: 3,
+  laps: 3,
   line,
-})
+}) // clears the way to a run
 export const STOPS = [
   race('callisto', 3, 1, 'The oldest ground there is. Everybody starts somewhere.'),
   race('ganymede', 2, 2, 'Bigger than Mercury, with lights of its own in the sky.'),
   race('europa', 1, 3, 'Bright ice, and a whole ocean under it.'),
-  duel('under', 4, 0, 'Clean lines, no mistakes. Waits for yours.'),
+  open('under', 4, 'Below the ice of Europa: an ocean nobody has seen yet.'),
   race('io', 0, 4, 'Four hundred volcanoes, and Jupiter never lets go.'),
-  duel('tube', 5, 1, 'All throttle. Never lifts, not even for lava.'),
+  open('tube', 5, 'A river of lava dug this tunnel, and then ran out.'),
   {
     id: 'galilean',
     cup: CUP,
@@ -56,7 +48,7 @@ export const STOPS = [
     need: 3,
     line: 'All four moons in a row, and everyone is watching.',
   },
-  duel('ring', 6, 3, 'Drives sideways where there is nothing to fall on.'),
+  open('ring', 6, 'Jupiter has rings too. They are made of dust.'),
   {
     id: 'final',
     final: true,
@@ -71,7 +63,7 @@ export function passed(prefs, i) {
   const s = STOPS[i]
   return s.cup ? trophy(prefs) > 0 : !!prefs.career?.won.includes(s.id)
 }
-export const opens = (id) => STOPS.findIndex((s) => s.duel && s.course === id)
+export const opens = (id) => STOPS.findIndex((s) => s.opens && s.course === id)
 export const unlocked = (prefs, id) => {
   const i = opens(id)
   return i < 0 || !!prefs.open?.includes(id) || won(prefs, id) > 0 || passed(prefs, i)
@@ -135,7 +127,7 @@ export const LIDS = [
     a: 0x0c70c8,
     b: 0xe6ebef,
     c: 0x0d1a33,
-    ...own('under', 'Beat Vex Marrow in the career'),
+    ...own('under', 'Career: top three under the ice'),
   },
   {
     name: 'Rook',
@@ -143,7 +135,7 @@ export const LIDS = [
     a: 0xe2a010,
     b: 0x17181a,
     c: 0xefe8d6,
-    ...own('tube', 'Beat Ilse Rook in the career'),
+    ...own('tube', 'Career: top three in the lava tube'),
   },
   {
     name: 'Quill',
@@ -151,7 +143,7 @@ export const LIDS = [
     a: 0xb01230,
     b: 0x121315,
     c: 0xd79a3a,
-    ...own('ring', 'Beat Sable Quill in the career'),
+    ...own('ring', 'Career: top three on the ring run'),
   },
 ]
 export const PAINTS = [
@@ -193,7 +185,7 @@ export function tally(prefs, race, kart) {
   }
   t.drift = Math.round(t.drift + slid)
   slid = 0
-  t.time = Math.round((t.time + race.time) * 10) / 10
+  t.time = Math.round((t.time + race.time / (race.pace || 1)) * 10) / 10
   t.karts[kart] = Math.round((t.karts[kart] || 0) + race.laps * race.course.len)
 }
 
@@ -207,7 +199,7 @@ const CSS = `
 .cCard{display:flex;align-items:stretch;gap:1.5rem;margin-bottom:1.5rem;min-height:11.4rem}
 .cLegs{display:grid;grid-template-columns:repeat(4,1fr);gap:.55rem;width:100%}
 .cLegs div,.cMap,.career .choice button,.cArrow,.career .action.shut{background:linear-gradient(170deg,#ffffff2e,#ffffff08 30%,#0000 55%,#00000070),var(--steel),#454b55;border:.14rem solid;border-color:#a9b2be #6c7580 #23272e #7f8893;box-shadow:inset 0 .1rem #ffffff3d,inset 0 -.12rem .2rem #0008,0 .45rem 1.1rem #000a}
-.cLegs div,.cFace,.cMap{position:relative;border-radius:.45rem}.cFace{border:.14rem solid;border-color:#a9b2be #6c7580 #23272e #7f8893;box-shadow:0 .45rem 1.1rem #000a}
+.cLegs div,.cMap{position:relative;border-radius:.45rem}
 .cLegs div:before,.cMap:before{content:"";position:absolute;inset:.42rem .42rem auto;height:7.9rem;border-radius:.3rem;background:linear-gradient(#0a0d13,#1a2029);box-shadow:inset 0 .22rem .5rem #000d,0 1px #ffffff38}.cMap:before{height:auto;bottom:.42rem}.cLegs .globe,.cMap svg{position:relative}
 #menu:has(.reel){background:none}.reel{position:absolute;inset:0;pointer-events:none}.reel:before{content:"";position:absolute;inset:0;background:linear-gradient(92deg,#04081adb 0%,#090b2080 27%,transparent 49%),linear-gradient(0deg,#050817a6,transparent 19%);opacity:0;transition:opacity 2.5s}.reel:has(.logo):before,.reel:has(.count):before{opacity:1}
 .reel .count{position:absolute;left:max(7.6vw,(100vw - 152rem)/2);top:50%;transform:translateY(-50%);animation:cUp .5s cubic-bezier(.2,.8,.2,1)}.reel .count .head{font-size:2.5rem;margin:0 0 .4rem .4rem}.reel .count h1{margin:0;line-height:.95;white-space:nowrap;text-shadow:0 .5rem .1rem #0009,0 0 5rem #000b}
@@ -217,9 +209,6 @@ const CSS = `
 .cLegs div{padding:1rem .3rem .7rem;text-align:center;font:1.16rem Rally;letter-spacing:.03em;white-space:nowrap}
 .cLegs .globe{display:block;width:6.4rem;height:6.4rem;margin:0 auto 1.15rem}
 .cLegs .coin{position:absolute;right:.4rem;top:.4rem;width:1.9rem;height:1.9rem}
-.cFace{width:12.6rem;flex:none;overflow:hidden;background:radial-gradient(circle at 34% 24%,var(--team),#0b1020 74%)}
-.cFace img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.cFace:after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,#ffffff38,transparent 32%),linear-gradient(0deg,#050914b0,transparent 34%)}
 .cWho{align-self:center;font:1.38rem Rally;letter-spacing:.05em;text-transform:uppercase;line-height:1.25;display:grid;gap:.75rem}
 .cWho b{font-weight:400;font-size:2.3rem;color:#fff}.cWho span{color:#adbed5}
 .cWho .cTag{justify-self:start;background:var(--team);color:#070d1d;padding:.35rem .95rem .28rem;transform:skewX(-9deg)}
@@ -266,7 +255,7 @@ const CSS = `
  .cCheer{left:50%;top:12%}
 }
 @media(max-height:520px) and (min-aspect-ratio:1.151){
- .cPane{top:40%;width:46rem}.cPane h1,.cPane h1.long{font-size:4.1rem;margin-bottom:.6rem}.cLine{display:none}.cCard{min-height:8.4rem;margin-bottom:.8rem}.cLegs .globe{width:4.6rem;height:4.6rem;margin-bottom:.8rem}.cLegs div:before{height:5.5rem;inset:.3rem .3rem auto}.cLegs div{padding:.6rem .4rem .5rem}.cFace{width:9rem}.cMap{padding:.4rem}.cMap svg{width:8rem;height:7rem}
+ .cPane{top:40%;width:46rem}.cPane h1,.cPane h1.long{font-size:4.1rem;margin-bottom:.6rem}.cLine{display:none}.cCard{min-height:8.4rem;margin-bottom:.8rem}.cLegs .globe{width:4.6rem;height:4.6rem;margin-bottom:.8rem}.cLegs div:before{height:5.5rem;inset:.3rem .3rem auto}.cLegs div{padding:.6rem .4rem .5rem}.cMap{padding:.4rem}.cMap svg{width:8rem;height:7rem}
  .cGoal{padding:.5rem 0}.cGoal.prize{display:none}.career .choice{padding:.3rem 0 .5rem}.career .action{min-height:max(44px,4.6rem)}
  .cRail{bottom:5.6rem;height:5rem}.cSum{bottom:5rem}.career .footer{bottom:1.6rem}
 }
@@ -295,10 +284,9 @@ const faces = new Map(),
   METALS = ['', 'bronze', 'silver', 'gold']
 const sketches = new Map(),
   sketch = (id) => sketches.get(id) ?? sketches.set(id, diagram(new Course(id))).get(id)
-const span = (s) => (s.duel ? 'One lap' : 'Three laps')
 const prize = (s) =>
-  s.duel
-    ? title(s.course) + ', and ' + s.driver.name.split(' ')[1] + "'s helmet"
+  s.opens
+    ? title(s.course) + ' to race whenever you like, and a helmet'
     : s.final
       ? 'The night paint, and the way home'
       : (s.cup ? 'The trophy, and ' : '') + KARTS[s.kart].name + ' in heritage paint'
@@ -320,10 +308,6 @@ export class Career {
     if (!faces.has(what)) faces.set(what, portrait(this.host.view.gl, what))
     return faces.get(what)
   }
-  rider(s) {
-    const k = s.rival + 1
-    return k === player() ? 0 : k
-  } // whoever owns the kart you took drives Kestrel
   states() {
     const { prefs } = this.host,
       n = here(prefs)
@@ -413,19 +397,14 @@ export class Career {
     const s = STOPS[i],
       { prefs } = this.host
     this.cheer = { until: this.clock + (calm() ? 1.8 : 3), next: Math.min(here(prefs), STOPS.length - 1) }
-    const pic = s.cup
-      ? this.face(METALS[trophy(prefs)])
-      : s.duel
-        ? this.face(this.rider(s))
-        : s.final
-          ? this.face('gold')
-          : ''
+    const pic = s.cup ? this.face(METALS[trophy(prefs)]) : s.final ? this.face('gold') : ''
     const box = document.createElement('div')
     box.className = 'cCheer'
     box.innerHTML =
       (pic ? '<img src="' + pic + '" alt="">' : globe(s.course)) +
       '<h2>' +
-      (s.duel ? s.driver.name + ' beaten' : s.name + ' cleared') +
+      s.name +
+      ' cleared' +
       '</h2><p>' +
       prize(s) +
       '</p>'
@@ -470,17 +449,6 @@ export class Career {
         ' Difficulty</button></div></section>'
     )
     this.fill(false)
-    // The three faces take a moment to model, so they follow one a frame
-    const wait = STOPS.filter((s) => s.duel),
-      later = () => {
-        const s = this.on && wait.shift()
-        if (s) {
-          this.face(this.rider(s))
-          this.rail()
-          requestAnimationFrame(later)
-        }
-      }
-    requestAnimationFrame(later)
   }
   rail() {
     const { prefs } = this.host,
@@ -490,8 +458,7 @@ export class Career {
     if (!row.length) return
     STOPS.forEach((s, i) => {
       const b = row[i],
-        p = s.cup ? trophy(prefs) : 0,
-        f = s.duel && faces.get(this.rider(s))
+        p = s.cup ? trophy(prefs) : 0
       b.className =
         ['shut', 'next', 'done'][state[i]] +
         (i === this.at ? ' on' : '') +
@@ -500,11 +467,7 @@ export class Career {
         ? p
           ? '<img class="pot_" src="' + this.face(METALS[p]) + '" alt="">'
           : icon('cup')
-        : s.duel
-          ? f
-            ? '<img src="' + f + '" alt="">'
-            : icon('flag')
-          : globe(s.course)
+        : globe(s.course)
     })
     el('menu').querySelector('.cBar i').style.width = (n < 0 ? 100 : (n / (STOPS.length - 1)) * 100) + '%'
   }
@@ -517,8 +480,7 @@ export class Career {
       done = states[i] === 2,
       q = complete(prefs)
     if (!root) return
-    const best = s.cup && prefs.cups?.[prefs.level],
-      kart = s.duel && KARTS[this.rider(s)]
+    const best = s.cup && prefs.cups?.[prefs.level]
     const card = s.cup
       ? '<div class="cLegs">' +
         s.cup.courses
@@ -527,35 +489,19 @@ export class Career {
           )
           .join('') +
         '</div>'
-      : s.duel
-        ? '<div class="cFace" style="--team:' +
-          kart.color +
-          '"><img src="' +
-          this.face(this.rider(s)) +
-          '" alt=""></div><div class="cWho" style="--team:' +
-          kart.color +
-          '"><span class="cTag">' +
-          kart.num +
-          ' ' +
-          kart.name +
-          '</span><b>' +
-          title(s.course) +
-          '</b><span>Just the two of you. ' +
-          span(s) +
-          '</span></div>'
-        : '<div class="cMap">' +
-          sketch(s.course) +
-          '</div><div class="cWho" style="--team:#ffbd23"><span class="cTag">' +
-          (s.final ? 'The final' : 'Circuit') +
-          '</span><b>' +
-          (s.final ? span(s) : sub(s.course)) +
-          '</b><span>' +
-          (s.final ? 'All five rivals' : span(s) + ', all five rivals') +
-          '</span></div>'
-    const goal = s.duel ? 'Beat ' + s.driver.name : s.final ? 'Win the race' : 'Finish in the top three'
+      : '<div class="cMap">' +
+        sketch(s.course) +
+        '</div><div class="cWho" style="--team:#ffbd23"><span class="cTag">' +
+        (s.final ? 'The final' : s.opens ? 'Bonus run' : 'Circuit') +
+        '</span><b>' +
+        (s.final ? 'Three laps' : sub(s.course)) +
+        '</b><span>' +
+        (s.final ? 'All five rivals' : 'Three laps, all five rivals') +
+        '</span></div>'
+    const goal = s.final ? 'Win the race' : 'Finish in the top three'
     root.querySelector('.cPane').innerHTML =
       '<div class="head">' +
-      (s.duel ? 'Duel' : s.final ? 'Final' : 'Career') +
+      (s.final ? 'Final' : 'Career') +
       ' • Stop ' +
       (i + 1) +
       ' of ' +
@@ -629,12 +575,11 @@ export class Career {
     this.close()
     host.sound('start')
     host.garage(
-      s.duel ? 'Duel with ' + s.driver.name : s.name,
+      s.name,
       back,
       () =>
         host.play({
-          ...(s.cup ? { cup: s.cup } : { id: s.course }),
-          rivals: s.duel ? [s.rival] : 5,
+          ...(s.cup ? { cup: s.cup } : { id: s.course, laps: s.laps }),
           head: 'Career • Stop ' + (i + 1) + ' • ' + s.name,
           need: s.need,
           leave: back,
