@@ -405,7 +405,6 @@ strong {
 .pick {
   width: 41rem;
   top: 47.4%;
-  min-height: 57.75rem;
 }
 .pick .head {
   display: flex;
@@ -418,7 +417,7 @@ strong {
 .tabItems {
   display: grid;
   gap: 0.65rem;
-  margin-bottom: 0.9rem;
+  margin: 0.9rem 0;
 }
 .tabItems button {
   display: flex;
@@ -740,7 +739,6 @@ strong {
   }
   .pick {
     top: 59%;
-    min-height: 67rem;
   }
   .route {
     top: 6%;
@@ -1191,10 +1189,6 @@ strong {
   .pick {
     top: 46%;
     width: 45rem;
-    min-height: 59.96rem;
-  }
-  .pick .tabs button {
-    font-size: 1.6rem;
   }
 }
 

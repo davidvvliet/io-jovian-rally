@@ -1,7 +1,7 @@
 // Bronze, silver and gold on every course, in single races, cups and time trials alike. Above gold, for experts, iridium.
 //   won(prefs,id)                 0 none, 1 bronze, 2 silver, 3 gold, 4 iridium. Kept in prefs.medals[id]
 //   earn(prefs,id,time,rookie,kit)  stores a better medal and returns it, or 0. A race on Rookie gives silver at best, one with power-ups gold
-//   medalCount(prefs), count(prefs,rank)   how many of the eight
+//   medalCount(prefs), count(prefs,rank)   how many of the five
 //   medalRow(prefs,id)            the three target times, for course select
 //   medalLine(prefs,id,time,got)  the medal and the next target, for the results
 //   present(view,course,rank,first,time,sound)   the award: a shot like those in finale.js, with .card and .done

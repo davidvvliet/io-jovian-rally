@@ -1,4 +1,4 @@
-// Small pictures of the worlds for the menus: the four moons, Jupiter and the cylinder, baked and lit like those the career flies past.
+// Small pictures of the worlds for the menus: the four moons and the cylinder, baked and lit like those the career flies past.
 //   globe(id)               the <img> for a course. A bonus run shows the world it belongs to
 //   paintGlobes(gl,idle)    once, from the title on: one picture at a time, only while idle() says so. Until then a dark disc stands there
 import * as T from 'three'
@@ -48,7 +48,7 @@ export async function paintGlobes(gl, idle) {
   const compiled = gl.compileAsync(first, cam)
   gl.setRenderTarget(was)
   await compiled
-  for (const what of [1, 2, 3, 4, 'station', 'jupiter']) {
+  for (const what of [1, 2, 3, 4, 'station']) {
     await wait()
     const s = new T.Scene()
     let far = 6.05

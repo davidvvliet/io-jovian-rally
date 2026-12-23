@@ -1,17 +1,5 @@
 import { modes as graphicsModes } from './graphics.js'
-import {
-  Course,
-  moons,
-  registerRuns,
-  STEP,
-  wrap,
-  CIRCUITS,
-  RUNS,
-  COURSES,
-  title,
-  sub,
-  called,
-} from './course.js'
+import { Course, moons, registerRuns, STEP, wrap, COURSES, title, sub, called } from './course.js'
 import { bonusData } from './bonus.js'
 import { View } from './view.js'
 import { Motion, board } from './motion.js'
@@ -36,11 +24,9 @@ import { Controls, cap } from './controls.js'
 import { Options } from './options.js'
 import { trim, shut } from './bench.js'
 import { Learn } from './learn.js'
-import { Career, opens, unlocked, slide, tally } from './career.js'
+import { Career, slide, tally } from './career.js'
 registerRuns(bonusData)
-const lists = [CIRCUITS, RUNS],
-  listOf = (i) => lists.findIndex((l) => l.includes(i)),
-  laps = (i) => (listOf(i) ? 1 : 3)
+const LAPS = 3
 const menu = el('menu'),
   utility = el('utility'),
   hud = el('hud')
@@ -116,7 +102,6 @@ let boost = false,
   launch = false,
   wasGas = false
 let sel = 0,
-  tab = 0,
   shown = -1,
   jump = false,
   item = false,
@@ -310,34 +295,22 @@ function championship() {
     })
   )
 }
-// Course select. A bonus run is shut until its stop of the career is cleared, and says so
+// Course select: the five maps, all of them open from the first day
 let told = {} // the facts of this visit: looking through the courses must not use them up
 function pick(next = id) {
   if (state !== 'pick') told = {}
   id = next
-  tab = listOf(id)
-  if (!tab) suburbWarm() // the houses of Juniper Heights are built in idle moments, before anybody goes there
-  const open = unlocked(prefs, id),
-    stop = opens(id),
-    time = prefs.records[recordKey()] / (mode === 'trial' ? pace() : 1)
+  suburbWarm() // the houses of Juniper Heights are built in idle moments, before anybody goes there
+  const time = prefs.records[recordKey()] / (mode === 'trial' ? pace() : 1)
   paced(pace())
   background(id, true)
-  const items = lists[tab]
-    .map((k) => {
-      const free = unlocked(prefs, k)
-      return button(
-        'pick' + k,
-        globe(k) +
-          '<span>' +
-          title(k) +
-          '<small>' +
-          (free ? sub(k) : 'Career stop ' + (opens(k) + 1)) +
-          '</small></span>' +
-          (free ? coin(medal(prefs, k)) : icon('lock')),
-        'class="selectable' + (k === id ? ' on' : '') + (free ? '' : ' shut') + '"'
-      )
-    })
-    .join('')
+  const items = COURSES.map((k) =>
+    button(
+      'pick' + k,
+      globe(k) + '<span>' + title(k) + '<small>' + sub(k) + '</small></span>' + coin(medal(prefs, k)),
+      'class="selectable' + (k === id ? ' on' : '') + '"'
+    )
+  ).join('')
   screen(
     'pick',
     '<section class="courses pick"><div class="head">' +
@@ -347,27 +320,16 @@ function pick(next = id) {
       ' / ' +
       COURSES.length +
       ' medals</span></div>' +
-      '<div class="tabs">' +
-      ['Circuits', 'Bonus runs']
-        .map((label, i) => button('tab' + i, label, i === tab ? 'class="active"' : ''))
-        .join('') +
-      '</div>' +
       '<div class="tabItems">' +
       items +
       '</div>' +
-      (!open
-        ? '<p class="trialtip">Finish in the top three at career stop ' +
-          (stop + 1) +
-          ', and ' +
-          title(id) +
-          ' is yours to race.</p>'
-        : mode === 'trial'
-          ? '<p class="trialtip">Race your own ghost. Gold unlocks the works ghost. Press ' +
-            cap(controls.keys.ghost[0]) +
-            ' to switch.</p>'
-          : settings()) +
+      (mode === 'trial'
+        ? '<p class="trialtip">Race your own ghost. Gold unlocks the works ghost. Press ' +
+          cap(controls.keys.ghost[0]) +
+          ' to switch.</p>'
+        : settings()) +
       '<div class="menuList">' +
-      (open ? action('start', 'play', 'Choose kart') : action('earn', 'orbit', 'Career stop ' + (stop + 1))) +
+      action('start', 'play', 'Choose kart') +
       '</div></section>' +
       '<div class="route">' +
       diagram(course) +
@@ -376,7 +338,8 @@ function pick(next = id) {
       '</h2><p>' +
       (course.len / 1000).toFixed(2) +
       ' km<i></i>' +
-      (laps(id) > 1 ? laps(id) + ' laps' : '1 lap') +
+      LAPS +
+      ' laps' +
       '<i></i>Best ' +
       (time ? format(time) : '—') +
       '</p>' +
@@ -386,8 +349,7 @@ function pick(next = id) {
       '</div>' +
       '<div class="footer">' +
       backBtn() +
-      button('nextTab', key('Tab') + (tab ? ' Circuits' : ' Bonus runs'), 'class="keys"') +
-      (mode === 'trial' || !open ? '' : kitKey()) +
+      (mode === 'trial' ? '' : kitKey()) +
       '</div>'
   )
 }
@@ -496,7 +458,7 @@ function finish() {
     kit = !!race.kit,
     mine = recordKey(id, kit)
   // A trial is always driven in the same class and keeps the time of its ghost. A race keeps real seconds
-  const own = r.laps === laps(id),
+  const own = r.laps === LAPS,
     clock = r.time / r.pace,
     kept = own ? prefs.records[mine] : 0,
     pb = trial ? kept / r.pace : kept,
@@ -540,7 +502,7 @@ function finish() {
       })
       score.sort((a, b) => b.pt - a.pt || a.time - b.time)
       cupPlace = score.findIndex((q) => q.name === 'You') + 1
-      if (round === 3) recordCup(prefs, prefs.level, cupPlace)
+      if (round === grand.courses.length - 1) recordCup(prefs, prefs.level, cupPlace)
       rows = score
         .map(
           (s, i) =>
@@ -577,7 +539,7 @@ function finish() {
         )
         .join('')
     save()
-    const last = !grand || round === 3,
+    const last = !grand || round === grand.courses.length - 1,
       won = (grand ? cupPlace : r.place) <= (stage?.need || 1)
     if (stage && last)
       stage.result = {
@@ -598,7 +560,7 @@ function finish() {
             (prefs.level ? action('retryEasier', 'restart', 'Try again on ' + levels[prefs.level - 1]) : '') +
             on
         : grand
-          ? round < 3
+          ? round < grand.courses.length - 1
             ? action('next', 'flag', 'Next circuit')
             : action('prix', 'cup', 'New cup')
           : action('start', 'restart', 'Race again')
@@ -606,7 +568,7 @@ function finish() {
       r.rookie && last && (grand ? cupPlace : r.place) === 1
         ? action('sport', 'flag', (stage ? 'Continue' : grand ? 'New cup' : 'Race again') + ' on Sport')
         : '' // won on Rookie: time for the next level
-    const overall = grand && round === 3 ? score.find((s) => s.name === 'You') : null
+    const overall = grand && round === grand.courses.length - 1 ? score.find((s) => s.name === 'You') : null
     const time = overall ? overall.time : clock
     const caption = overall
       ? 'Cup time'
@@ -641,8 +603,10 @@ function finish() {
       screen(
         'results',
         panel(
-          grand ? grand.name + ' • ' + (round + 1) + ' / 4 • ' + title(id) : called(id),
-          grand && round === 3
+          grand
+            ? grand.name + ' • ' + (round + 1) + ' / ' + grand.courses.length + ' • ' + title(id)
+            : called(id),
+          grand && round === grand.courses.length - 1
             ? place(cupPlace) + ' overall'
             : trial
               ? 'Trial complete'
@@ -673,7 +637,7 @@ function finish() {
         )
       )
     const rest = () => {
-      if (!grand || round < 3) return show()
+      if (!grand || round < grand.courses.length - 1) return show()
       podium(view, score, grand.name)
       sound.fx('cup')
       screen('finish', view.shot.card)
@@ -728,8 +692,7 @@ function back() {
 }
 function advance(dir) {
   if (state === 'pick') {
-    const l = lists[tab]
-    pick(l[wrap(l.indexOf(id) + dir, l.length)])
+    pick(COURSES[wrap(COURSES.indexOf(id) + dir, COURSES.length)])
     return
   }
   if (state === 'prix') return command('level' + wrap(prefs.level + dir, levels.length))
@@ -768,15 +731,11 @@ function command(k) {
     shown = -1
     career.open()
   }
-  if (k === 'earn') {
-    shown = -1
-    career.open(undefined, opens(id))
-  }
   if (k === 'race' || k === 'trial') {
     mode = k
     grand = null
-    pick(tab ? 0 : id)
-  } // from the title one always sees the four moons and the cylinder
+    pick()
+  }
   if (k === 'prix') {
     grand = null
     championship()
@@ -795,8 +754,6 @@ function command(k) {
     save()
     championship()
   }
-  if (k.startsWith('tab')) pick(lists[+k.slice(3)][0])
-  if (k === 'nextTab' && state === 'pick') pick(lists[1 - tab][0])
   if (k === 'kit') {
     prefs.kit = !learn.kit()
     save()
@@ -873,7 +830,12 @@ function command(k) {
     start()
     return
   }
-  if (k === 'quit' && grand && (state === 'pause' || (state === 'results' && round < 3))) return confirmExit()
+  if (
+    k === 'quit' &&
+    grand &&
+    (state === 'pause' || (state === 'results' && round < grand.courses.length - 1))
+  )
+    return confirmExit()
   if ((k === 'quit' || k === 'abandon') && stage) {
     const s = stage
     restoreCup = null
@@ -927,7 +889,6 @@ function press(code) {
   }
   if (state === 'drive') return motion.hurry()
   if (code === 'Enter' || code === 'Space') command('accept')
-  if (code === 'Tab' && state === 'pick') command('nextTab')
   if (code === 'KeyH' && state === 'home') command('help')
   if (code === 'KeyU' && (state === 'prix' || (state === 'pick' && mode !== 'trial'))) command('kit')
   if (code === 'KeyV' && state === 'home') command('audio')
@@ -1073,7 +1034,10 @@ function render(dt) {
     wall = dt
   if (motion.held) dt = 0
   // Reserve the last half-second before launch for the race itself.
-  if (grand && ((live && count < 2.85 && count > 0.55) || (state === 'results' && round < 3)))
+  if (
+    grand &&
+    ((live && count < 2.85 && count > 0.55) || (state === 'results' && round < grand.courses.length - 1))
+  )
     preparePodium(view)
   if (live || view.shot || !view.race) {
     worldTime += dt

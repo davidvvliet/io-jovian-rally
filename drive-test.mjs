@@ -2,7 +2,7 @@
 // This exercises the same Race.step and held digital controls as the game.
 // The lap drivers have no DOM, playback clock, direct kart movement or access to the rivals' plan.
 import assert from 'node:assert/strict'
-import { Course, COURSES, STEP, angle, registerRuns, wrap } from './src/course.js'
+import { Course, COURSES, RUNS, STEP, angle, registerRuns, wrap } from './src/course.js'
 import { Race } from './src/physics.js'
 import { recordId, recordVersion } from './src/ghost.js'
 import { worksLap } from './src/works.js'
@@ -765,7 +765,7 @@ function progression(courses) {
   assert.equal(io.leap, leap, 'works lap changed the player replay path')
   assert(!live.eruption.on)
   assert.equal(trophy(prefs), 2)
-  assert.deepEqual(CUP.courses, [0, 1, 2, 3])
+  assert.deepEqual(CUP.courses, COURSES)
   recordCup(prefs, 0, 1)
   recordCup(prefs, 0, 5)
   assert.deepEqual(prefs.cups, { 0: 1, 2: 2 })
@@ -785,7 +785,7 @@ function progression(courses) {
     assert.equal(earn(prefs, id, bronze), 0)
     assert.equal(won(prefs, id), 4)
   }
-  assert.equal(medalCount(prefs), courses.length)
+  assert.equal(medalCount(prefs), COURSES.length)
   assert.equal(KARTS.length, 6)
   for (const [i, kart] of KARTS.entries()) {
     choose(i)
@@ -803,7 +803,7 @@ function progression(courses) {
 }
 
 registerRuns(bonusData)
-const courses = [...COURSES].sort((a, b) => a - b).map((id) => new Course(id)) // the first seven stand at their own number, Juniper Heights last
+const courses = [...COURSES, ...RUNS].sort((a, b) => a - b).map((id) => new Course(id)) // the first seven stand at their own number, Juniper Heights last
 assert.deepEqual(
   courses.map((c) => c.id),
   [0, 1, 2, 3, 4, 5, 6, 118]

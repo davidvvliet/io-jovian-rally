@@ -97,8 +97,8 @@ export function board(r, { grand, round, score, id, level, time, caption, best }
     return {
       ...base,
       title: grand.name.toUpperCase(),
-      sub: 'RACE ' + (round + 1) + ' OF 4  •  ' + track,
-      head: round === 3 ? 'CUP TIME' : 'TIME',
+      sub: 'RACE ' + (round + 1) + ' OF ' + grand.courses.length + '  •  ' + track,
+      head: round === grand.courses.length - 1 ? 'CUP TIME' : 'TIME',
       points: true,
       rows: score.map((s) => ({
         name: s.name.toUpperCase(),

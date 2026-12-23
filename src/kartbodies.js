@@ -3096,17 +3096,17 @@ const bodies = [
       },
       { crease: 0.3, ribs: null, seams: Array.from({ length: 8 }, (_, k) => ((k * R) / 8) | 0) }
     )
-    b.at([0, 1.46, 0], [0, 0, 0], () =>
-      b.lathe(
+    for (const i of sides)
+      b.pipe(
         M.brake,
-        [
-          [0.995, -2.43],
-          [0.97, -2.445],
-          [0.945, -2.43],
-        ],
-        R
+        Array.from({ length: F ? 7 : 4 }, (_, j) => {
+          const a = -0.62 + (j / (F ? 6 : 3)) * 0.46
+          return [i * cos(a) * 0.97, 1.46 + sin(a) * 0.97, -2.425]
+        }),
+        0.034,
+        F ? 6 : 4,
+        F ? 8 : 4
       )
-    )
     for (const a of [0, Math.PI, -X])
       b.at([0, 1.42, 0], [0, 0, a - X], () =>
         b.plate(

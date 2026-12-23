@@ -155,12 +155,12 @@ export const moons = [
     jumps: [0.072, 0.357, 0.692],
   },
 ]
-// Eight courses. Juniper Heights keeps the number it has always had, so that every record, medal and ghost in a save stays right.
-// moons[] is empty between 6 and 118: go through CIRCUITS, RUNS or COURSES, never by counting.
+// Five maps. Juniper Heights keeps the number it has always had, so that every record, medal and ghost in a save stays right.
+// moons[] is empty between 6 and 118: go through COURSES, never by counting. RUNS, once courses of their own, can still be loaded,
+// but nothing in the menus leads there: their worlds move into Europa, Io and Juniper Heights.
 export const JUNIPER = 118,
-  CIRCUITS = [0, 1, 2, 3, JUNIPER],
-  RUNS = [4, 5, 6],
-  COURSES = [...CIRCUITS, ...RUNS]
+  COURSES = [0, 1, 2, 3, JUNIPER],
+  RUNS = [4, 5, 6]
 // Lava Tube and Ring Run are registered at startup
 export function registerRuns(extras) {
   extras.forEach((m, i) => (moons[5 + i] = m))

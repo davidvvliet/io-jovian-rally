@@ -3,7 +3,7 @@
 // draws lit spheres. Nothing here knows the rules.
 //   const v=new Voyage(gl,stars)   v.scenery is what view.load(...,stage) wants as stage.scenery: it draws nothing and frees the maps
 //   v.build(scene)                 v.mark(states)   0 shut, 1 next, 2 done, per stop
-//   v.fly(u)                       where on the line, 0 to 8; v.update(dt)   v.aim(cam,w,h,t)
+//   v.fly(u)                       where on the line, 0 to 5; v.update(dt)   v.aim(cam,w,h,t)
 import * as T from 'three'
 import { clamp, lerp, random, PI, TAU } from './mesh.js'
 import { belts } from './sky.js'
@@ -179,7 +179,7 @@ const SPACE = {
     gl_FragColor=vec4(c,1.);
   }`,
 }
-// A line of light in the world, drawn with a width in pixels. along runs from 0 to 8 with the stops
+// A line of light in the world, drawn with a width in pixels. along runs from 0 to 5 with the stops
 const TRAIL = {
   vertexShader: `
   attribute vec3 ahead;attribute vec2 edge;varying vec2 vE;varying float vD;uniform vec2 view;uniform float px;
@@ -205,25 +205,22 @@ const BODIES = {
   callisto: [[4, 1.42, 0, 0, 0, 1.0]],
   ganymede: [[3, 1.55, 0, 0, 0, 0.3]],
   europa: [[2, 1.5, 0, 0, 0, 0.9]],
-  under: [],
   io: [[1, 1.5, 0, 0, 0, 2.25]],
-  tube: [],
-  galilean: [
+  station: [],
+  prix: [
     [3, 1.35, 0, 0, 0, 0.3],
     [1, 0.86, -3.15, 1.25, -5.5, 2.25],
     [2, 0.74, 2.75, 1.75, -4, 0.9],
     [4, 1.32, 3.6, -2.0, -8, 1.0],
   ],
-  ring: [['rust', 0.95, 0.2, 0.1, 0, 1]],
-  station: [],
 }
-// A run is raced over the moon of the stop before it: the same globe, closer and from its other side
-const CLOSER = { under: 2.7, tube: 2.15 },
-  IN = V(0.38, -0.48, 3.68)
-export const ORDER = ['callisto', 'ganymede', 'europa', 'under', 'io', 'tube', 'galilean', 'ring', 'station']
+// Whoever stays at Europa or Io drifts closer and sees the other side: how far the globe turns meanwhile, and how the camera goes
+const CLOSER = { europa: 2.7, io: 2.15 },
+  IN = V(-0.38, 0.48, -3.68)
+export const ORDER = ['callisto', 'ganymede', 'europa', 'io', 'station', 'prix']
 const LAST = ORDER.length - 1,
-  RING = ORDER.indexOf('ring'),
-  CUP = ORDER.indexOf('galilean'),
+  TOWN = ORDER.indexOf('station'),
+  CUP = ORDER.indexOf('prix'),
   STEP = 50,
   HERO = V(0.45, -0.62, -8.9)
 // Jupiter: half its angle in degrees, as wide as it really stands over each of the four, then where its centre stands, degrees right and up
@@ -231,20 +228,16 @@ const JOVE = [
   [2.2, 11.7, 7.4],
   [3.8, 12.3, 7.1],
   [6.1, 12.8, 6.5],
-  [6.8, 13, 6.3],
   [9.8, 13.5, 5.3],
-  [11, 13.9, 4.8],
-  [14, 14.8, 3.6],
-  [19, 16.5, 1],
+  [18, 16.2, 1.4],
   [24, 18.5, -3],
 ]
 // The way leads up and to the right, winding a little, so the next stops always stand clear above the one in front
-const PLACE = ORDER.map((name, i) => {
-  const near = CLOSER[name],
-    j = i - (near ? 1 : 0) - ORDER.slice(0, i - (near ? 1 : 0)).filter((n) => CLOSER[n]).length,
-    p = V(j * 7.2 + 4.6 * sin(j * 2.1 + 0.3), j * 10.2 + 2.2 * cos(j * 1.7), -j * STEP)
-  return near ? p.sub(IN) : p
-})
+const PLACE = ORDER.map((_, j) =>
+  V(j * 7.2 + 4.6 * sin(j * 2.1 + 0.3), j * 10.2 + 2.2 * cos(j * 1.7), -j * STEP)
+)
+const FULL = V(0.15, 0.55, -1.5),
+  SMALL = V(-1.95, -1.15, -2.2)
 const path = new T.CatmullRomCurve3(
   PLACE.map((p) => p.clone()),
   false,
@@ -274,6 +267,7 @@ export class Voyage {
     this.maps = {}
     this.queue = []
     this.u = this.goal = 0
+    this.close = ORDER.map(() => 0)
     this.speed = 0
     this.time = 0
     this.scenery = () => {}
@@ -479,26 +473,24 @@ export class Voyage {
           })
           return m
         })
-      const near = CLOSER[name],
-        hero = BODIES[ORDER[j - (near ? 1 : 0)]][0],
-        R = name === 'ring' ? 1.75 : name === 'station' ? 0 : hero[1] * (near ? 1.17 : 1.42),
+      const hero = BODIES[name][0],
+        R = hero ? hero[1] * 1.42 : 0,
         loop = []
-      const heart = near ? PLACE[j - 1] : at
       for (let i = 0; i <= 96; i++) {
         const a = (i / 96) * TAU,
           p = V(cos(a) * R, sin(a) * R * 0.22, sin(a) * R).applyAxisAngle(
             V(0, 0, 1),
             -0.32 + 0.2 * sin(j * 2.3)
           )
-        loop.push(p.add(heart))
+        loop.push(p.add(at))
       }
       return { at, moons, ring: R ? this.line(loop, (i) => 0, true) : null }
     })
     this.station = buildStation(scene, V(-0.36, 0.56, 0.74).normalize(), this.jove) // lit a little more from our side than the moons, or its hull would stand in the dark
-    this.station.root.position.copy(PLACE[LAST]).add(V(0.15, 0.55, -1.5))
+    this.station.root.position.copy(PLACE[TOWN]).add(FULL)
     this.station.root.scale.setScalar(0.92)
     this.station.set({ night: 0.42 })
-    // Loose stones along the ring of Jupiter
+    // Loose stones along the ring of Jupiter, below the town
     this.stones(scene)
   }
   stones(scene) {
@@ -507,7 +499,7 @@ export class Voyage {
       geo = new T.IcosahedronGeometry(1, 4),
       p = geo.attributes.position,
       N = geo.attributes.normal,
-      c = PLACE[RING]
+      c = PLACE[TOWN]
     const dent = (v) => {
       const k =
         1 +
@@ -596,6 +588,12 @@ export class Voyage {
         this.speed += (w * w * (this.goal - this.u) - 2 * w * this.speed) * d
         this.u += this.speed * d
       }
+    ORDER.forEach((name, i) => {
+      if (CLOSER[name])
+        this.close[i] = clamp(
+          this.close[i] + (!calm() && this.goal === i && Math.abs(this.u - i) < 0.02 ? dt / 9 : -dt / 1.1)
+        )
+    })
     this.now.value += (Math.min(this.reach ?? 0, LAST) - this.now.value) * Math.min(1, dt * 1.6)
   }
   aim(cam, w, h, t) {
@@ -607,6 +605,8 @@ export class Voyage {
     cam.clearViewOffset()
     const sway = calm() ? 0 : 1
     cam.position.copy(p).sub(HERO)
+    const near = smooth(Math.max(...this.close))
+    cam.position.addScaledVector(IN, near)
     if (thin) cam.position.z += 1.6
     cam.position.x += sway * 0.1 * sin(t * 0.23)
     cam.position.y += sway * 0.07 * sin(t * 0.31)
@@ -650,7 +650,7 @@ export class Voyage {
         m.scale.setScalar(d.r * here)
         m.rotation.set(
           d.tilt,
-          d.yaw + (CLOSER[ORDER[i + 1]] ?? 0) * smooth(u, i, i + 1) + d.rate * this.time * sway,
+          d.yaw + (CLOSER[ORDER[i]] ?? 0) * smooth(this.close[i]) + d.rate * this.time * sway,
           0
         )
         m.updateMatrix()
@@ -659,12 +659,17 @@ export class Voyage {
     this.stops.forEach((s, i) => {
       if (s.ring)
         s.ring.material.uniforms.dim.value =
-          s.dim *
-          (CLOSER[ORDER[i]] || CLOSER[ORDER[i + 1]] || i === CUP ? smooth(1 - Math.abs(i - u), 0, 0.7) : 1)
+          s.dim * (i === CUP ? smooth(1 - Math.abs(i - u), 0, 0.7) : 1 - smooth(this.close[i], 0, 0.35))
     })
-    this.belt.visible = Math.abs(u - RING) < 2.2
-    this.station.root.visible = u > LAST - 3
-    if (this.station.root.visible) this.station.update(this.time, sway * 0.11)
+    // The town stands at its stop, and once more, small, among the moons of the cup: it has long passed behind the camera when it moves there
+    const { root } = this.station,
+      far = u > TOWN + 0.55,
+      k = far ? smooth(u, TOWN + 0.55, CUP) : 1
+    root.position.copy(PLACE[far ? CUP : TOWN]).add(far ? SMALL : FULL)
+    root.scale.setScalar(far ? 0.3 * k + 1e-3 : 0.92)
+    this.belt.visible = Math.abs(u - TOWN) < 2.2
+    root.visible = u > TOWN - 3
+    if (root.visible) this.station.update(this.time, sway * 0.11)
   }
   dispose() {
     for (const rt of this.made) rt.dispose()
