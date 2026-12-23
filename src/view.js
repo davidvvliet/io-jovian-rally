@@ -10,11 +10,12 @@ import { makeKart } from './kart.js'
 import { player, kartOf } from './karts.js'
 import { WHEELS } from './ride.js'
 import { ice } from './ice.js'
-import { volcanoes, buildVolcanoes } from './io.js'
-import { buildTrack, layTrack, glow, titleTrack } from './road.js'
+import { volcanoes, SURGE } from './io.js'
+import { buildTrack, glow, titleTrack } from './road.js'
 import { launcher } from './launch.js'
 import { Effects } from './effects.js'
-import { surfaceMaterial, scroll } from './surface.js'
+import { Tread } from './tread.js'
+import { scroll } from './surface.js'
 import { bonusWorld } from './bonus.js'
 import { wonder, warm } from './wonders.js'
 
@@ -22,41 +23,53 @@ import { Post } from './post.js'
 import { Aurora } from './aurora.js'
 import { Shower } from './shower.js'
 import { Fracture } from './fracture.js'
-import { Blast } from './blast.js'
+import { Nightfall } from './nightfall.js'
+import { caves } from './cave.js'
 import { Graphics } from './graphics.js'
 import { Looks } from './looks.js'
 import { KitView, JETS } from './kitview.js'
+import { TideView } from './tide-view.js'
+import { Course } from './course.js'
+import { finishBuild } from './mesh.js'
+import { sliced, newJob, go, ready, last, REST } from './ahead.js'
+import { remember, stand, hold } from './again.js'
+const GRADE = [0, 0]
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
 
-function drop(scene) {
+function drop(scene, stays) {
+  // a scene, or a list of things of it. stays: what is still in use
   // At most one scene is resident. Cached canvases survive a GPU disposal
   // and Three will reupload them the next time that material is used.
   const owned = new Set()
-  scene?.traverse((o) => {
-    if (o.geometry && !o.isSprite) owned.add(o.geometry)
-    if (o.material) {
-      owned.add(o.material)
-      if (o.material.map) owned.add(o.material.map)
-      if (o.material.lightMap) owned.add(o.material.lightMap)
-      for (const uniform of Object.values(o.material.uniforms ?? {}))
-        if (uniform.value?.isTexture) owned.add(uniform.value)
-    }
-  })
-  for (const v of owned) v.dispose()
+  for (const root of Array.isArray(scene) ? scene : scene ? [scene] : [])
+    root.traverse((o) => {
+      if (o.isInstancedMesh) o.dispose()
+      if (o.geometry && !o.isSprite) owned.add(o.geometry)
+      if (o.material) {
+        owned.add(o.material)
+        if (o.material.map) owned.add(o.material.map)
+        if (o.material.lightMap) owned.add(o.material.lightMap)
+        for (const uniform of Object.values(o.material.uniforms ?? {}))
+          if (uniform.value?.isTexture) owned.add(uniform.value)
+      }
+    })
+  for (const v of owned) if (!stays?.has(v)) v.dispose()
 }
-// Geometry only. The title keeps the GPU until the player leaves it.
-function* prepareIo(job) {
-  const { scene, course } = job
-  job.scenery = yield* buildVolcanoes(scene, course)
-  yield
-  surfaceMaterial(0, 'deck')
-  yield
-  surfaceMaterial(0, 'shoulder')
-  yield
-  job.track = yield* layTrack(scene, course)
-  yield
-  job.landmarks = new Landmarks(scene, course, true)
-  yield* job.landmarks.build()
+// A map that was begun and that nobody drives on after all
+function forget(job) {
+  if (!job) return
+  job.work = job.more = job.spare = null
+  job.scenery?.dispose?.()
+  job.landmarks?.dispose()
+  drop(job.scene)
+}
+// The haze and how far one sees
+function haze(scene, c) {
+  scene.fog = new T.Fog(
+    [0x71372f, 0x628abe, 0x356778, 0x725066, 0x052034, 0x582113, 0x2e2338][c.id] ?? 0x6f4c4e,
+    c.surface === 4 ? 19 : 94,
+    c.surface === 4 ? 167 : 474
+  )
 }
 const sin = Math.sin,
   cos = Math.cos
@@ -124,21 +137,90 @@ export class View {
     if (!job) return
     if (job.work && ms > 0) {
       const end = performance.now() + ms
+      if (ms === Infinity) job.hurry = true
       do {
-        if (job.work.next().done) {
+        const step = job.work.next()
+        if (step.done) {
           job.work = null
           break
         }
+        if (step.value === REST) break
       } while (performance.now() < end)
     }
     if (this.scene === job.scene && !job.work) {
       this.scenery = job.scenery
       this.track = job.track
-      this.landmarks = job.landmarks
+      this.landmarks = job.landmarks ?? null
+      this.readyIo = null
+      if (this.preview && job.course.data.place) warm(this.gl, job.scene, this.cam, this.scenery)
+    }
+  }
+  // While a menu is on show: what comes next is made in bites, see ahead.js. readyIo is the map that is being built, of whichever moon; job is the same, and stays until the race has it
+  idle(ms = 9) {
+    if (this.preview && this.readyIo) return // draw() builds that one
+    if (this.wish !== undefined && !this.readyIo) {
+      const c = new Course(this.wish)
+      this.wish = undefined
+      if (sliced(c)) {
+        const job = (this.readyIo = this.job = newJob(c, this, true))
+        haze(job.scene, c)
+        job.scene.userData.course = c
+      }
+      return
+    }
+    if (this.preview && this.scenery.busy) return
+    const job = this.job
+    if (!job) return
+    if (job.work) {
+      if (job.away) this.advanceIo(ms)
+    } else go(this, job, ms)
+  }
+  // The race on this course is likely to be next (again, or the next one of a cup)
+  prepare(id) {
+    if (!this.stays(id) && this.readyIo?.course.id !== id) {
+      forget(this.readyIo)
+      this.wish = id
       this.readyIo = null
     }
   }
+  // Its course, if it has been begun
+  begun(id) {
+    return this.readyIo?.course.id === id ? this.readyIo.course : null
+  }
+  // Its map stands there from the race before, see again.js
+  stays(id) {
+    const k = this.kept
+    return !!k && k.scene === this.scene && !this.preview && k.course.id === id
+  }
+  // The course of the next race, as it was before any race
+  course(id) {
+    if (this.stays(id)) {
+      this.kept.rules()
+      return this.kept.course
+    }
+    const on = this.preview && this.c.id === id,
+      c = on ? this.c : this.begun(id) || new Course(id)
+    // The map is built before the race is made: a race changes the rules it is built by
+    if (!(on && !this.shot) && this.readyIo?.course !== c && sliced(c)) {
+      forget(this.readyIo)
+      const job = (this.readyIo = this.job = newJob(c, this))
+      haze(job.scene, c)
+      job.scene.userData.course = c
+    }
+    this.advanceIo(Infinity)
+    if (this.job?.course === c) ready(this.job)
+    this.rules = [c, remember(c)]
+    return c
+  }
+  // On Europa and Ganymede the karts of the garage take their light from the ice, so that has to stand first
+  lit() {
+    if (this.preview && this.readyIo && [1, 2].includes(this.c.id)) this.advanceIo(Infinity)
+  }
   load(c, race, preview = false, stage) {
+    c.clock = null
+    SURGE.value = 1
+    const again = race && this.stays(c.id) && this.kept.course === c
+    if (this.kept) hold(this.gl, this.scene) // the shaders of a race stay
     // Release race-specific effects and ghost references before changing scenes.
     this.summon = null
     this.aurora?.dispose()
@@ -153,6 +235,20 @@ export class View {
     this.kit?.dispose()
     this.kit = null
     // The garage detaches its stage before starting. Keep the warm track.
+    this.wish = undefined
+    if (again) {
+      forget(this.readyIo)
+      this.readyIo = this.job = null
+      this.effects?.dispose()
+      this.effects = null
+      drop(this.kept.back(), this.kept.own)
+      this.cam.clearViewOffset()
+      this.shot = null
+      this.race = race
+      this.cars = [makeKart(this.scene, player())]
+      return this.grid(c, race)
+    }
+    this.kept = null
     if (race && this.preview && c === this.c && !this.shot) {
       this.advanceIo(Infinity)
       this.preview = false
@@ -169,8 +265,15 @@ export class View {
     this.landmarks?.dispose()
     this.landmarks = null
     drop(this.scene)
-    const job = preview && this.readyIo?.course === c ? this.readyIo : null
+    const job =
+      (preview || race) && this.readyIo?.course === c
+        ? this.readyIo
+        : (preview || race) && !stage && sliced(c)
+          ? newJob(c, this)
+          : null
+    if (this.readyIo !== job) forget(this.readyIo)
     this.readyIo = null
+    this.job = job
     const scene = (this.scene = job?.scene ?? new T.Scene()),
       title = !race && !preview
     this.ghost = null
@@ -179,8 +282,7 @@ export class View {
     this.cam.clearViewOffset()
     const id = c.id,
       s = c.surface
-    const theme = [0x71372f, 0x628abe, 0x356778, 0x725066, 0x052034, 0x582113, 0x2e2338][id] ?? 0x6f4c4e
-    scene.fog = new T.Fog(theme, s === 4 ? 19 : 94, s === 4 ? 167 : 474)
+    if (!scene.fog) haze(scene, c) // built ahead it has its own already, and some materials hold on to that
     this.noSky = !!stage?.scenery || id === 4 || c.data.sky === 'own'
     if (this.noSky) scene.background = scene.fog.color
     this.sky.planet.position.set(title ? 0.211 : 0.344, title ? 0.147 : 0.136, -1)
@@ -189,7 +291,11 @@ export class View {
       this.cars = []
       scene.userData.course = c
       this.readyIo = job
-      this.advanceIo(0)
+      this.advanceIo(race ? Infinity : 0)
+      if (race) {
+        this.cars = [makeKart(scene, player())]
+        this.grid(c, race)
+      }
       return
     }
     this.scenery =
@@ -214,13 +320,12 @@ export class View {
       car.shade.position.y = 0.011
       titleTrack(scene, s)
       if (id === 0) {
-        const job = (this.readyIo = { course: c, scene: new T.Scene() })
-        job.scene.fog = scene.fog.clone() // ejecta bake the view distance into their material
+        const job = (this.readyIo = this.job = newJob(c, this))
+        haze(job.scene, c) // ejecta bake the view distance into their material
         job.scene.userData.course = c
-        job.work = prepareIo(job)
         const batch = () => {
           if (this.readyIo !== job || this.preview || !job.work) return
-          this.advanceIo(6)
+          this.advanceIo(9)
           if (job.work) requestAnimationFrame(batch)
         }
         requestAnimationFrame(batch)
@@ -238,10 +343,35 @@ export class View {
     this.grid(c, race)
   }
   grid(c, race) {
+    if (this.job) {
+      ready(this.job)
+      this.job = null
+      if (this.rules?.[0] === c)
+        this.kept = { ...stand(this.scene, this.cars), course: c, rules: this.rules[1] }
+    }
+    finishBuild(this.lineUp(c, race))
+    streak(this.scene)
+    this.rest = last(this)
+  }
+  // While the lights are on: a few milliseconds before each picture for what has never been drawn yet
+  lights(ms) {
+    const end = performance.now() + ms
+    while (this.rest) {
+      const r = this.rest.next()
+      if (r.done) this.rest = null
+      if (r.value === REST || performance.now() > end) return
+    }
+  }
+  // The same in bites: ahead.js goes through it once on a scene of its own, for the shaders
+  *lineUp(c, race) {
     const scene = this.scene,
       s = c.surface
+    c.clock = null
+    this.tide = c.tide ? (scene.userData.tide ??= new TideView(scene, c)) : null
+    c.clock = c.tide ? race.time : null
     this.launch = race.eruption ? launcher(scene, c, race.eruption) : null // the deck and barrier of the last lap on Io
     this.race = race
+    yield
     race.player.ride.round = WHEELS[player()] ?? WHEELS[0]
     for (let i = 0; i < race.cars.length; i++) {
       this.cars.push(makeKart(scene, kartOf(i)))
@@ -289,18 +419,30 @@ export class View {
     const p = race.player
     this.shock = 0
     this.jolt = this.kick = this.hold = this.heldUntil = 0
+    yield
     this.effects = new Effects(scene)
+    yield
     this.effects.moon = s
     this.effects.gravityScale = 3.5
     this.effects.gravity = c.gravity
-    this.effects.terrain = (x, z) => c.ground(x, z) + 0.32
+    this.tread = new Tread(this, c, race)
+    this.effects.terrain = (x, z, y) => c.ground(x, z, y) + 0.32 // y: how high the asker is, for bridges and tunnels
+    this.effects.skids.follow = c.tide
+      ? (x, z, y) =>
+          c.road.routes && Math.abs(c.ground(x, z, y) - c.ground(x, z)) > 0.1 ? 0 : c.tide.factorAt(x, z)
+      : null
+    this.effects.skids.mat.uniforms.lift.value.set(0, 0)
     // Lights everything it finds in the scene, so it comes last
     if (race.field) this.aurora = new Aurora(scene, c, race.field)
     if (race.meteor) this.shower = new Shower(scene, c, race.meteor)
+    yield
     if (race.shelf) this.fracture = new Fracture(scene, c, race.shelf)
-    if (race.eruption) this.blast = new Blast(scene, c, race.eruption)
+    yield
+    if (race.eruption) this.blast = new Nightfall(scene, c, race.eruption)
     this.scenery.grid?.(race)
+    yield
     if (race.kit) this.kit = new KitView(this)
+    yield
     this.wind = new Wind(scene, c)
     this.chase.reset(race)
     this.chase.tail = tailOf(this.cars[0])
@@ -350,6 +492,10 @@ export class View {
           if (strength > 0.5) this.hold = 3
         }
       }
+    }
+    if (type === 'heave') {
+      const on = this.c.tide?.share(this.c.tide.split(p.s) ?? 0, p.s, true) ?? 0
+      this.shock = Math.max(this.shock, 0.08 + 0.12 * on)
     }
     if (type === 'tone') this.wheels(16, strength + 1)
     if (type === 'snap') {
@@ -437,7 +583,7 @@ export class View {
     for (const i of [-1, 1]) {
       const x = p.x + 1.29 * i * cos(p.a) - 1.33 * sin(p.a),
         z = p.z + 1.29 * i * sin(p.a) + 1.33 * cos(p.a),
-        h = this.effects.terrain(x, z) + 0.047
+        h = this.effects.terrain(x, z, p.y) + 0.047
       this.effects.emit('drift', x, h + 0.11, z, p.vx, 0, p.vz, n, level, h, p.a)
     }
   }
@@ -476,34 +622,43 @@ export class View {
       if (n && c.dx(car.x - p.x) ** 2 + (car.z - p.z) ** 2 > 83 ** 2) continue
       const { a, x, y, z, vx, vz, speed } = car
       const ground = car.air < 0.1
-      const dust =
-        ground && Math.abs(car.side) > c.road.half(car.s) - 0.3 && c.road.kind(car.s, car.side) !== 'apron'
+      const dust = ground && c.road.edge(car.s, car.side) > -0.3 && c.road.kind(car.s, car.side) !== 'apron'
       const skid = ground && speed > 8 && !!car.drift
       const front = ground && speed > 8 && car.wash > 0.2 ? car.wash : 0,
         back = ground && speed > 8 && !skid ? Math.max(Math.abs(car.twist), car.loose) : 0
+      const tread = this.tread.under(car)
       for (const i of front ? [-1, 1] : []) {
         const wx = x + 1.16 * i * cos(a) + 1.25 * sin(a),
           wz = z + 1.16 * i * sin(a) - 1.25 * cos(a),
-          h = this.effects.terrain(wx, wz) + 0.047
-        fx.emit(
-          'dust',
-          wx,
-          h + 0.09,
-          wz,
-          vx * 0.9,
-          0,
-          vz * 0.9,
-          (n ? 0.5 : 2.6) * front,
-          2,
-          h,
-          a + (car.steer || 0) * 0.5
-        )
+          h = this.effects.terrain(wx, wz, y) + 0.047
+        if (tread) tread.front(n, wx, h, wz, vx * 0.9, vz * 0.9, a + (car.steer || 0) * 0.5, front)
+        else
+          fx.emit(
+            'dust',
+            wx,
+            h + 0.09,
+            wz,
+            vx * 0.9,
+            0,
+            vz * 0.9,
+            (n ? 0.5 : 2.6) * front,
+            2,
+            h,
+            a + (car.steer || 0) * 0.5
+          )
       }
       for (const i of [-1, 1]) {
         const wheelX = x + 1.29 * i * cos(a) - 1.33 * sin(a),
           wheelZ = z + 1.29 * i * sin(a) + 1.33 * cos(a)
-        const h = this.effects.terrain(wheelX, wheelZ) + 0.047
-        fx.skid(n * 2 + (i + 1) / 2, wheelX, h, wheelZ, a, skid || back > 0.2)
+        const h = this.effects.terrain(wheelX, wheelZ, y) + 0.047
+        fx.skid(
+          n * 2 + (i + 1) / 2,
+          wheelX,
+          h,
+          wheelZ,
+          a,
+          tread ? tread.mark(skid || back > 0.2) : skid || back > 0.2
+        )
         if (skid)
           fx.emit(
             'drift',
@@ -546,7 +701,8 @@ export class View {
             y,
             a
           )
-        if (ground && speed > 12)
+        if (tread) tread.rear(car, n, i, wheelX, h, wheelZ, a, skid, back)
+        else if (ground && speed > 12)
           fx.emit(
             'dust',
             wheelX,
@@ -565,9 +721,11 @@ export class View {
       if (push && !(car.burn > 0)) {
         // a flame for every bell. It leans with the road
         const rise = ground
-          ? (this.effects.terrain(x + 3 * sin(a), z - 3 * cos(a)) -
-              this.effects.terrain(x - 3 * sin(a), z + 3 * cos(a))) /
-            6
+          ? (car.side > 500
+              ? c.floor(car.side, x + 3 * sin(a), z - 3 * cos(a)) -
+                c.floor(car.side, x - 3 * sin(a), z + 3 * cos(a))
+              : this.effects.terrain(x + 3 * sin(a), z - 3 * cos(a)) -
+                this.effects.terrain(x - 3 * sin(a), z + 3 * cos(a))) / 6
           : 0
         let j = n * 8
         for (const e of this.cars[n].exits || JETS) {
@@ -595,6 +753,7 @@ export class View {
         }
       }
     }
+    this.tread.rest()
     this.kit?.step()
     this.shock *= 0.838
     this.chase.step(race, c)
@@ -615,9 +774,9 @@ export class View {
       gradX = sin(angle) * slope
       gradZ = -cos(angle) * slope
     } else {
-      gradX = (c.ground(x + 1, z) - c.ground(x - 1, z)) * 0.5
-      gradZ = (c.ground(x, z + 1) - c.ground(x, z - 1)) * 0.5
+      ;[gradX, gradZ] = c.grade(x, z, GRADE)
     }
+    if (p.side > 500) [gradX, gradZ] = c.lean(p.side, x, z, (this.tipped ??= [0, 0]))
     const grade = sin(a) * gradX - cos(a) * gradZ,
       bank = -cos(a) * gradX - sin(a) * gradZ
     const air = clamp(p.air * 2)
@@ -654,7 +813,7 @@ export class View {
         root.position.y += 0.55 * (1 - cos(q))
       }
     }
-    shade.position.set(x, c.ground(x, z) + 0.414, z)
+    shade.position.set(x, c.ground(x, z, y) + 0.414, z)
     shade.rotation.set(-PI / 2 - gradZ, 0, gradX, 'ZXY')
     shade.material.color.setHex(0x090811)
     shade.material.opacity = 0.97 / (1 + p.air * 0.32)
@@ -687,7 +846,7 @@ export class View {
     // An early Enter still opens the menu immediately. Retain the last
     // frame until its complete replacement is ready to draw.
     if (this.preview && this.readyIo) {
-      this.advanceIo(14)
+      this.advanceIo(24) // nothing moves meanwhile
       if (this.readyIo) return
     }
     if (this.scenery.busy?.()) return // shaders still compiling: the menu keeps its last picture
@@ -695,6 +854,7 @@ export class View {
     this.looks.begin()
     gl.clear()
     scroll(dt)
+    this.tide?.tick(race && this.c.clock !== null ? race.time : null, this.sky, this.effects?.skids)
     this.scenery(t)
     this.kit?.reflect()
     if (this.preview && this.shot) {
@@ -782,6 +942,7 @@ export class View {
       this.track(t, race, reverse)
       this.launch?.(t, race.eruption)
       this.chase.place(cam, p, c, race, reverse, Math.max(0, 1.24 - w / h) * 9)
+      for (const k of caves(c)) k.keep(cam.position, p, cam, dt)
       this.blast?.camera(cam, p, !!this.shot)
       this.shot?.aim(cam, w, h, t)
       cam.updateProjectionMatrix()

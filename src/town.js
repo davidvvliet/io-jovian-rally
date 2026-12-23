@@ -2,6 +2,10 @@
 //   town(tools)                 the sounds, for the bank
 //   const v=new Town(rush); v.update(t,p,race)
 // The course says what there is: course.hear=[{kind:'sprinkler',x,y,z}, {kind:'fountain',x,y,z}, {kind:'train',at:seconds=>({x,y,z})}], metres of the flat plan like the karts. at() gets race.time. Without the list it is silent
+// course.fronts=[[side -1|1, from s, to s]] are rows of houses along the lap, WALL metres from its middle: they give the engine and the tyres back, each side by itself, as late as the way there and back is long
+const WALL = 18.4,
+  BACK = 0.2,
+  EDGE = 5
 const PI = Math.PI,
   TAU = 2 * PI,
   { sin, cos, exp, abs, min, max, sqrt, tanh } = Math,
@@ -105,6 +109,43 @@ export class Town {
   }
   clear() {
     this.next = 0
+    for (const w of this.walls ?? []) w.g.setTargetAtTime(0, this.r.ctx.currentTime, 0.05)
+  }
+  // The walls of the street. Built when there is one, silent between the houses
+  street(t, p, c) {
+    const r = this.r,
+      x = r.ctx
+    if (!c.fronts?.length || (r.weak && !this.walls)) return
+    this.walls ??= [-1, 1].map((side) => {
+      const g = x.createGain(),
+        l = x.createBiquadFilter(),
+        d = x.createDelay(0.3),
+        o = x.createStereoPanner()
+      g.gain.value = 0
+      l.type = 'lowpass'
+      l.frequency.value = 2600
+      l.Q.value = 0.3
+      d.delayTime.value = 0.09
+      o.pan.value = side * 0.8
+      r.s.chassis.connect(g)
+      g.connect(l)
+      l.connect(d)
+      d.connect(o)
+      o.connect(r.world)
+      return { side, g: g.gain, d: d.delayTime }
+    })
+    const L = c.len,
+      s = ((p.s % L) + L) % L,
+      out = p.side > 500
+    for (const w of this.walls) {
+      let e = 0
+      if (!out)
+        for (const [side, a, b] of c.fronts)
+          if (side === w.side) e = max(e, min(clamp((s - a) / EDGE + 0.5), clamp((b - s) / EDGE + 0.5)))
+      const far = clamp(WALL - w.side * p.side, 5, 30)
+      w.g.setTargetAtTime(BACK * e * min(1.4, WALL / far), t, 0.03)
+      if (!out) w.d.setTargetAtTime((2 * far) / 343, t, 0.06)
+    }
   }
   update(t, p, race) {
     const r = this.r,
@@ -127,6 +168,7 @@ export class Town {
         })
       }
     }
+    this.street(t, p, race.course)
     if (!list || t < this.next) return
     this.next = t + 0.045
     const c = race.course,

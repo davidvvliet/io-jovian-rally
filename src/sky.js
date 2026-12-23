@@ -338,7 +338,8 @@ export class Sky {
     // The visible disc is 512 pixels across in its 640-pixel halo texture.
     const diameter = ([19.5, 12.2, 7.65, 4.35][index] * TAU) / 360
     const distance = this.planet.position.length()
-    this.planet.scale.setScalar((2 * distance * Math.tan(diameter / 2) * 640) / 512)
+    this.planet.scale.setScalar((this.size = (2 * distance * Math.tan(diameter / 2) * 640) / 512))
+    if (this.europa) this.europa.visible = false // only Io's tide shows it, see tide-view.js
   }
   draw(camera, timeInSeconds) {
     this.dome.material.uniforms.timer.value = motion?.matches ? 0 : timeInSeconds

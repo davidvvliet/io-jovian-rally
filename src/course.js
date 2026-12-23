@@ -5,6 +5,9 @@ import { clamp, lerp, PI, TAU } from './mesh.js'
 import { Road } from './roads.js'
 import { juniper, Around, banks, project, weight, near } from './juniper.js'
 import { under } from './runs.js'
+import { Routes } from './routes.js'
+import { margin } from './margin.js'
+import { Tide } from './tide.js'
 
 export const moons = [
   {
@@ -33,8 +36,9 @@ export const moons = [
       [-112, 103],
       [-29, 69],
     ],
-    jumps: [0.198, 0.459, 0.8],
-    pads: [0.064, 0.345, 0.425, 0.634, 0.71, 0.937],
+    jumps: [0.459, 0.8],
+    jumpSide: [3, -3],
+    pads: [226, 0.345, 0.425, 0.634, 0.71, 0.937],
   },
   {
     name: 'Europa',
@@ -220,7 +224,30 @@ export class Course {
       this.apron = this.height(this.nodes[0].x, this.nodes[0].z)
     }
     this.road = new Road(this)
+    this.road.routes = Routes.of(this) // more ways round, or null: routes.js
+    if (id === 0)
+      for (const r of this.road.routes?.list ?? [])
+        if (r.id === 'low')
+          for (let i = 0; i < r.n; i++) {
+            const u = i * r.h,
+              k =
+                u < 90
+                  ? Math.min(1, Math.max(0, (u - 71) / 3)) * Math.min(1, Math.max(0, (90 - u) / 8))
+                  : u < 109.5
+                    ? Math.min(1, Math.max(0, (u - 94) / 8))
+                    : 0
+            r.R[i] -= (u < 90 ? 1.9 : 2.3) * k
+          }
+        else if (r.id === 'tube')
+          for (let i = 0; i < r.n; i++) {
+            const u = i * r.h
+            if (u > 343 && u < 357) r.L[i] = Math.min(r.L[i], 0.1)
+          }
+    if (id === 0 && this.road.routes) margin(this.road.routes.list)
+    this.clock = null // race time in seconds, set by Race. null while the scenery is built: no tide then
+    if (id === 0) this.tide = new Tide(this)
     this.rings = this.jumps.map((j) => ({ s: j.s + 17, x: j.x }))
+    if ([0, 1, 3].includes(id)) this.rings = []
     this.items = this.rings
   }
   // Rasterize superelevation once. All tyres, shadows, scenery and the track
@@ -271,9 +298,47 @@ export class Course {
     }
   }
   // A deck laid over the land for part of a race (see eruption.js) carries wheels, shadows and the camera alike.
-  ground(x, z) {
+  // h: how high the asker is. With it, bridges and tunnels count: the ground under a kart on a bridge is the bridge. Without it, the main road and the land
+  ground(x, z, h) {
+    const g = this.groundAt(x, z, this.clock)
+    return h === undefined || !this.road.routes ? g : this.road.routes.under(x, z, h, g)
+  }
+  // The surface of the road that belongs to side, under (x,z). A route's goes on beyond its edges
+  floor(side, x, z) {
+    return side > 500 ? this.road.routes.floor(side, x, z) : this.ground(x, z)
+  }
+  // Where kart k is now: project(), and which road. See routes.js
+  track(k) {
+    return this.road.routes ? this.road.routes.follow(k) : this.project(k.x, k.z, k.s)
+  }
+  groundAt(x, z, t) {
+    const y = this.land(x, z) + (this.tide && t !== null ? this.tide.lift(x, z, t) : 0)
+    return this.deck ? Math.max(y, this.deck(x, z)) : y
+  }
+  still(x, z) {
     const y = this.land(x, z)
     return this.deck ? Math.max(y, this.deck(x, z)) : y
+  } // the same without the tide
+  // Where a camera behind a kart has to stay, metres from the middle of the road, or null
+  sight(p) {
+    return (this.tide && this.clock !== null ? this.tide.sight(p, this.clock) : null) ?? this.beside(p)
+  }
+  beside(p) {
+    if (this.id !== 0) return null
+    const s = p.s % this.len
+    return s > 936 && s < 960 ? [-8.8, 60] : s > 974 && s < 1002 ? [-6.1, 60] : null
+  }
+  // Slope of the ground at a point as [x,z], on this side of any fault
+  grade(x, z, out) {
+    out[0] = (this.still(x + 1, z) - this.still(x - 1, z)) * 0.5
+    out[1] = (this.still(x, z + 1) - this.still(x, z - 1)) * 0.5
+    const k = this.tide && this.clock !== null ? this.tide.tilt(x, z, this.clock) : 0
+    if (k) {
+      const a = this.at(this.tide.s).a
+      out[0] += k * Math.sin(a)
+      out[1] -= k * Math.cos(a)
+    }
+    return out
   }
   land(x, z) {
     const y = this.height(x, z)
@@ -342,6 +407,7 @@ export class Course {
     return this.turn ? near(d, this.turn) : d
   } // difference of two x, the short way round
   at(s, offset = 0) {
+    if (offset > 500) return this.road.routes.at(s, offset)
     const f = wrap(s, this.len) / this.size,
       j = Math.floor(f) % this.count,
       u = f - Math.floor(f)
@@ -356,6 +422,12 @@ export class Course {
         (Math.round((s - wrap(s, this.len)) / this.len) +
           (f >= this.count ? 1 : j === this.count - 1 ? u : 0))
     return { x, z, y: this.ground(x, z) + 0.32, a }
+  }
+  // Slope of that surface as [x,z]
+  lean(side, x, z, out) {
+    out[0] = (this.floor(side, x + 1, z) - this.floor(side, x - 1, z)) * 0.5
+    out[1] = (this.floor(side, x, z + 1) - this.floor(side, x, z - 1)) * 0.5
+    return out
   }
   // Closest segment, optionally restricted to a window around the last contact.
   project(x, z, last) {

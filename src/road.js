@@ -6,6 +6,8 @@ import { finishBuild, Batch, PI, TAU, random, clamp, lerp, part, makeCanvas, sha
 import { angle, HALF } from './course.js'
 import { surfaceMaterial } from './surface.js'
 import { trackside } from './edges.js'
+import { mouths, lowered, crossed, routesLook } from './routes-look.js'
+import { carve } from './cave.js'
 import { dip, drifts, taken } from './launchpad.js'
 import {
   arch,
@@ -313,6 +315,7 @@ function rail(b, id, s, t, j, side, point, accent) {
     )
   }
 }
+import { laneSign } from './signs.js'
 export function buildTrack(scene, c) {
   return finishBuild(layTrack(scene, c))
 }
@@ -332,7 +335,9 @@ export function* layTrack(scene, c) {
     const p = c.at(s, x)
     return [p.x, p.y + y, p.z]
   }
-  const road = c.road,
+  const low = lowered(c),
+    taken2 = crossed(c),
+    road = mouths(c),
     edge = trackside(scene, c, {
       rocks,
       b,
@@ -343,40 +348,55 @@ export function* layTrack(scene, c) {
   if (road.fork && !c.id) forkSign(b, c)
   const hole = c.id === 0 ? dip(c) : null // room for the launch site
   if (c.data.floor !== false)
-    groundSheet(
-      scene,
-      c.id,
-      900,
-      900,
-      130,
-      130,
-      (a, d) => {
-        const x = a - 450 + center.x,
-          z = d - 450 + center.z
-        const l =
-          0.63 + 0.17 * Math.sin(x * 0.108 + Math.sin(z * 0.075)) + 0.14 * Math.sin(z * 0.093) + rand() * 0.15
-        const y = c.ground(x, z) - edge.sink(x, z)
-        if (c.id === 3) {
-          // Cold bounce in hollows, low sunlight skimming the lips of the craters.
-          const rim = clamp(0.32 + (y - c.ground(x - 2, z - 6)) * 0.64)
-          return [
-            x,
-            y - 0.21,
-            z,
-            x / 14,
-            z / 14,
-            l * (0.72 + 1.97 * rim),
-            l * (1.06 + 0.71 * rim),
-            l * (1.95 - 0.74 * rim),
-          ]
-        }
-        if (c.id === 2) {
-          const band = 0.5 + 0.5 * Math.sin(x * 0.046 + z * 0.024)
-          return [x, y - 0.21, z, x / 14, z / 14, l * (1.12 - 0.59 * band), l * (1.1 + 1.05 * band), l * 2.26]
-        }
-        return [x, y - 0.21 - (hole?.(x, z, y - 0.21) ?? 0), z, x / 14, z / 14, l]
-      },
-      'ground'
+    yield* carve(
+      groundSheet(
+        scene,
+        c.id,
+        900,
+        900,
+        130,
+        130,
+        (a, d) => {
+          const x = a - 450 + center.x,
+            z = d - 450 + center.z
+          const l =
+            0.63 +
+            0.17 * Math.sin(x * 0.108 + Math.sin(z * 0.075)) +
+            0.14 * Math.sin(z * 0.093) +
+            rand() * 0.15
+          const y = c.ground(x, z) - Math.max(edge.sink(x, z), low(x, z))
+          if (c.id === 3) {
+            // Cold bounce in hollows, low sunlight skimming the lips of the craters.
+            const rim = clamp(0.32 + (y - c.ground(x - 2, z - 6)) * 0.64)
+            return [
+              x,
+              y - 0.21,
+              z,
+              x / 14,
+              z / 14,
+              l * (0.72 + 1.97 * rim),
+              l * (1.06 + 0.71 * rim),
+              l * (1.95 - 0.74 * rim),
+            ]
+          }
+          if (c.id === 2) {
+            const band = 0.5 + 0.5 * Math.sin(x * 0.046 + z * 0.024)
+            return [
+              x,
+              y - 0.21,
+              z,
+              x / 14,
+              z / 14,
+              l * (1.12 - 0.59 * band),
+              l * (1.1 + 1.05 * band),
+              l * 2.26,
+            ]
+          }
+          return [x, y - 0.21 - (hole?.(x, z, y - 0.21) ?? 0), z, x / 14, z / 14, l]
+        },
+        'ground'
+      ),
+      c
     )
   if (hole) drifts(scene, c, groundSheet, edge)
   yield
@@ -392,7 +412,12 @@ export function* layTrack(scene, c) {
       n,
       N,
       (a, s, i, j) => {
-        const x = lerp(l(s), r(s), a),
+        const x =
+            c.tide && type === 'road'
+              ? i > 3 && i < 6
+                ? (i - 4.5) * 0.04
+                : r(s) * (i < 4 ? i / 4 - 1 : (i - 5) / 4)
+              : lerp(l(s), r(s), a),
           p = c.at(s, x),
           u = type === 'road' ? HALF : 5
         if (type !== 'road' && edge.dip) p.y -= edge.dip(s, x)
@@ -423,7 +448,7 @@ export function* layTrack(scene, c) {
         [...m.geometry.index.array].filter((_, i) => !open((Math.floor(i / 6 / n) + 0.5) * h))
       )
   }
-  strip((s) => -road.half(s), road.half.bind(road), 8, 'road')
+  strip((s) => -road.half(s), road.half.bind(road), c.tide ? 9 : 8, 'road')
   for (const side of [-1, 1]) {
     strip(
       (s) => (side < 0 ? -edge.outer(s, -1) : road.half(s)),
@@ -454,7 +479,7 @@ export function* layTrack(scene, c) {
     for (let j = 0; j < N; j++) {
       const s = j * h,
         t = s + h
-      if (open(s + h / 2)) continue
+      if (open(s + h / 2) || road.kind(s + h / 2, side) === 'mouth') continue
       curb(b, rim, s, t, -0.79 * side, -0.15 * side, 0.043, j % 4 < 2 ? accent : white)
       curb(b, rim, s, t, -1.12 * side, -0.97 * side, 0.037, white)
       if (j % 4 === 0) curb(b, rim, s, t, -2.89 * side, -2.74 * side, 0.046, 0xa8aeaf)
@@ -465,7 +490,7 @@ export function* layTrack(scene, c) {
         const p = c.at(s, x + side * 0.23) // astride the rail, leaning out a little
         b.at([p.x, p.y, p.z], [0, -p.a, -side * 0.05], () => markerPost(b, accent, 1.68, false))
       }
-      if (boards.get(j) === side) {
+      if (boards.get(j) === side && !road.hides?.(s, side)) {
         // Beside an apron that still widens, the slanted board must stand clear of the rail along its whole length
         const far =
           own && road.kind(s, side) === 'apron'
@@ -509,7 +534,12 @@ export function* layTrack(scene, c) {
         const size = 0.264 + rand() ** 3 * 3.9,
           s = rand() * L
         const q = c.at(s, side * (14 + size * 2 + rand() * 15))
-        if (sites.some((p) => Math.hypot(q.x - p.x, q.z - p.z) < p.r + size) || edge.busy(q, size)) continue
+        if (
+          sites.some((p) => Math.hypot(q.x - p.x, q.z - p.z) < p.r + size) ||
+          edge.busy(q, size) ||
+          taken2?.(q, size)
+        )
+          continue
         const turn = [rand() * 0.605, rand() * 3, rand() * 0.727]
         if (hole && taken(c, q.x, q.z, size)) continue
         rocks.rock(
@@ -524,6 +554,13 @@ export function* layTrack(scene, c) {
   stones(scene, rocks, c.id, id)
   yield
   if (c.id > 0 && c.id < 4) yard(scene, c)
+  yield
+  if (c.tide)
+    for (const [s, x, a] of c.tide.signals()) {
+      const p = c.at(s, x)
+      b.at([p.x, p.y, p.z], [0, -p.a + a, 0], () => laneSign(b))
+    }
+  scene.userData.routes = yield* routesLook(scene, c, b)
   yield
   const tick = roadObjects(scene, c, b)
   scene.userData.rail = b.finish(scene)

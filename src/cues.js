@@ -226,6 +226,8 @@ export class Cues {
   clear() {
     this.quiet = {}
     this.behind = 0
+    this.rank = null
+    this.turn = 0
   }
   once(k, t, gap) {
     if (t < (this.quiet[k] || 0)) return false
@@ -239,6 +241,20 @@ export class Cues {
       this.behind = 1
       if (this.once('draw', t, 2.5)) this.r.shot('cDraw', 0.42, { rank: 2 })
     } else if (d < 0.12) this.behind = 0
+    this.placed(t)
+  }
+  // A place won or lost: two notes, at most every 1.2 s. What changes meanwhile waits, and then only the last state counts. Back where he was: nothing to tell
+  placed(t) {
+    const r = this.r,
+      now = r.race?.place
+    if (!this.turn || now === undefined || !this.once('place', t, 1.2)) return
+    const up = this.rank === null ? this.turn > 0 : now < this.rank,
+      same = this.rank === now
+    this.turn = 0
+    this.rank = now
+    if (same) return
+    if (up) r.ring(3, 0.17, { rank: 2 })
+    else r.ring(1, 0.13, { up: 0.5, len: 0.3, rank: 1 })
   }
   fx(name, strength = 1, kart = 0, label) {
     const r = this.r,
@@ -255,6 +271,11 @@ export class Cues {
         if (this.once('bump', t, 0.07)) hit('cBump', 0.22 + 0.32 * s, { rate: 1.22 - 0.34 * s + 0.1 * d() })
         return true
       case 'crash': {
+        if (r.race && r.place.head(r.race.player)) {
+          hit('cKnock', 0.5, { rate: 0.75, rank: 3 })
+          hit('cStone', 0.34, { at: 0.02, rate: 1.25 })
+          return true
+        } // his head at the rock
         const h = r.race?.cpu?.hits?.last?.(0)
         if (s > 0.55) {
           hit('cCrash', 0.24 + 0.28 * s, { rate: 1.12 - 0.2 * s, rank: 3 })
@@ -279,9 +300,20 @@ export class Cues {
       case 'trick':
         r.ring(5, 0.27, { len: 0.22, rank: 3 })
         return true
-      case 'land':
-        hit('cLand', 0.26 + 0.14 * s, { rate: 0.96 + 0.1 * d() })
+      case 'land': {
+        const f = r.race && r.ground.at(r.race.course, r.race.player, r.race.time, r.place.here) // what he comes down on. No race yet: the sound has only just been let go or switched on, update() comes after this step
+        if (f === 'skin') {
+          hit('gSear', 0.5)
+          hit('cLand', 0.22, { rate: 0.8 })
+        } else if (f === 'plate') {
+          hit('gCrust', 0.52)
+          hit('cLand', 0.2, { rate: 0.85 })
+        } else
+          hit('cLand', (0.26 + 0.14 * s) * (f === 'ash' || f === 'sand' ? 0.7 : 1), {
+            rate: (f === 'ash' || f === 'sand' ? 0.8 : 0.96) + 0.1 * d(),
+          })
         return true
+      }
       case 'clean':
         r.ring(0, 0.25, { at: 0.03, rank: 3 })
         r.ring(2, 0.25, { at: 0.03, rank: 3 })
@@ -312,8 +344,8 @@ export class Cues {
         hit('cTick', 0.24, { rate: 0.6, rank: 1 })
         return true
       case 'place':
-        if (strength > 0) r.ring(3, 0.17, { rank: 2 })
-        else r.ring(1, 0.13, { up: 0.5, len: 0.3, rank: 1 })
+        this.turn = strength
+        this.placed(t)
         return true
       case 'lap':
         for (let i = 0; i < 2; i++) r.ring(2 + 2 * i, 0.2, { at: 0.1 * i, rank: 2 })
@@ -321,7 +353,7 @@ export class Cues {
       // Io's rock. The groan says four seconds before: the road will move. Then two knocks, evenly, before every thrust
       case 'groan':
         if (!r.race?.course.tide) return false
-        hit('cCreak', 0.44, { rank: 3 })
+        hit('cCreak', 0.34, { rank: 3 })
         return true
       case 'squeeze':
         hit('cCreak', 0.56, { rate: 0.72, rank: 3 })
@@ -333,6 +365,10 @@ export class Cues {
       case 'heave':
         hit('cStone', 0.58, { rate: 0.72, rank: 3 })
         hit('rBoom', 0.34, { rate: 0.7, rank: 3 })
+        return true
+      case 'sink':
+        if (!r.race?.course.tide) return false
+        hit('cCreak', 0.1, { rate: 0.62, rank: 1 })
         return true
       case 'shut':
         hit('cKnock', 0.36, { rate: 0.6 })

@@ -39,6 +39,7 @@
 import * as T from 'three'
 import { TAU, clamp, random } from './mesh.js'
 import { puffs, octagon, PUFFS, CUT } from './puffs.js'
+import { treads, blades, STREET } from './tread-dust.js'
 
 const DT = 1 / 60,
   CELL = 128,
@@ -150,6 +151,7 @@ const MOONS = {
   },
 }
 const IDS = Object.keys(MOONS)
+MOONS.Juniper = STREET // Juniper Heights
 // Pieces of the road itself. On Europa they are ice
 const ROCK = [
     [0.055, 0.042, 0.04],
@@ -192,7 +194,7 @@ const PICKUP = [
 //   level  lowest emit level that spawns it, `top` the highest
 //   jet    launch speed varies but its angle doesn't, which draws back and apex together
 //   rush   how much a fast kart draws out the tail speed
-//   drag   per second, felt only where there is a medium (course 4)
+//   drag   per second, felt only where there is a medium (course 4)      air  the same, always felt: for what flies in a town with air in it
 //   trail  spread along the tick's path, so fast karts leave no gaps
 const layer = (o) => ({
   cell: 0,
@@ -230,6 +232,7 @@ const layer = (o) => ({
   lift: 0,
   ring: 0,
   drag: 2,
+  air: 0,
   cut: o.cell >= CLOUD ? [0, 3] : o.cell === GLOW ? [-1, -1] : o.add ? [0.06, 0.8] : [0.1, 0.35],
   ...o,
 })
@@ -1417,6 +1420,7 @@ const KINDS = {
   ],
 }
 // On ice a landing throws up less, and flatter: a thin sheet of powder, and splinters that glitter
+const GROUNDS = treads({ KINDS, layer, cloud, wisp, CROWN, STREAK, GRAIN })
 const FROZEN = {
   ...KINDS,
   shock: [
@@ -1583,6 +1587,7 @@ const compile = (set) =>
 const DRY = compile(KINDS),
   ICY = compile(FROZEN),
   WATER = compile(WET)
+for (const k in GROUNDS) GROUNDS[k].kinds = compile(GROUNDS[k].kinds)
 
 // Emission draws a fixed number of values per particle, and at that stride a plain
 // LCG may show up as lumps in the fans. The typed array keeps the state unboxed.
@@ -1599,13 +1604,13 @@ const pick = (b) => b[0] + (b[1] - b[0]) * rnd()
 // (red right, green up), how light it is (blue). What is hot: blue is how hot. Alpha is how deep inside the shape a point lies: the shader cuts the
 // shape out of it, so that a stone or a spark has a clean edge at any size.
 let art // painted once, every race uploads its own copy
-function paintAtlas() {
+function paintAtlas(own) {
   const W = CELL * GRID
   if (!art) {
     art = new Uint8Array(W * W * 4)
     brush(art, W)
   }
-  const tex = new T.DataTexture(art, W, W)
+  const tex = new T.DataTexture(own ? blades(art.slice(), CELL, GRID) : art, W, W)
   tex.minFilter = T.LinearMipmapLinearFilter
   tex.magFilter = T.LinearFilter
   tex.generateMipmaps = true
@@ -1858,6 +1863,7 @@ function brush(out, W) {
 
 let shared
 const paints = () => (shared ??= paintAtlas())
+let lawn // the town's own sheet: with a blade of grass and a drop on it. The moons keep theirs
 const VERT = `
 attribute vec4 A,B,C,D;   // xyz size | stretch rotation | rgba | cell flat ground cut
 uniform vec3 sun;
@@ -2038,8 +2044,9 @@ class Pool {
       }
       p[o + 1] += (p[o + 4] - g * 0.5) * dt
       p[o + 4] -= g
-      if (drag && l.drag) {
-        const f = 1 / (1 + l.drag * dt)
+      const slow = drag ? l.drag : l.air
+      if (slow) {
+        const f = 1 / (1 + slow * dt)
         p[o + 3] *= f
         p[o + 4] *= f
         p[o + 5] *= f
@@ -2375,7 +2382,7 @@ const hot = new T.Vector3()
 // and never again; the shader ages it, so old marks cost no CPU.
 const SEG = 0.9,
   SKID_LIFE = 7,
-  V = 7
+  V = 8
 class Skids {
   constructor(scene, max) {
     this.max = max
@@ -2395,6 +2402,7 @@ class Skids {
     }) // not before: a frame may be skipped
     g.setAttribute('position', new T.InterleavedBufferAttribute(this.buf, 3, 0))
     g.setAttribute('B', new T.InterleavedBufferAttribute(this.buf, 4, 3)) // across, distance, birth, strength
+    g.setAttribute('aLift', new T.InterleavedBufferAttribute(this.buf, 1, 7)) // how strongly the ground below follows a tide
     g.setIndex(new T.BufferAttribute(index, 1))
     g.setDrawRange(0, 0)
     this.range = { start: 0, count: 0 }
@@ -2402,14 +2410,15 @@ class Skids {
       ...blend,
       uniforms: uniforms({
         time: { value: 0 },
+        lift: { value: new T.Vector2() },
         color: { value: new T.Color() },
         edge: { value: new T.Color() },
       }),
-      vertexShader: `attribute vec4 B;uniform float time;varying vec4 v;
+      vertexShader: `attribute vec4 B;attribute float aLift;uniform vec2 lift;uniform float time;varying vec4 v;
         #include <fog_pars_vertex>
         void main(){
-          v=vec4(B.xy,B.w,clamp(1.-(time-B.z)/${SKID_LIFE.toFixed(1)},0.,1.));
-          vec4 mvPosition=viewMatrix*vec4(position,1.);
+          v=vec4(B.xy,B.w,clamp(1.-(time-B.z)/${SKID_LIFE.toFixed(1)},0.,1.));if(aLift<0.)v.z*=1.-lift.y;
+          vec4 mvPosition=viewMatrix*vec4(position.x,position.y+aLift*lift.x,position.z,1.);
           gl_Position=v.w>0.?projectionMatrix*mvPosition:vec4(2.,2.,2.,1.);
           vec4 b=projectionMatrix*vec4(mvPosition.xyz*(1.-min(.05,.3/max(.1,-mvPosition.z))),1.);
           if(v.w>0.)gl_Position.z=b.z/b.w*gl_Position.w;
@@ -2437,8 +2446,10 @@ class Skids {
   put(i, j, x, y, z, side, dist, time, power) {
     const o = (i * 4 + j) * V,
       d = this.data
+    const k = this.follow ? this.follow(x, z, y) : 0
+    d[o + 7] = k
     d[o] = x
-    d[o + 1] = y
+    d[o + 1] = y - k * this.mat.uniforms.lift.value.x
     d[o + 2] = z
     d[o + 3] = side
     d[o + 4] = dist
@@ -2497,7 +2508,7 @@ class Skids {
       uz = dz / l,
       c = Math.abs(ux * Math.sin(a) - uz * Math.cos(a)),
       h = 0.25 * c + 0.3 * Math.sqrt(1 - Math.min(1, c * c))
-    const slope = this.slope?.(x, z, -uz, ux) ?? 0
+    const slope = this.slope?.(x, z, -uz, ux, y) ?? 0
     const lx = x - uz * h,
       lz = z + ux * h,
       rx = x + uz * h,
@@ -2577,6 +2588,7 @@ const linear = (list) =>
     col.set(c)
     return [col.r, col.g, col.b]
   })
+const even = (d) => (d > 2.6 || d < -2.6 ? 0 : d) // the edge of a bridge is no slope
 export class Effects {
   constructor(scene) {
     this.map = paints()
@@ -2592,8 +2604,8 @@ export class Effects {
     this.terrain = null
     this.gravityScale = 5
     this.sun = [-0.78, 0.62]
-    this.skids.slope = (x, z, ux, uz) =>
-      this.terrain ? (this.terrain(x + ux, z + uz) - this.terrain(x - ux, z - uz)) / 2 : 0
+    this.skids.slope = (x, z, ux, uz, y) =>
+      this.terrain ? even(this.terrain(x + ux, z + uz, y) - this.terrain(x - ux, z - uz, y)) / 2 : 0
     this.eye = new T.Vector3()
     this.pan = new T.Vector3()
     this.move = new T.Vector3()
@@ -2625,6 +2637,32 @@ export class Effects {
     const u = this.skids.mat.uniforms
     u.color.value.set(e.skid)
     u.edge.value.set(e.rut ?? e.skid)
+    this.base = this.kinds
+    this.inks = null
+    this.grounds = {}
+    for (const k in GROUNDS) {
+      const q = GROUNDS[k]
+      this.grounds[k] = {
+        kinds: { ...this.base, ...q.kinds },
+        inks: q.inks ? { ...this.colors, grit: linear(q.inks.grit), sheet: linear(q.inks.sheet) } : null,
+      }
+    }
+  }
+  // The ground everything stands on from now on: a name in tread-dust.js, or null for that of the moon
+  on(k) {
+    const q = this.grounds[k]
+    this.kinds = q ? q.kinds : this.base
+    this.inks = q ? q.inks : null
+  }
+  // The town: its light and haze (lens in wonders-juniper.js) reach a cloud before its colour is thinned out, or clear air would shine. Sparks have their own light. One more sheet of shapes. Before the first picture
+  town() {
+    const { mat } = this.grit
+    mat.fragmentShader = mat.fragmentShader.replace(
+      '  gl_FragColor=vec4(gl_FragColor.rgb*a,a);',
+      (t) => '  #include <fog_fragment>\n' + t
+    )
+    mat.uniforms.map.value = lawn ??= paintAtlas(true)
+    this.glow.mesh.userData.raw = true
   }
   get count() {
     return this.grit.n + this.glow.n
@@ -2640,8 +2678,8 @@ export class Effects {
       g = this.gravity * this.gravityScale,
       nx = Math.sin(a),
       nz = -Math.cos(a)
-    const gx = f ? (f(x + 1, z) - f(x - 1, z)) / 2 : 0,
-      gz = f ? (f(x, z + 1) - f(x, z - 1)) / 2 : 0
+    const gx = f ? even(f(x + 1, z, ground) - f(x - 1, z, ground)) / 2 : 0,
+      gz = f ? even(f(x, z + 1, ground) - f(x, z - 1, ground)) / 2 : 0
     const step = clamp(Math.round(level), 1, 3) - 1
     const fast = Math.hypot(vx, vz) / 38 - 1
     if (kind === 'ember') n *= this.embers
@@ -2661,7 +2699,7 @@ export class Effects {
           ? PICKUP
           : Array.isArray(l.color)
             ? l.color
-            : this.colors[l.color]
+            : (this.inks || this.colors)[l.color]
       const cloudy = l.cell >= CLOUD && !l.once
       for (
         let k = l.once || Math.floor(n * (cloudy ? few : Math.min(1, few * 1.6)) * l.rate + r());

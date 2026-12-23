@@ -16,6 +16,8 @@ const ease = (x) => {
 export const SHUT = 16,
   WAIT = 6 // s after the blast; s the blast waits for the player. The quickest kart needs 23 s
 // from the line to the barrier, so the road is closed before anyone gets there
+const COMES = 950,
+  OUT = 12 // m of the lap where the first kart of the last lap shuts it, 2 s before the barrier; s the lava waits at most
 export const BACK = 1040 // m of the lap, see burns()
 const YARD = [930, 1310] // the deck goes up only while nobody is here, so nobody sees it appear or stands under it
 export const LAKE = {
@@ -26,9 +28,9 @@ export const LAKE = {
   north: -10,
   south: 170, // a point in it, and a box around all of it
   low: -13,
-  road: -8.7,
+  road: -10.4,
   full: -6.2,
-} // level at the start, when the road shuts (just below it), and full: road under from s 1212 to 1314
+} // level at the start, while the road is dry (its outer edge lies at -10.36), and full: road under from s 1212 to 1314
 export const FUNNEL = [1022, 1070]
 const TURN = { side: 5, radius: 25, ease: 10, heading: 0.52 }, // where the barrier starts, and where the deck does
   HALF = 7.2,
@@ -65,21 +67,35 @@ export class Eruption {
     this.t = -1
     this.up = false
     this.closed = [FUNNEL[1], 1318] // the stretch nobody drives while the deck is up
+    this.from = null
+    this.fill = SHUT
+    this.past = [] // when it shut, when the lava begins to rise, and who was behind the barrier in that moment
     this.lay()
     this.rain(random((seed * 9301 + 49297) >>> 0), rookie)
   }
   // Called by the rivals, whose clock runs on after the player's finish. t runs from the blast.
   step(time, player, karts, laps) {
+    this.karts = karts
     if (this.t0 === null) {
       if (this.first === null && karts.some((k) => k.lap >= laps)) this.first = time
       if (this.first === null || (player.lap < laps && time - this.first < WAIT)) return this.t
       this.t0 = time
     }
     this.t = time - this.t0
+    const L = this.c.len
+    if (this.from === null) this.close(karts, laps)
+    else if (this.past.length) {
+      // the lava waits at the edge of the road until they are out, but not for ever
+      const all = this.past
+      for (let i = all.length - 1; i >= 0; i--) {
+        const d = all[i].s - Math.floor(all[i].s / L) * L
+        if (d < FUNNEL[0] || d >= this.closed[1] || this.t >= this.from + OUT) all.splice(i, 1)
+      }
+      if (all.length) this.fill = this.t
+    }
     if (!this.up) {
-      const L = this.c.len
       if (
-        this.t >= SHUT ||
+        this.from !== null ||
         karts.every((k) => {
           const d = k.s - Math.floor(k.s / L) * L
           return d < YARD[0] || d > YARD[1]
@@ -95,13 +111,38 @@ export class Eruption {
     return this.t0 !== null
   } // up: deck and barrier stand. shut: they count
   get shut() {
-    return this.t >= SHUT
+    return this.from !== null
   }
+  // It shuts from SHUT on, as soon as nobody is right at the barrier, and in any case before the first kart of the last lap is there
+  close(karts, laps) {
+    const L = this.c.len
+    let near = false,
+      first = false
+    for (const k of karts) {
+      const d = k.s - Math.floor(k.s / L) * L
+      if (k.lap >= laps && d >= COMES && d < this.closed[1]) first = true
+      else if (d >= FUNNEL[0] - 10 && d < FUNNEL[1] + 5) near = true
+    }
+    if (!first && (this.t < SHUT || near)) {
+      if (this.t >= SHUT) this.fill = this.t
+      return
+    }
+    this.from = this.t
+    this.fill = Math.max(SHUT, this.t)
+    for (const k of karts) {
+      const d = k.s - Math.floor(k.s / L) * L
+      if (d >= FUNNEL[0] && d < this.closed[1]) this.past.push(k)
+    }
+  }
+  free(k) {
+    for (let i = 0; i < this.past.length; i++) if (this.past[i] === k || this.past[i].of === k) return true
+    return false
+  } // behind the barrier when it shut: he drives on as if it were not there. of: whose mirror among the rivals this is
   // The diversion opens to the right. Point back up the chute at the
   // same progress even if the kart stopped against the angled barrier.
   atTurn(k) {
     const s = k.s % this.c.len
-    return this.shut && s >= FUNNEL[0] - 22 && s <= FUNNEL[1] + 20 && !k.leap?.fly
+    return this.shut && !this.free(k) && s >= FUNNEL[0] - 22 && s <= FUNNEL[1] + 20 && !k.leap?.fly
   }
   realign(k) {
     if (k.leap) return // Race.reset centres a kart already on the steel.
@@ -115,7 +156,7 @@ export class Eruption {
       ? LAKE.low
       : t < SHUT
         ? lerp(LAKE.low, LAKE.road, (t - 3) / (SHUT - 3))
-        : lerp(LAKE.road, LAKE.full, ease((t - SHUT) / 5))
+        : lerp(LAKE.road, LAKE.full, ease((t - this.fill) / 5))
   }
 
   // ------------------------------------------------------------ the deck and the flight
@@ -266,7 +307,7 @@ export class Eruption {
       k.leap.t = f.t
       k.leap.q = f.q
       if (f.t >= this.last - 0.5 || (f.t <= 0 && k.s - lap < FUNNEL[1] - 1)) k.leap = null
-    } else if (this.shut) {
+    } else if (this.shut && !this.free(k)) {
       const d = k.s - lap
       if (d >= FUNNEL[1] && d < FUNNEL[1] + 12)
         k.leap = { ...this.find(k.x, k.z, 0, 14), fly: null, base: lap }
@@ -276,6 +317,7 @@ export class Eruption {
   // Where a pilot looks who follows the middle of the way, some metres ahead. Null while that is the ordinary road.
   aim(k, ahead) {
     if (k.leap) return this.at(k.leap.t + ahead)
+    if (this.free(k)) return null
     const s = this.sides(k.s + ahead + 8)
     return s && this.c.at(k.s + ahead, (s[0] + s[1]) / 2)
   }
@@ -296,7 +338,7 @@ export class Eruption {
         at: this.at(f.t, q),
       })
     }
-    const [l, r] = this.sides(k.s) || []
+    const [l, r] = (!this.free(k) && this.sides(k.s)) || []
     if (l === undefined) return null
     const over = k.side < l ? k.side - l : k.side > r ? k.side - r : 0
     if (!over) return null
@@ -356,7 +398,15 @@ export class Eruption {
   burns(k) {
     const L = this.c.len,
       d = k.s - Math.floor(k.s / L) * L
-    return this.on && !k.leap && d > 1195 && d < 1318 && k.air < 0.4 && k.y - 0.32 < this.level() - 0.1
+    return (
+      this.on &&
+      !k.leap &&
+      !this.free(k) &&
+      d > 1195 &&
+      d < 1318 &&
+      k.air < 0.4 &&
+      k.y - 0.32 < this.level() - 0.1
+    )
   }
 
   // ------------------------------------------------------------ bombs

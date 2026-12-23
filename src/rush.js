@@ -12,6 +12,12 @@ import { Geiger, crackle } from './geiger.js'
 import { Band, strings } from './band.js'
 import { Cues, objects } from './cues.js'
 import { Town, town } from './town.js'
+import { Ground, ground } from './ground.js'
+import { Place, places } from './place.js'
+import { Hull, steel } from './hull.js'
+import { Rain, shower } from './rain.js'
+import { Sea, deep as sea } from './sea.js'
+import { Moon, motor as rail } from './moon.js'
 const SR = 44100,
   PI = Math.PI,
   TAU = 2 * PI,
@@ -19,13 +25,70 @@ const SR = 44100,
   clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x),
   near = (d, l) => d - l * round(d / l)
 
+// Sounds that only some maps need: they are baked when such a map is on show and dropped when another one is. What is not in this list is there on every map
+const HOME = {
+  0: 'bRock bChug gAsh gSlag gSkin gSmooth gCrust gSear gSand gGravel gPour pVolcano pDraught pLake pRun pShut',
+  1: 'bStep bReese eSea eStream eBub eSmoke eSing eGroan eSplash eSpout eGasp eFall fRoar fRattle',
+  2: 'bFunk',
+  3: 'bRock gSand gGravel oGrate eFall jRail fRoar fRattle',
+  4: 'bFunk bReese',
+  5: 'bTribe bChug',
+  6: 'bStep bReese',
+  118: 'bBrush bUpright bTap bVibes bThere tTrain tSpray tFount tGong wRain wGlass wRoof wTyre wCreek wDoor wHome wHum oJoint oSill oDeck oGrate gLawn gFord',
+}
+const homes = new Map()
+for (const id in HOME) for (const n of HOME[id].split(' ')) homes.set(n, (homes.get(n) || new Set()).add(+id))
+
+// samples.need(id): the sounds of this map, please. main.js says it as soon as the map is on show, rush.js when a race begins
 export function brew(samples, queue, ctx) {
-  let seed = 90210
+  // Every row of jobs has dice of its own, so a sound is the same whatever was baked before it. first: engines, tyres, blows. front: what the map needs. rest: everything else
+  const row = (seed) => ({ seed, jobs: [] }),
+    first = row(90210),
+    rest = row(4711),
+    lots = new Map()
+  let seed = 0,
+    into = first,
+    front = [],
+    map = null,
+    busy = false
   const noise = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-    return seed / 2147483648 - 1
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return seed / 2147483648 - 1
+    },
+    within = (q, f) => {
+      const s = seed,
+        was = into
+      seed = q.seed
+      into = q
+      try {
+        f()
+      } finally {
+        q.seed = seed
+        seed = s
+        into = was
+      }
+    }
+  const add = (job) => into.jobs.push(job),
+    early = (f) => within(first, f),
+    lot = (name, make) => {
+      if (homes.has(name)) lots.set(name, make)
+      else make()
+    },
+    wanted = (name) => !homes.has(name) || map === 'all' || homes.get(name).has(map)
+  // What has nothing above 5 kHz is kept at half the rate: half the memory
+  const half = (d) => {
+    const n = d.length >> 1,
+      o = new Float32Array(n)
+    for (let i = 0; i < n; i++)
+      o[i] = 0.25 * d[(2 * i - 1 + d.length) % d.length] + 0.5 * d[2 * i] + 0.25 * d[2 * i + 1]
+    return o
   }
   const put = (name, parts, rate = SR) => {
+    if (!wanted(name)) return
+    if (DARK.has(name)) {
+      parts = parts.map(half)
+      rate /= 2
+    }
     const n = parts[0].length,
       b = ctx
         ? ctx.createBuffer(parts.length, n, rate)
@@ -33,50 +96,51 @@ export function brew(samples, queue, ctx) {
     parts.forEach((d, i) => b.getChannelData(i).set(d))
     samples[name] = b
   }
-  // Baked in slices of 4 ms beside the game, a quarter of a second of sound a piece. Whoever starts at once does not wait: a sound that is not ready yet is left out. Without a browser: at once
-  const jobs = [],
-    PIECE = 11025,
-    add = (job) => jobs.push(job)
+  // Baked in slices of 4 ms beside the game, in pieces a slow phone manages between two pictures. The room for a sound is taken when it is its turn, not before. Whoever starts at once does not wait: a sound that is not ready yet is left out. Without a browser: at once
+  const PIECE = 3000
   // make() gives a function of time. wide: made twice, so left and right are not the same air
   const fill = (n, make, wide, done) => {
     const parts = []
     for (let k = 0; k < (wide ? 2 : 1); k++) {
-      const d = new Float32Array(n)
-      let f
-      parts.push(d)
+      let d, f
       for (let a = 0; a < n; a += PIECE)
         add(() => {
-          f ??= make()
+          if (!d) {
+            parts.push((d = new Float32Array(n)))
+            f = make()
+          }
           for (let i = a; i < min(n, a + PIECE); i++) d[i] = f(i / SR)
         })
     }
     add(() => done(parts))
   }
-  const once = (name, len, make, wide) => {
-    const n = round(len * SR)
-    fill(n, make, wide, (parts) => {
-      for (const d of parts) for (let i = n - 400; i < n; i++) d[i] *= (n - i) / 400
-      put(name, parts)
+  const once = (name, len, make, wide) =>
+    lot(name, () => {
+      const n = round(len * SR)
+      fill(n, make, wide, (parts) => {
+        for (const d of parts) for (let i = n - 400; i < n; i++) d[i] *= (n - i) / 400
+        put(name, parts)
+      })
     })
-  }
   // The end is faded into the beginning. tone: what is the same in both adds up twice, so it is faded more
-  const loop = (name, len, make, wide, tone) => {
-    const n = round(len * SR),
-      e = round(0.12 * SR)
-    fill(n + e, make, wide, (parts) =>
-      put(
-        name,
-        parts.map((d) => {
-          for (let i = 0; i < e; i++) {
-            const u = i / e,
-              k = tone ? 1 : 0.5
-            d[i] = d[i] * u ** k + d[n + i] * (1 - u) ** k
-          }
-          return d.subarray(0, n)
-        })
+  const loop = (name, len, make, wide, tone) =>
+    lot(name, () => {
+      const n = round(len * SR),
+        e = round(0.12 * SR)
+      fill(n + e, make, wide, (parts) =>
+        put(
+          name,
+          parts.map((d) => {
+            for (let i = 0; i < e; i++) {
+              const u = i / e,
+                k = tone ? 1 : 0.5
+              d[i] = d[i] * u ** k + d[n + i] * (1 - u) ** k
+            }
+            return d.subarray(0, n)
+          })
+        )
       )
-    )
-  }
+    })
   const low = (k) => {
       let y = 0
       return (x) => (y += (x - y) * k)
@@ -341,22 +405,107 @@ export function brew(samples, queue, ctx) {
     return (t) =>
       tanh(1.7 * (0.75 * a(t) + 0.6 * crack(t, 520) + b(t - 0.027) + 0.75 * crack(t - 0.027, 430)))
   })
-  const tools = { once, loop, dull, low, band, noise, crack, embers, bell, put, add, samples, SR }
+  const tools = { once, loop, dull, low, band, noise, crack, embers, bell, put, add, early, lot, samples, SR }
   cast(put, add)
-  strings(tools)
   objects(tools)
+  into = rest
+  strings(tools)
   crackle(tools)
   town(tools)
+  ground(tools)
+  places(tools)
+  steel(tools)
+  shower(tools)
+  sea(tools)
+  rail(tools)
+  const next = () => (first.jobs.length ? first : front.length ? front[0].q : rest.jobs.length ? rest : null)
   const bake = (ms) => {
     const end = performance.now() + ms
-    while (jobs.length && performance.now() < end) jobs.shift()()
-    return jobs.length
+    let q
+    while ((q = next()) && performance.now() < end) {
+      try {
+        within(q, q.jobs.shift())
+      } catch {
+        if (q !== first && q !== rest) q.jobs.length = 0
+      }
+      if (front[0]?.q === q && !q.jobs.length) front.shift()
+    }
+    return !!q
+  } // a phone short of memory: this one sound is missing, the others are not
+  const soft = globalThis.requestAnimationFrame && !globalThis.bakeNow,
+    go = () => {
+      if (!soft) {
+        bake(1e9)
+        return
+      }
+      if (busy) return
+      busy = true
+      const on = () => {
+        if (bake(4)) setTimeout(on, 9)
+        else {
+          busy = false
+          if (map === null) need(0)
+        }
+      }
+      setTimeout(on, 60)
+    } // nobody has chosen yet: the first page shows Io
+  const need = (id) => {
+    if (id === map) return
+    map = id
+    front = front.filter((f) => wanted(f.name))
+    let h = 17
+    for (const [name, make] of lots)
+      if (!wanted(name)) delete samples[name]
+      else if (!samples[name] && !front.some((f) => f.name === name)) {
+        for (const c of name) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0
+        const q = row(h)
+        h = 17
+        q.jobs.push(make)
+        front.push({ name, q })
+      }
+    go()
   }
-  if (globalThis.requestAnimationFrame && !globalThis.bakeNow) {
-    const on = () => bake(4) && setTimeout(on, 9)
-    setTimeout(on, 60)
-  } else bake(1e9)
+  Object.defineProperty(samples, 'need', { value: need })
+  go()
 }
+const DARK = new Set([
+  'iHall',
+  'pVolcano',
+  'pDraught',
+  'pLake',
+  'pShut',
+  'pRun',
+  'gAsh',
+  'gSmooth',
+  'oJoint',
+  'oSill',
+  'oDeck',
+  'oGrate',
+  'wRoof',
+  'wDoor',
+  'wHome',
+  'wHum',
+  'gLawn',
+  'gPour',
+  'wCreek',
+  'gFord',
+  'eSea',
+  'eStream',
+  'eBub',
+  'eSmoke',
+  'eGroan',
+  'eSing',
+  'gSwell',
+  'gDown',
+  'cCreak',
+  'cStone',
+  'cHeavy',
+  'tGong',
+  'tTrain',
+  'rCoil',
+  'fRoar',
+  'fRattle',
+])
 const PEAK = { rPost: 0.045, rWhoosh: 0.15, rGate: 0.17 }
 
 // What stands so close to the road that one hears it go by. s: metres into the lap, x: metres from the middle, kind: post, board or gate (over the road)
@@ -396,14 +545,31 @@ export function things(c) {
   if (road.fork && !c.id) put(c.jumps.at(-1).s - 60, 0, 'gate')
   if (d.trench) for (const s of [...d.trench, ...(d.grates ?? []).map((g) => g[0])]) put(s, 0, 'gate')
   if (d.bore) for (const s of d.bore) put(s, 0, 'gate')
-  for (const n of c.near ?? []) put(n.s, n.x, n.h > 4 ? 'board' : 'post')
+  for (const n of c.near ?? []) put(n.s, n.x, n.over ? 'gate' : n.h > 4 ? 'board' : 'post') // set by whoever builds the place, also later than the first race
   return out.sort((a, b) => a.s - b.s)
 }
 
 export class Rush {
   constructor(sound) {
     const s = (this.s = sound),
-      c = (this.ctx = s.ctx),
+      mode = s.mode.bind(s)
+    s.mode = (m, id) => {
+      if (m === 'drive' && id !== undefined) s.expect(id)
+      return mode(m, id)
+    }
+    // An iPhone lets sound begin on the end of a touch, not on its beginning; and after a call or a locked screen it wants to be asked again
+    if (!s.asks) {
+      s.asks = true
+      for (const e of ['touchend', 'click', 'keydown'])
+        document.addEventListener(
+          e,
+          () => {
+            if (s.ctx && s.ctx.state !== 'running' && !document.hidden) s.unlock()
+          },
+          { passive: true }
+        )
+    }
+    const c = (this.ctx = s.ctx),
       m = s.mix,
       gain = (to, v = 1) => {
         const g = c.createGain()
@@ -453,6 +619,7 @@ export class Rush {
     s.chassis.disconnect(m.effects)
     s.chassis.connect(this.dip)
     this.world = gain(this.dip)
+    this.air = gain(this.dip)
     this.hits = gain(m.effects)
     // Every source that starts is counted. A loop only runs while it is heard, whoever asked for it
     const make = c.createBufferSource.bind(c)
@@ -469,16 +636,24 @@ export class Rush {
     }
     const raw = s.loop.bind(s)
     this.sleepers = new Set()
-    s.loop = (name, to, rate, rank) => this.sleeper(raw, name, to, rate, rank)
+    s.loop = (name, to, rate, rank) =>
+      this.sleeper(raw, name, name === 'rumble' && this.place ? this.place.far : to, rate, rank)
     for (const k of ['wind', 'jet', 'skid', 'motor', 'turbine', 'rail']) {
       s[k].retire()
       const no = { setTargetAtTime() {} }
       s[k] = { rate: no, volume: no, retire() {} }
     } // ours take their place
-    for (const k of ['grit', 'frost', 'ribs']) {
+    for (const [k, by] of [
+      ['grit', 'grit'],
+      ['frost', 'grit'],
+      ['ribs', 'kerb'],
+      ...(s.sing ? [['sing', 'grit']] : []),
+    ]) {
       s[k].retire()
-      s[k] = s.loop(k, s.chassis)
-    }
+      const o = (s[k] = s.loop(k, s.chassis)),
+        set = o.volume.setTargetAtTime
+      o.volume.setTargetAtTime = (v, t, q) => set(v * (this.ground?.[by] ?? 1), t, q)
+    } // a way of its own has a floor of its own and no kerbs
     // The music and the power-ups ask too. Drums, bass and tune stay, the hats and the second voices go first
     const note = s.play.bind(s)
     s.play = (bus, name, ...a) => {
@@ -504,6 +679,17 @@ export class Rush {
     this.band = new Band(this)
     this.cues = new Cues(this)
     this.town = new Town(this)
+    this.ground = new Ground(this)
+    this.place = new Place(this)
+    this.hull = new Hull(this)
+    this.rain = new Rain(this)
+    this.sea = new Sea(this)
+    this.moon = new Moon(this)
+    const still = s.still
+    if (still)
+      s.still = (...a) => {
+        if (!this.hull.land) still.apply(s, a)
+      } // the first version of Europa's silence. hull.js does it now, where there are ways
     this.loops = {}
     this.shots = []
     this.cars = []
@@ -532,6 +718,12 @@ export class Rush {
     this.geiger?.clear()
     this.cues?.clear()
     this.town?.clear()
+    this.ground?.clear()
+    this.place?.clear()
+    this.hull?.clear()
+    this.rain?.clear()
+    this.sea?.clear()
+    this.moon?.clear()
   }
   seat = []
   // How many voices there may be, and who may still come in when it gets full. Rank 3: boost, stage of a slide, countdown, warnings. They always come.
@@ -587,7 +779,7 @@ export class Rush {
     this.sleepers.add(tidy)
     return me
   }
-  // One sound. o: at (seconds from now), end (speed at the end), pan, pan2 (where it goes), bus, rank (see above), len
+  // One sound. o: at (seconds from now), end (speed at the end), pan, pan2 (where it goes), bus, rank (see above), len, fade (s, dies away by itself)
   shot(name, level, o = {}) {
     const c = this.ctx,
       b = this.s.samples[name]
@@ -615,7 +807,7 @@ export class Rush {
     if (o.len) {
       g.gain.setValueAtTime(level, t + len * 0.6)
       g.gain.linearRampToValueAtTime(0, t + len)
-    }
+    } else if (o.fade) g.gain.setTargetAtTime(0, t + 0.05, o.fade)
     src.connect(g)
     let last = g
     if (o.pan !== undefined) {
@@ -624,10 +816,13 @@ export class Rush {
       if (o.pan2 !== undefined) last.pan.linearRampToValueAtTime(clamp(o.pan2, -1, 1), t + (o.turn || len))
       g.connect(last)
     }
-    last.connect(o.bus || this.hits)
+    last.connect(o.bus || (this.hull ? this.hull.bus(name) : this.hits))
     const me = {
       rank,
       level,
+      to: (v, t) => {
+        if (!o.len) g.gain.setTargetAtTime(v, t, 0.05)
+      },
       kill: () => {
         g.gain.cancelScheduledValues(c.currentTime)
         g.gain.setTargetAtTime(0, c.currentTime, 0.006)
@@ -643,7 +838,7 @@ export class Rush {
       const i = live.indexOf(me)
       if (i >= 0) live.splice(i, 1)
     }
-    src.start(t)
+    src.start(t, o.from || 0)
     if (o.len) src.stop(t + len + 0.01)
     return me
   }
@@ -656,6 +851,7 @@ export class Rush {
       p.connect(to)
       v = this.loops[key] = { ...this.s.loop(name, p, 1, rank), pan: p.pan, node: p, name, off: 0 }
     }
+    v.level = level
     v.volume.setTargetAtTime(level, t, tc)
     if (level >= 0.002) {
       v.off = 0
@@ -766,14 +962,27 @@ export class Rush {
       z = k.z - p.z,
       d = hypot(x, z)
     if (d > 70) return null
-    return this.shot(name, (level * clamp((70 - d) / 20)) / (1 + (d * d) / 300), {
+    return this.shot(name, (level * this.place.to(k) * clamp((70 - d) / 20)) / (1 + (d * d) / 300), {
       rank: 0,
       ...o,
       pan: clamp((x * cos(p.heading) + z * sin(p.heading)) / sqrt(d * d + 6)) * 0.9,
     })
   }
-  fx(name, strength = 1, kart = 0, label) {
+  // Called from inside Race.step: whatever goes wrong with a sound, the race goes on. It is reported, not hidden
+  fx(name, ...a) {
+    try {
+      return this.tell(name, ...a)
+    } catch (e) {
+      console.error('sound ' + name, e)
+      return true
+    }
+  }
+  tell(name, strength = 1, kart = 0, label) {
     if (this.geiger.fx(name, strength, kart)) return true
+    if (!kart && (this.sea.fx(name, strength) || this.moon.fx(name))) {
+      this.band.fx(name, strength, kart)
+      return true
+    }
     this.band.fx(name, strength, kart)
     if (name === 'slide') return true // heard in tyres(), the moment the wheels let go
     if (!TONES.has(name)) return this.cues.fx(name, strength, kart, label)
@@ -818,13 +1027,12 @@ export class Rush {
     if (race !== this.race) {
       this.race = race
       this.clear()
-      if (race && race.course !== this.course) {
-        this.course = race.course
-        this.list = things(race.course)
-      }
       for (const v of this.cars) v.loop?.retire()
       this.cars = []
-      if (!race) for (const k in this.loops) this.set(k, '', t, 0)
+      for (const k in this.loops) this.set(k, '', t, 0)
+      this.open = 20000
+      for (const q of [this.duck.gain, this.dip.gain, this.lid.frequency, this.shine.gain])
+        q.cancelScheduledValues(t + 0.001)
       for (const q of [this.duck.gain, this.dip.gain]) q.setTargetAtTime(1, t, 0.05)
       this.lid.frequency.setTargetAtTime(this.open, t, 0.05)
       this.shine.gain.setTargetAtTime(0, t, 0.1)
@@ -835,6 +1043,7 @@ export class Rush {
       }
     }
     for (const f of this.sleepers) f(t)
+    for (const k in this.loops) if (this.loops[k].off && t - this.loops[k].off > 0.8) this.set(k, '', t, 0) // the loops of the last map: nobody asks for them any more, and each still takes a voice
     // Too slow for its own pictures for three seconds: a weak device
     const dt = t - this.before
     this.before = t
@@ -844,8 +1053,12 @@ export class Rush {
     }
     if (!race) {
       this.motor.hush(t)
+      if (this.s.state !== 'pause' && this.band.race) {
+        this.band.race = null
+        this.band.clear()
+      }
       return
-    }
+    } // a pause keeps the song where it is, the menu does not
     const p = race.player,
       c = race.course,
       pace = race.pace || 1,
@@ -879,30 +1092,46 @@ export class Rush {
     // Wind: nothing at a walk, a storm at the top. Behind another kart it is half as strong, and one hears it come back
     const shade = 1 - 0.5 * (p.draft || 0),
       k = min(2.1, w)
+    this.place.update(t, p, race, go)
+    this.hull.update(t, p, c, this.place.here, go)
+    const breeze = this.place.breeze
     this.set(
       'wind',
       'rWind',
       t,
-      min(0.4, 0.19 * k ** 1.6 * shade * (air ? 1.35 : 1) * (deep ? 0.35 : 1)),
+      min(0.4, 0.19 * k ** 1.6 * shade * breeze * (air ? 1.35 : 1) * (deep ? 0.35 : 1)),
       (0.62 + 0.42 * k) * flow,
       undefined,
-      0.09
+      0.09,
+      this.air
     )
     this.set(
       'hiss',
       'rHiss',
       t,
-      deep || this.weak ? 0 : min(0.2, 0.155 * (max(0, k - 0.55) / 0.9) ** 1.6 * shade * (air ? 1.3 : 1)),
+      deep || this.weak
+        ? 0
+        : min(0.2, 0.155 * (max(0, k - 0.55) / 0.9) ** 1.6 * shade * breeze * breeze * (air ? 1.3 : 1)),
       (0.7 + 0.3 * k) * flow,
       undefined,
-      0.12
+      0.12,
+      this.air
     )
     this.motor.update(t, p, race, { pace, flow, go, air, deep })
     this.geiger.update(t, p, race, go)
     this.band.update(t, p, race, go)
     this.cues.update(t, p, go)
     this.town.update(t, p, race)
+    if (c !== this.course || c.near !== this.known) {
+      this.course = c
+      this.known = c.near
+      this.list = things(c)
+    }
     this.red = go ? p.red || 0 : 0
+    this.ground.update(t, p, c, race, go && !air ? 1 : 0, v)
+    this.rain.update(t, p, c, race, go, v)
+    this.sea.update(t, p, race, go, v)
+    this.moon.update(t, p, c, this.place.here, go)
     this.tyres(p, c, t, v, air, go, flow)
     if (go) this.beside(p, c, t, v * slow)
     this.field(race, t, pace, flow)
@@ -912,6 +1141,12 @@ export class Rush {
       const f = kit.shot.bind(kit)
       kit.shot = (n, level, ...a) =>
         this.room(level < 0.1 ? 0 : level < 0.25 ? 1 : 2) ? f(n, level, ...a) : null
+      const where = kit.where.bind(kit)
+      kit.where = (...a) => {
+        const q = where(...a)
+        q.gain *= this.hull.v
+        return q
+      }
       const set = kit.set.bind(kit)
       kit.set = (key, ...a) => key === 'due' || set(key, ...a)
     }
@@ -922,9 +1157,10 @@ export class Rush {
     const on = go && !air ? clamp(v / 22) : 0,
       drift = p.drift && on ? 1 : 0,
       type = c.surface,
-      off = abs(p.side) - c.road.half(p.s) > 0.5 && c.road.kind(p.s, p.side) !== 'apron',
+      off = !(p.side > 500) && abs(p.side) - c.road.half(p.s) > 0.5 && c.road.kind(p.s, p.side) !== 'apron',
       steer = abs(p.steer || 0)
-    const rubber = off || type === 1 || type === 4 ? 0 : type === 3 ? 0.45 : 1,
+    const rubber =
+        (off || type === 1 || type === 4 ? 0 : type === 3 ? 0.45 : 1) * this.ground.rubber * this.rain.slick,
       scrub = max(
         drift * (0.66 + 0.34 * steer),
         0.9 * clamp(p.wash || 0),
@@ -981,7 +1217,7 @@ export class Rush {
       from = this.at ?? p.s,
       to = p.s + v * 0.18
     this.at = to
-    if (v < 9 || to <= from || to - from > 30) return
+    if (p.side > 500 || this.hull.v < 0.5 || v < 9 || to <= from || to - from > 30) return
     for (const o of this.list) {
       let d = o.s - from
       d -= L * Math.floor(d / L)
@@ -1040,7 +1276,15 @@ export class Rush {
         wait = gap / dv,
         side = r.side - p.side,
         told = this.told[r.id] || 0
-      if (abs(dv) > 2 && wait > 0 && wait < 0.13 && abs(side) < 10 && t > told && !race.count) {
+      if (
+        abs(dv) > 2 &&
+        wait > 0 &&
+        wait < 0.13 &&
+        abs(side) < 10 &&
+        t > told &&
+        !race.count &&
+        this.place.to(r) > 0.5
+      ) {
         this.told[r.id] = t + 0.9
         const k = clamp(0.3 + abs(dv) / 17),
           pan = clamp(side / 3.4, -0.95, 0.95)
@@ -1091,7 +1335,9 @@ export class Rush {
         0.05
       )
       v.level =
-        (clamp((60 - o.d) / 14) / (1 + (o.d * o.d) / 110)) * (0.45 + 0.55 * speed + (r.boost > 0 ? 0.2 : 0))
+        (clamp((60 - o.d) / 14) / (1 + (o.d * o.d) / 110)) *
+        (0.45 + 0.55 * speed + (r.boost > 0 ? 0.2 : 0)) *
+        this.place.to(r)
       sum += v.level ** 2
     }
     const mix = 0.42 / sqrt(max(1, sum / 1.2))

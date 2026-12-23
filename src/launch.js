@@ -211,11 +211,11 @@ export function launcher(scene, c, er) {
   const sign = c.jumps.at(-1).s - 60,
     g = c.at(sign)
   b.at([g.x, c.land(g.x, g.z) + TOP, g.z], [0, -g.a, 0], () => {
-    b.box(0x0b0d12, [0, 8.25, 0.66], [17.3, 4.35, 0.1], undefined, 0, -1)
-    for (const y of [6.2, 10.3]) b.box(0xff3b14, [0, y, 0.73], [16.9, 0.14, 0.04], undefined, 0, -1)
+    b.box(0x0b0d12, [0, 8.25, 1.4], [18, 4.9, 0.14], undefined, 0, -1)
+    for (const y of [6.05, 10.45]) b.box(0xff3b14, [0, y, 1.49], [17.5, 0.14, 0.04], undefined, 0, -1)
   })
   chev.at([g.x, c.land(g.x, g.z) + TOP + 8.25, g.z], [0, -g.a, 0], () => {
-    for (let i = 0; i < 5; i++) chev.at([-6.4 + 3.2 * i, 0, 0], [0, 0, 0], () => arrow(chev, 2.2, 1.5, 0.74))
+    for (let i = 0; i < 5; i++) chev.at([-6.4 + 3.2 * i, 0, 0], [0, 0, 0], () => arrow(chev, 2.2, 1.5, 1.5))
   })
   // ---- the launcher: arrows in the plating that run towards the lip
   for (let t = lip - 27; t < lip - 1.5; t += 3.1)
@@ -236,47 +236,8 @@ export function launcher(scene, c, er) {
         at(t + 0.8, k * 5.8, 0.035),
         at(t, k * 5.8, 0.035)
       )
-  // ---- "BOOST": the gap is where a full bank pays. A board over the start of the launcher, and paint before it.
-  // Letters are strokes on a grid 3 wide and 5 high: [x, y, width, height]
-  const O = [
-      [0, 0, 0.8, 5],
-      [2.2, 0, 0.8, 5],
-      [0.8, 0, 1.4, 0.9],
-      [0.8, 4.1, 1.4, 0.9],
-    ],
-    word = [
-      [
-        [0, 0, 0.8, 5],
-        [0.8, 0, 1.5, 0.9],
-        [0.8, 2.05, 1.5, 0.9],
-        [0.8, 4.1, 1.5, 0.9],
-        [2.2, 0.5, 0.8, 1.8],
-        [2.2, 2.7, 0.8, 1.8],
-      ],
-      O,
-      O,
-      [
-        [0, 0, 3, 0.9],
-        [2.2, 0.9, 0.8, 1.15],
-        [0, 2.05, 3, 0.9],
-        [0, 2.95, 0.8, 1.15],
-        [0, 4.1, 3, 0.9],
-      ],
-      [
-        [1.1, 0, 0.8, 4.1],
-        [0, 4.1, 3, 0.9],
-      ],
-    ]
-  const spell = (fn) => word.forEach((l, i) => l.forEach(([x, y, w, h]) => fn(i * 3.8 - 9.1 + x, y, w, h))) // 18.2 wide, middle at 0
+  // ---- the gap is where a full bank pays: a board with arrows over the start of the launcher. No word
   const gold = 0xffbd23
-  spell((x, y, w, h) => {
-    // on the plating, stretched to read from a kart
-    const Q = (a, z) => at(lip - RUNUP - 13 + z * 1.9, a * 0.42, 0.034)
-    for (let k = 0; k < h; k++) {
-      const g = Math.min(k + 1, h)
-      b.face(0xd99a1c, Q(x, y + k), Q(x + w, y + k), Q(x + w, y + g), Q(x, y + g))
-    }
-  })
   {
     const g = er.at(lip - RUNUP),
       y = er.deck(lip - RUNUP) + TOP
@@ -292,16 +253,9 @@ export function launcher(scene, c, er) {
       for (const h of [6.62, 9.18]) b.box(steel, [0, h, 0.1], [2 * W + 1.6, 0.16, 0.8])
     })
     lit.at([g.x, y, g.z], [0, -g.a, 0], () => {
-      spell((x, h, w, k) =>
-        lit.box(
-          gold,
-          [(x + w / 2) * 0.42, 7.16 + (h + k / 2) * 0.34, 0.36],
-          [w * 0.42, k * 0.34, 0.05],
-          [0, 0, 0],
-          0,
-          -1
-        )
-      )
+      for (const x of [-2.5, 0, 2.5])
+        for (const q of [-1, 1])
+          lit.box(gold, [x + q * 0.46, 8, 0.36], [1.36, 0.44, 0.05], [0, 0, -q * 0.8], 0, -1) // three arrows up
       for (const q of [-1, 1])
         for (let i = 0; i < 5; i++)
           lit.box(0xffe27a, [q * (4.75 + i * 0.44), 8, 0.36], [0.28, 1.5, 0.05], [0, 0, -0.18], 0, -1)

@@ -720,7 +720,7 @@ const sq = (x) => x * x
 
 // What a cue is made of: [sound, loudness, speed, seconds later, speed at the end]. Speeds other than 1 make things larger or smaller
 const CUES = {
-  core: [['kCore', 1.15, 1]],
+  core: [['kCore', 0.7, 1]],
   item: [['kLatch', 0.72, 1]],
   slug: [['kFall', 0.66, 1]],
   bounce: [['kStone', 0.56, 1]],
@@ -1029,7 +1029,7 @@ export class KitSound {
     // The warning comes from the side on which the slug will pass: across the road, for in a bend a slug far behind lies on the inside of it, whatever lane it is in.
     // In the middle of the head means: it is behind us, move
     if (warn) {
-      const side = warn.side - p.side
+      const side = kit.aside(warn, p)
       this.set(
         'warn',
         'kBlaze',

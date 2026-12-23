@@ -2,6 +2,7 @@
 // with one-shot commands latched until a physics step actually consumes them.
 import { Field } from './field.js'
 import { Meteor, wedge } from './meteor.js'
+import { fly, aloft } from './flight.js'
 import { Shelf } from './shelf.js'
 import { angle, STEP as dt } from './course.js'
 import { clamp, lerp } from './mesh.js'
@@ -16,9 +17,14 @@ import { KARTS, kartOf } from './karts.js'
 import { Eruption, FLOOR } from './eruption.js'
 import { Moves, MOVES } from './moves.js'
 import { Kit, SLOT } from './kit.js'
+import { jets, laneOf } from './routes.js'
+import { cue, deep } from './tide.js'
 
 const near = (d, l) => d - l * Math.round(d / l)
-const GRAVITY_SCALE = 3.5
+const SOFT = 0.35 // share of the speed into a soft bank that is lost along it
+const FALLS = true,
+  EDGE = 0.45 // whoever leaves a ramp over its side falls. EDGE: m the ground has to be lower than a tick ago to be a fall
+export const GRAVITY_SCALE = 3.5
 export class Race {
   constructor(
     course,
@@ -55,6 +61,7 @@ export class Race {
     this.course = course
     this.mode = mode
     this.event = event
+    course.clock = 0
     this.laps = laps
     this.cpu = new Rivals(course, seed, {
       count,
@@ -78,6 +85,7 @@ export class Race {
         course.id === 0 && this.laps > 1
           ? new Eruption(course, mode === 'trial' ? 0 : seed, mode === 'race' && level === 0)
           : null // a trial has the same bombs every time
+    if (course.tide) course.tide.last = this.eruption ? this.laps - 1 : 1e9
     this.rookie = mode === 'race' && level === 0
     this.contacts = new Uint8Array(this.cars.length)
     this.player = {
@@ -110,6 +118,8 @@ export class Race {
       rail: 0,
       wallSide: 0,
       grind: 0,
+      under: 0,
+      over: false,
       load: 1,
       crest: false,
       settle: 0,
@@ -162,6 +172,13 @@ export class Race {
     this.place = this.cars.length + 1
     this.done = false
     this.kit = this.cpu.kit = kit && mode === 'race' ? new Kit(this, seed) : null
+    // Io's last lap: nobody turns into a route that leads to where the road is closed
+    if (course.road.routes) {
+      course.road.routes.tick(0)
+      course.road.routes.closed = this.eruption
+        ? (r, since = 0) => this.eruption.on && this.eruption.t >= since && r.to > 980
+        : null
+    }
   }
   // A slide ends or swaps sides: the colour it reached pays
   cash(spoilt) {
@@ -180,7 +197,8 @@ export class Race {
       F = FIRE
     this.cpu.tempo = this.pace || 1
     this.wave = front(c, this.time, this.sky) && (this.sky.in /= this.pace || 1) < WARN ? this.sky : null
-    p.shaded = Math.max(p.leap?.fly ? 0 : shade(c, p.s, p.side, this.time), p.draft * F.tow)
+    p.roof = p.leap?.fly ? 0 : shade(c, p.s, p.side, this.time)
+    p.shaded = Math.max(p.roof, p.draft * F.tow)
     const d = dose(c, p.s, p.side, this.time) * (1 - p.shaded) * (1 + F.took * this.tail),
       now = heat(p, Math.min(1, d), dt, real, this.level)
     if (now === 1) {
@@ -215,8 +233,9 @@ export class Race {
   // Does the road bend to that side a moment ahead?
   turnsTo(way, v) {
     const c = this.course,
+      side = this.player.side,
       s = this.player.s + v * SLIDE.soon
-    return angle(c.at(s + 6).a - c.at(s - 6).a) * way > SLIDE.arc[0]
+    return (side > 500 ? c.road.arc(s, side, 6) : angle(c.at(s + 6).a - c.at(s - 6).a)) * way > SLIDE.arc[0]
   }
   turbo(duration, label) {
     const p = this.player
@@ -235,9 +254,10 @@ export class Race {
     this.kit?.freed()
     this.contacts.fill(0)
     p.scrape = p.bite = p.grind = p.wallSide = 0
-    Object.assign(p, this.course.at(p.s), {
+    const side = this.course.tide ? this.course.tide.dry(p.s, this.time) : 0
+    Object.assign(p, this.course.at(p.s, side), {
       speed: 8,
-      side: 0,
+      side,
       vy: 0,
       air: 0,
       charge: 0,
@@ -305,15 +325,28 @@ export class Race {
     p.scrape = lerp(p.scrape, scrape, scrape ? 0.36 : 0.15)
     if (impact > 0 && !p.hit) this.event('bump', undefined, impact)
   }
+  // How steeply the ground climbs where the kart goes. On ground that moves its own vertical speed says something else
+  slope(p) {
+    const c = this.course,
+      x = Math.sin(p.travel),
+      z = -Math.cos(p.travel)
+    return (c.floor(p.side, p.x + x, p.z + z) - c.floor(p.side, p.x - x, p.z - z)) / 2
+  }
   step(input) {
     if (this.done) return
     const start = this.time === 0
-    this.time += dt
+    this.course.clock = this.time += dt
+    const sign = this.course.tide && cue(this.time)
+    if (sign) this.event(sign)
     const p = this.player,
       c = this.course,
       L = c.len,
       v = p.speed,
-      er = this.eruption
+      er = this.eruption,
+      R = c.road.routes
+    let lead = p.s
+    for (let i = 0; i < this.cars.length; i++) lead = Math.max(lead, this.cars[i].s)
+    R?.tick(this.time, Math.max(0, Math.floor(lead / L)))
     const lapCue = this.shelf?.step(dt, p) || this.field?.step(dt, p) || this.meteor?.step(dt, p)
     if (lapCue) this.event(lapCue)
     const leap = p.leap,
@@ -333,7 +366,7 @@ export class Race {
     p.firm = Math.max(0, p.firm - dt)
     const held = tune.grip * (p.firm && p.boost ? wedge.hold : 1)
     // The ground under the front and the rear axle. feel() hands out one shared object
-    let feel = c.road.feel(p.s + 1.6, p.side, this.time),
+    let feel = c.road.feel(p.s + 1.6, p.side, this.time, v),
       front = feel.hold,
       rear = front,
       pace = feel.pace,
@@ -341,7 +374,7 @@ export class Race {
       icy = feel.ice,
       carry = feel.carry
     if (!leap) {
-      feel = c.road.feel(p.s - 1.6, p.side, this.time)
+      feel = c.road.feel(p.s - 1.6, p.side, this.time, v)
       rear = feel.hold
       pace = (pace + feel.pace) / 2
       sand = (sand + feel.drag) / 2
@@ -371,9 +404,15 @@ export class Race {
       g = c.gravity * GRAVITY_SCALE * heavy
     const dx = 4 * Math.sin(p.travel),
       dz = -4 * Math.cos(p.travel)
-    const behind = c.ground(p.x - dx, p.z - dz),
-      ahead = c.ground(p.x + dx, p.z + dz)
-    const drop = ((2 * c.ground(p.x, p.z) - ahead - behind) * v * v) / (16 * g * tune.weight)
+    const deck = p.side > 500,
+      behind = deck ? c.floor(p.side, p.x - dx, p.z - dz) : c.still(p.x - dx, p.z - dz),
+      here = deck ? c.floor(p.side, p.x, p.z) : c.still(p.x, p.z),
+      ahead = !deck
+        ? c.still(p.x + dx, p.z + dz)
+        : R.beyond(p, p.x + dx, p.z + dz)
+          ? 2 * here - behind
+          : c.floor(p.side, p.x + dx, p.z + dz)
+    const drop = ((2 * here - ahead - behind) * v * v) / (16 * g * tune.weight)
     p.load = lerp(p.load, clamp(1.15 - 0.43 * drop, 0.35, 1) * (c.weight ? 0.3 + 0.7 * heavy : 1), 0.24)
     p.steer = lerp(p.steer, input.steer, dt * (input.steer ? 13 : 16))
     // Releasing a loaded slide returns stored energy in two stages.
@@ -411,8 +450,11 @@ export class Race {
       // Countersteering is fine. Only bank energy on a bend in the
       // direction of the slide, never by weaving down a straight.
       const arc =
-        (leap ? angle(er.at(leap.t + 6).a - er.at(leap.t - 6).a) : angle(c.at(p.s + 6).a - c.at(p.s - 6).a)) *
-        p.drift
+        (leap
+          ? angle(er.at(leap.t + 6).a - er.at(leap.t - 6).a)
+          : p.side > 500
+            ? c.road.arc(p.s, p.side, 6)
+            : angle(c.at(p.s + 6).a - c.at(p.s - 6).a)) * p.drift
       const corner = off ? 0 : clamp((arc - SLIDE.arc[0]) / SLIDE.arc[1])
       if (corner === 0 && !p.charge) p.idle += dt
       if (!flying && corner > 0)
@@ -449,7 +491,10 @@ export class Race {
       let free = 1e9
       for (let t = 0.15; t < COAST.see; t += 0.3) {
         const d = v * t,
-          k = Math.abs(angle(c.road.heading(p.s + d + 6, 0) - c.road.heading(p.s + d - 6, 0))) / 12
+          k =
+            (lane > 1
+              ? Math.abs(c.road.arc(p.s + d * c.road.rate(p.s, lane), p.side, 6))
+              : Math.abs(angle(c.road.heading(p.s + d + 6, 0) - c.road.heading(p.s + d - 6, 0)))) / 12
         if (t < 0.5 && k * v * v > COAST.at * total(v)) coast = v > COAST.from && !p.drift
         if (k > 0.008) free = Math.min(free, Math.sqrt((COAST.at * total(v)) / k + 2 * COAST.stop * d))
       }
@@ -571,8 +616,23 @@ export class Race {
     else {
       accel -= v * (0.74 * rub + sand) + Math.sign(v) * (loose.scrub + gone)
       if (drive)
-        accel -= pull * clamp(p.vy / Math.max(5, Math.abs(v)), -0.22, 0.22) * c.gravity * GRAVITY_SCALE
+        accel -=
+          pull *
+          clamp(c.tide ? this.slope(p) : p.vy / Math.max(5, Math.abs(v)), -0.22, 0.22) *
+          c.gravity *
+          GRAVITY_SCALE
       if (p.leap) accel -= Math.abs(p.steer) * v * (p.drift ? 0.117 : 0.069)
+    }
+    if (p.side > 500 && !flying) {
+      const r = R.strip(p.side),
+        h = r.d.haul ? r.d.haul(clamp(r.metre(p.s) / r.long)) : 0
+      if (h)
+        accel =
+          v < h
+            ? Math.max(accel, Math.min(32, (h - v) * 6))
+            : v > h + 7
+              ? Math.min(accel, (h + 7 - v) * 4)
+              : accel
     }
     // The deck ends in a launcher, so that nobody leaves it too slowly
     if (leap && !sky && leap.t > er.lip - 26 && v < FLOOR) accel += 75
@@ -588,27 +648,50 @@ export class Race {
       p.wound = Math.max(0, p.wound - out * v * dt - p.wound * WIND.leak * dt)
     }
     p.speed = clamp(v + dt * accel, -10, 58)
-    p.vx = Math.sin(p.travel) * p.speed
-    p.vz = -Math.cos(p.travel) * p.speed
+    const high = flying && p.side > 500 ? R.strip(p.side) : null
+    if (high?.d.sky && (p.thrown > 0 || high.hole(high.metre(p.s)))) {
+      fly(p, high, input.steer || 0, input.brake > 0.3 ? -1 : p.boost > 0 ? 1 : 0, dt)
+      p.speed = Math.hypot(p.vx, p.vz)
+      p.travel = p.heading = Math.atan2(p.vx, -p.vz)
+      p.recover = 0
+    } else {
+      if (p.thrown) p.thrown = 0
+      p.vx = Math.sin(p.travel) * p.speed
+      p.vz = -Math.cos(p.travel) * p.speed
+    }
     p.x += p.vx * dt
     p.z += p.vz * dt
     p.roll += (p.speed * dt) / 0.55
-    let track = leap ? null : c.project(p.x, p.z, p.s)
+    const was = p.side
+    let track = leap ? null : c.track(p)
+    if (track?.gap) p.gap = track.gap // over the gap of a route
     if (track) {
       p.s = track.s
       p.side = track.side
     }
-    if (er && er.follow(p, L)) {
+    if (er && !(p.side > 500) && er.follow(p, L)) {
       track = er.at(p.leap.t)
       p.s = p.leap.base + track.s
       p.side = p.leap.q
     } else track ||= c.project(p.x, p.z, p.s)
     // Energy rails catch an overshoot. Resolve position first so a hit
     // cannot trap the kart in the same rail on the next tick.
-    const clearance = flying ? p.y + (p.vy - g * dt) * dt - c.ground(p.x, p.z) - 0.32 : 0
+    // The first tick past an edge he does not fly yet, but the ground is far below him already: no bank down there holds him
+    const clearance =
+      flying || (p.side > 500 && p.y - c.floor(p.side, p.x, p.z) - 0.32 > EDGE)
+        ? p.y + (p.vy - g * dt) * dt - c.floor(p.side, p.x, p.z) - 0.32
+        : 0
     const far = p.leap ? 0 : reach(p.a - track.a),
-      rim = p.leap ? null : c.road.touch(p.s, p.side, clearance, far)
-    const wall = er?.wall(p, clearance) || rim
+      over = p.side > 500 ? R.strip(p.side) : null,
+      rim =
+        p.leap || (p.gap && !over && R.leaps(p.gap, p.s, p.side) && !c.road.tall(p.s, p.side))
+          ? null
+          : over
+            ? aloft(p, over)
+              ? null
+              : over.touch(p.x, p.z, clearance, far)
+            : c.road.touch(p.s, p.side, clearance, far)
+    const wall = (!over && er?.wall(p, clearance)) || rim
     if (wall) {
       const sign = Math.sign(wall.over),
         direction = p.speed < 0 ? -1 : 1
@@ -617,7 +700,20 @@ export class Race {
         line = q.a + wall.turn
       p.x = q.x
       p.z = q.z
-      if (wall.guide) {
+      if (wall.soft) {
+        // A bank of loose ground turns him along it and takes a little of his speed
+        const into = Math.sin(angle(p.travel - line)) * sign * direction
+        if (into > 0) {
+          const hard = into * Math.abs(p.speed)
+          p.speed -= wall.high ? 0 : direction * SOFT * hard
+          p.travel = angle(line - sign * direction * 0.02)
+          p.recover = 16
+          p.wallSide = sign
+          p.vx = Math.sin(p.travel) * p.speed
+          p.vz = -Math.cos(p.travel) * p.speed
+          if (hard > 5 && !wall.high) this.event('crash', 'Soft bank', Math.min(0.35, hard / 45))
+        }
+      } else if (wall.guide) {
         // Clear of the barrier, skim along the edge with shallow inward
         // thrust. Keep the flight and let the chassis settle behind it.
         if (Math.sin(angle(p.travel - line)) * sign * direction > 0) {
@@ -659,7 +755,33 @@ export class Race {
         }
       }
     }
-    const ground = c.ground(p.x, p.z) + 0.32
+    if (p.side > 500) p.under = 0
+    else if (c.tide && !p.leap) {
+      const set = (s, x) => {
+        p.s = s
+        p.side = x
+        const q = c.at(s, x)
+        p.x = q.x
+        p.z = q.z
+      }
+      const keep = flying ? 0 : c.tide.hold(p.s, p.side, this.time)
+      if (keep) set(p.s, p.side + keep)
+      // Into a block that stands higher than the kart, shoved by another one or from the wrong side: it stays outside
+      const out = c.tide.bar(p, this.time)
+      if (out) {
+        set(out.s, out.side)
+        if (out.end) {
+          // the end of a block stops the kart and leads it round to the low road
+          if (Math.abs(p.speed) > 6 && !p.rail) this.event('crash', 'Rail contact', 0.4)
+          p.rail = 0.34
+          p.speed *= 0.86
+          p.boost = 0
+          p.drift = p.charge = 0
+        }
+      }
+      p.under = c.tide.under(p.s, p.side, this.time) // which way the low road lies, for a kart that is on it beside a block
+    }
+    const ground = c.floor(p.side, p.x, p.z) + 0.32
     let ramp = 0,
       launch = !!p.leap && !p.leap.fly && p.leap.t >= er.lip,
       runway = !!p.leap
@@ -676,9 +798,35 @@ export class Race {
     if (kicker) launch = true
     else if (this.meteor) ramp = Math.max(ramp, this.meteor.rise(p))
     const floor = ground + ramp
+    const stood = p.stood ?? 0
+    p.stood = ramp // how high up a ramp he was a tick ago
+    if (flying && R && p.vy > 0 && R.over(p.x, p.z, p.y) < p.y + 1.9) p.vy = 0 // his head is at the underside of a bridge
+    if (flying && R && p.side > 500 && p.y - floor > 2) {
+      // the ceiling of a tunnel comes down to meet him
+      const lid = R.lid(p.x, p.z, p.y, floor) - 1.9
+      if (lid < p.y - 0.2) {
+        if (!p.rail) {
+          this.event('crash', 'Rail contact', 0.5)
+          p.speed *= 0.72
+          p.vx *= 0.72
+          p.vz *= 0.72
+          p.boost = 0
+          p.drift = p.charge = 0
+          p.rampFlight = p.trick = false
+        }
+        p.rail = 0.34
+        p.y = Math.max(floor, lid, p.y - 0.5)
+        p.vy = Math.min(p.vy, -8)
+      }
+    }
+    if (R && p.crest && p.y - floor > 0.8 && (was > 500 || p.side > 500)) p.crest = false // off a crest and over an edge: nothing pulls him back down
     p.damping += (-196 * p.spring - 18 * p.damping) * dt
     p.spring += p.damping * dt
     if (flying) {
+      if (p.under && !p.over && p.y - floor > 1.8 && deep(this.time) > 0.3) {
+        p.over = true
+        p.rampFlight = true
+      }
       if (input.jump) this.moves.press(p.y - floor, g)
       if (input.jump && p.rampFlight && !p.trick && p.air > 0.5 && !p.rail) {
         p.trick = true
@@ -711,12 +859,32 @@ export class Race {
           this.turbo(kick, 'Impact boost')
           p.firm = kick
         } else if (p.trick && worth) this.turbo(worth + Math.min(0.34, p.boost), 'Trick landing')
+        if (p.over) {
+          p.over = false
+          if (c.tide.rub(p.s, p.side, this.time) < 0.05) {
+            this.event('leap')
+            this.turbo(0.7, 'Lava leap')
+          }
+        }
+        if (p.gap) {
+          if (laneOf(p.side) === p.gap && !R.strip(p.side).d.bend) {
+            this.event('leap')
+            this.turbo(0.7, 'Lava leap')
+          }
+          p.gap = 0
+        } // who clears it is paid like for every leap over lava
         p.rampFlight = p.trick = p.crest = false
         p.settle = 0.53
       }
     } else if (launch || (input.jump && v > 4 && p.thrust >= 0.99)) {
-      const slope = (c.ground(p.x + p.vx * 0.07, p.z + p.vz * 0.07) - ground + 0.32) / 0.07
+      const hx = p.vx * 0.07,
+        hz = p.vz * 0.07,
+        slope =
+          (p.side > 500 && R.beyond(p, p.x + hx, p.z + hz)
+            ? ground - 0.32 - c.floor(p.side, p.x - hx, p.z - hz)
+            : c.floor(p.side, p.x + hx, p.z + hz) - ground + 0.32) / 0.07
       p.vy = (launch ? Math.max(3, v * (kicker ? wedge.slope : 0.15)) : 3.73) + clamp(slope, -2.1, 2.1)
+      if (!launch && R) p.vy = jets(slope, v)
       const lift = launch && c.data.jet?.(p, this.time)
       if (lift) this.turbo(lift, 'Geyser lift')
       p.y = Math.max(floor, p.y) + p.vy * dt
@@ -739,11 +907,31 @@ export class Race {
       }
       p.thrust = 0
       this.event('jump')
+    } else if (
+      (R &&
+        (p.y - floor > EDGE || (p.side > 500 && p.y - floor > 0.02 && R.pit(p))) &&
+        (was > 500 || p.side > 500)) ||
+      (FALLS && stood > 0.25 && ramp < stood - 0.2)
+    ) {
+      // Over an edge: the end of a route, its open side, a gap, the side of a ramp. He keeps the way he was going, and falls
+      p.crest = false
+      p.rampFlight = !!track.leap && v > 20
+      p.vy = clamp(p.vy, -9, 0.3 * Math.max(8, Math.abs(v))) - g * dt
+      p.y += p.vy * dt
+      if (track.leap) this.event('jump')
     } else if (drop > 2.25 && !off && !runway && v > 25 && !p.settle && !p.rail) {
       p.crest = true
       p.vy = ((ahead - behind) * v) / 8 + 1.48
       p.y = Math.max(floor + 0.01, p.y + p.vy * dt)
       this.event('crest')
+    } else if (c.tide && !p.leap && p.y - floor > 0.35 && c.tide.split(p.s - 1)) {
+      // over the edge of a block: nothing holds it up
+      p.rampFlight = p.y - floor > 1.2
+      p.trick = false
+      p.settle = 0
+      p.vy = clamp(p.vy, -3, 3) - g * dt
+      p.y += p.vy * dt
+      this.event('edge')
     } else {
       p.vy = (floor - p.y) / dt
       p.y = floor
@@ -762,6 +950,13 @@ export class Race {
     if (!flying)
       for (const pad of c.pads) {
         const d = near(p.s - pad.s, L)
+        if (Math.abs(p.side - pad.x) < 2.1 && d >= -2.6 && d + 2.6 < p.s - lastS)
+          this.turbo(BOOST.strip, 'Launch strip')
+      }
+    if (!flying && p.side > 500)
+      for (const pad of R.strip(p.side).pads) {
+        const d = near(p.s - pad.s, L)
+        if (R.dead(R.strip(p.side), pad.u)) continue
         if (Math.abs(p.side - pad.x) < 2.1 && d >= -2.6 && d + 2.6 < p.s - lastS)
           this.turbo(BOOST.strip, 'Launch strip')
       }

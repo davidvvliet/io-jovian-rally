@@ -75,15 +75,51 @@ const cut = (c, xy, color) =>
       color +
       '" stroke-width="7"/>'
     : ''
+// The ways of a map as lines: [{r, runs:[[under rock?, [points]]]}]. Where one lands who falls is no way
+export const lanes = (c) =>
+  (c.road.routes?.list ?? [])
+    .filter((r) => r.kind !== 'catch')
+    .map((r) => {
+      const runs = []
+      for (let u = 0; ; u = Math.min(r.long, u + 4)) {
+        const p = r.point(u, 0, {}),
+          under = r.roofed(u),
+          n = { x: p.x, z: p.z }
+        if (runs.at(-1)?.[0] !== under) {
+          runs.at(-1)?.[1].push(n)
+          runs.push([under, []])
+        }
+        runs.at(-1)[1].push(n)
+        if (u >= r.long) break
+      }
+      return { r, runs }
+    })
 export function diagram(c, color = '#fff') {
   const xy = coords(c),
     pts = c.nodes
       .filter((_, i) => i % 5 === 0)
       .map((n) => xy(n).map(Math.round).join())
       .join(' ')
+  const thin = lanes(c)
+    .map(({ runs }) =>
+      runs
+        .map(
+          ([under, L]) =>
+            '<polyline points="' +
+            L.map((n) => xy(n).map(Math.round).join()).join(' ') +
+            '" fill="none" stroke="' +
+            color +
+            '" stroke-opacity=".62" stroke-width="8"' +
+            (under ? ' stroke-dasharray="10 8"' : '') +
+            '/>'
+        )
+        .join('')
+    )
+    .join('')
   return (
     '<svg viewBox="0 0 360 360" aria-hidden="true">' +
     cut(c, xy, color) +
+    thin +
     '<polygon points="' +
     pts +
     '" fill="none" stroke="' +
@@ -113,6 +149,14 @@ export class Hud {
     c.nodes.forEach((n) => this.route.lineTo(...this.xy(n)))
     this.route.closePath()
     c.road.path?.forEach((n, i) => this.route[i ? 'lineTo' : 'moveTo'](...this.xy(n)))
+    this.ways = lanes(c).map(({ r, runs }) => ({
+      r,
+      lines: runs.map(([under, L]) => {
+        const q = new Path2D()
+        for (const n of L) q.lineTo(...this.xy(n))
+        return [under, q]
+      }),
+    }))
     const html = (n) => '<i></i>'.repeat(n)
     el('rev').innerHTML = html(15)
     el('cells').innerHTML = html(5)
@@ -271,6 +315,21 @@ export class Hud {
     const g = el('map').getContext('2d')
     g.clearRect(0, 0, 360, 360)
     g.lineJoin = 'round'
+    for (const dark of [1, 0]) {
+      g.lineWidth = dark ? 12 : 5
+      for (const { r, lines } of this.ways) {
+        g.strokeStyle = dark
+          ? '#060d228c'
+          : !r.all.open(r) || (r.begins && !r.all.open(r.begins))
+            ? '#eff6ff40'
+            : '#eff6ffa8'
+        for (const [under, q] of lines) {
+          g.setLineDash(under && !dark ? [7, 6] : [])
+          g.stroke(q)
+        }
+      }
+    }
+    g.setLineDash([])
     g.lineWidth = 20
     g.strokeStyle = '#060d22bf'
     g.stroke(this.route)

@@ -10,6 +10,7 @@
 import { clamp, lerp, random, PI, TAU } from './mesh.js'
 import { markerPost, turnSign, lit, dye } from './props.js'
 import { gapShape, cleftShade } from './clefts.js'
+import { mouths } from './routes-look.js'
 const RAIL = 1.49,
   ease = (x) => {
     x = clamp(x)
@@ -22,7 +23,7 @@ const steel = 0x4b505c,
   black = 0x15161a
 export const plain = { outer: () => 14, post: () => 11.94, sink: () => 0, busy: null }
 export function trackside(scene, c, { sheet, rocks, b, accent }) {
-  const road = c.road,
+  const road = mouths(c),
     h = c.size,
     N = c.count
   if (!road.data) return { ...plain, busy: (p, r) => c.project(p.x, p.z).d < r + 13 }
@@ -49,7 +50,8 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
     }
   const outer = (s, q) => {
     const k = road.kind(s, q),
-      l = road.limit(s, q)
+      l = road.near?.(s, q) ?? road.limit(s, q)
+    if (k === 'mouth') return road.gravel(s, q)
     if (k === 'deck' || k === 'bridge' || k === 'slab') return road.half(s) + 0.05
     if (k === 'bank' || k === 'apron') return l + 1.9
     if (k === 'crust') return isle(s)?.[0] ?? Math.max(road.half(s), laneL(s))
@@ -609,7 +611,10 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
     outer,
     post,
     shade: cleftShade(c),
-    dip: (s, x) => (road.kind(s, x) === 'apron' ? 0.16 : 0), // gravel under the paving, clear of it
+    dip: (s, x) => {
+      const k = road.kind(s, x)
+      return k === 'apron' ? 0.16 : k === 'mouth' && Math.abs(x) > road.gravel(s, x) - 0.4 ? 0.5 : 0
+    }, // gravel under the paving, clear of it
     sink(x, z) {
       let k = gap?.near(x, z, 6.5) ? 40 : 0
       for (const q of box) {

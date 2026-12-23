@@ -269,7 +269,7 @@ class Crust {
   }
 }
 
-export function ganymede(env, taken) {
+export function* ganymedeOf(env, taken) {
   const { course, ground, scene } = env,
     crust = new Crust(),
     rand = random(11),
@@ -860,6 +860,7 @@ export function ganymede(env, taken) {
         )
       }
       s += len * R(0.8, 1.15) + (rand() < 0.4 ? R(18, 40) : 0)
+      yield
     }
   // Stepped blocks: steps of broken crust.
   for (let i = 0; i < 40; i++) {
@@ -955,7 +956,9 @@ export function ganymede(env, taken) {
       })
     }
   }
-  cleft(block, crust, course) // last, so the random numbers above stay what they were
+  yield
+  cleft(block, crust, course)
+  yield // last, so the random numbers above stay what they were
   const geometry = crust.finish(scene, 4177)
   scene.userData.iceLight = iceLight(geometry, SUN, course.center, false, 2)
 }

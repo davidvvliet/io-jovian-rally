@@ -1,12 +1,14 @@
 import { landmarkSites } from './landmarks.js'
-import { europa } from './europa.js'
+import { europa, europaOf } from './europa.js'
+import { crossed } from './routes-look.js'
+import { rockGates } from './gates.js'
 import { basin } from './clefts.js'
-import { ganymede } from './ganymede.js'
+import { ganymedeOf } from './ganymede.js'
 import { veils } from './fumes.js'
 // Outer moon scenery. Each landscape uses one mesh of baked rock and ice.
 // Other passes are translucent light, suspended particles or marine life.
 import * as T from 'three'
-import { random, clamp, lerp, TAU } from './mesh.js'
+import { random, clamp, lerp, finishBuild, TAU } from './mesh.js'
 
 const { sin, cos, abs, min, max, floor, sqrt } = Math
 
@@ -718,11 +720,14 @@ function caldera(env, x, z, r, h) {
 // Race scenery uses conservative bounding discs checked against the entire
 // spline. Particularly important around switchbacks, where a point well
 // clear of one lane may sit on another.
-function landscape(env) {
+function* landscape(env) {
   const { id, course, rand, ground } = env
   const taken = landmarkSites(course)
-  const clear = (x, z, r) =>
-    course.project(x, z).d > 16.5 + r && !taken.some((q) => Math.hypot(q.x - x, q.z - z) < q.r * 0.8 + r)
+  const lane = crossed(course),
+    clear = (x, z, r) =>
+      course.project(x, z).d > 16.5 + r &&
+      !lane?.({ x, z }, r * 1.25 + 1) &&
+      !taken.some((q) => Math.hypot(q.x - x, q.z - z) < q.r * 0.8 + r)
   const crop = (type, x, z, r, h, n) => {
     if (clear(x, z, 1.07 * r)) outcrop(env, type, x, z, r, h, n)
   }
@@ -738,11 +743,11 @@ function landscape(env) {
   }
   // course 4 never comes here: wonders-runs.js
   if (id === 1) {
-    europa(env, taken)
+    yield* europaOf(env, taken)
     return
   }
   if (id === 2) {
-    ganymede(env, taken)
+    yield* ganymedeOf(env, taken)
     return
   }
   // Distant skyline. Large groups give the faster sections a long view.
@@ -783,7 +788,12 @@ function landscape(env) {
     const bowls = []
     along(33, 62, 93, (x, z) => {
       const r = min(course.project(x, z).d - 17, 58 + rand() * 61)
-      if (r < 19 || bowls.some(([u, v, s]) => Math.hypot(x - u, z - v) < 0.83 * (s + r))) return
+      if (
+        r < 19 ||
+        lane?.({ x, z }, r * 1.25 + 1) ||
+        bowls.some(([u, v, s]) => Math.hypot(x - u, z - v) < 0.83 * (s + r))
+      )
+        return
       bowls.push([x, z, r])
       crater(env, x, z, r, r > 55 ? 55 : 32)
     })
@@ -800,6 +810,10 @@ function landscape(env) {
 }
 
 export function ice(scene, course, title = false) {
+  return finishBuild(icing(scene, course, title))
+}
+// The same in bites
+export function* icing(scene, course, title = false) {
   const { id } = course,
     seed = 9741 + id * 733
   const env = {
@@ -817,8 +831,10 @@ export function ice(scene, course, title = false) {
   if (course.id === 3) env.rock.dawn = true
   if (course.id === 2) env.rock.auroral = true
   if (title) titleLandscape(env)
-  else landscape(env)
+  else yield* landscape(env)
+  yield
   if (id === 3 && !title) basin(env, outcrop)
+  if (!title) rockGates(env)
   if (id === 2) aurora(env)
   // the seabed of course 4: wonders-runs.js
   env.rock.finish(scene, seed)

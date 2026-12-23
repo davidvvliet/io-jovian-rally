@@ -347,7 +347,11 @@ function bank(ctx, queue) {
     bass = 0
   function sample(name, duration, fn) {
     if (queue) {
-      queue.push(() => bake(name, duration, fn))
+      queue.push(() => {
+        try {
+          bake(name, duration, fn)
+        } catch {}
+      })
       return
     }
     bake(name, duration, fn)
@@ -710,10 +714,15 @@ export class Sound {
   }
 
   // Preserve the noise sequence even if Enter arrives during the bake.
+  expect(id) {
+    this.wish = id
+    this.samples?.need?.(id)
+  }
   warm() {
     if (this.ctx || this.samples || !globalThis.AudioBuffer) return
     this.queue = []
     this.samples = bank(null, this.queue)
+    if (this.wish !== undefined) this.expect(this.wish)
     const batch = () => {
       const end = performance.now() + 3
       while (this.queue.length && performance.now() < end) this.queue.shift()()
@@ -757,10 +766,12 @@ export class Sound {
       }
       while (this.queue?.length) this.queue.shift()()
       this.samples ??= bank(c)
+      if (this.wish !== undefined) this.expect(this.wish)
       this.master = gain(c, c.destination, this.muted ? 0 : 0.82)
       this.mix = mixer(c, this.master)
       this.mix.score.gain.value = this.musicLevel
       this.mix.effects.gain.value = this.effectsLevel
+      for (const k of ['tick', 'loop', 'still', 'mode']) delete this[k] // if the output was refused, this is the second time: take the hooks of rush.js off first
       this.setupDrive()
       this.rush = new Rush(this)
       this.nextBeat = c.currentTime + 0.035
@@ -820,7 +831,7 @@ export class Sound {
     const c = this.ctx,
       src = c.createBufferSource(),
       level = gain(c, to, 0)
-    src.buffer = this.samples[name]
+    src.buffer = this.samples[name] || null
     src.playbackRate.value = rate
     src.loop = true
     src.connect(level)
@@ -909,7 +920,7 @@ export class Sound {
   }
 
   update(speed, drift, boost, airborne, race, rumble = 0) {
-    if (!this.ctx) return
+    if (!this.ctx || this.ctx.state !== 'running') return
     const t = this.ctx.currentTime,
       drive = this.state === 'drive'
     const pack = drive && !this.muted && race?.cars.length ? race : null
@@ -939,7 +950,10 @@ export class Sound {
     this.send.gain.setTargetAtTime(echo, t, 0.069)
     // Wheel centres are one metre either side of the kart. The striped
     // curbs run from 7.91 to 8.55, changing colour every two road rows.
-    const edge = Math.abs(p?.side ?? 0) + (track?.road ? 8.7 - track.road.half(s) : 0) // measured from the edge of the tarmac
+    const edge =
+      p?.side > 500
+        ? track.road.edge(p.s, p.side) + 8.7
+        : Math.abs(p?.side ?? 0) + (track?.road ? 8.7 - track.road.half(s) : 0) // measured from the edge of the tarmac
     const onCurb = Math.abs(Math.abs(edge - 8.23) - 1) < 0.54
     const roll = drive && !airborne ? v : 0
     // Paved runoff still has a striped curb, but the tires stay on asphalt.
@@ -949,7 +963,7 @@ export class Sound {
     this.ribs.rate.setTargetAtTime(Math.max(0.35, v * (grate ? 2.6 : 1.25)), t, 0.024)
     this.ribs.volume.setTargetAtTime(grate || onCurb ? 0.21 * roll : 0, t, 0.012)
     this.grit.rate.setTargetAtTime(0.53 + 0.8 * v, t, 0.042)
-    if (track?.turn) panes(this, race, s, v, roll > 0) // the joints of the glass road
+    if (track?.turn) panes(this, race, s, v, roll > 0 && !(p.side > 500)) // the joints of the glass road
     const scrape = drive ? 0.094 * (p?.scrape ?? 0) : 0
     if (this.rail) {
       this.rail.rate.setTargetAtTime(0.52 + 0.86 * v, t, 0.04)
@@ -988,7 +1002,7 @@ export class Sound {
       src = c.createBufferSource(),
       amp = gain(c, bus)
     const a = amp.gain
-    src.buffer = this.samples[name]
+    src.buffer = this.samples[name] || null
     src.loop = !drums.has(name)
     src.playbackRate.setValueAtTime(rate, time)
     if (rate !== end) src.playbackRate.exponentialRampToValueAtTime(end, time + length)
@@ -1135,6 +1149,7 @@ export class Sound {
 
   // kart: whose it is, 0 or nothing the player
   fx(name, strength = 1, kart = 0, label) {
+    if (this.ctx && this.state === 'drive' && this.ctx.state !== 'running') return
     if (this.ctx && !this.muted && this.rush?.fx(name, strength, kart, label)) return
     if (!this.ctx || this.muted || (this.kit ??= new KitSound(this)).fx(name, strength, kart) || kart) return
     const t = this.ctx.currentTime + 0.004,
@@ -1233,6 +1248,30 @@ export class Sound {
         this.play(bus, 'snare', t + 0.115, 0.78, 0.12, 0.18)
         this.play(bus, 'glass', t + 0.13, 0.79, 0.064, 0.73, 0.22)
         this.play(bus, 'rumble', t + 0.17, 1.21, 0.27, 1.16, 0.59, 0.11, 0.31)
+        break
+      case 'groan':
+        // The crust under load: stone dragging on stone, far down, before anything moves
+        this.play(bus, 'rail', t, 0.17, 0.15, 1.5, 0.105, 0.42, 0.75)
+        this.play(bus, 'rail', t + 0.55, 0.12, 0.12, 1.6, 0.155, 0.5, 0.8)
+        this.play(bus, 'rumble', t, 0.74, 0.3, 2.1, 0.5, 0.4, 0.7)
+        break
+      case 'heave':
+        // One lift: the rock lets go with a crack, then the whole road goes up on a long roll that swells and settles
+        this.play(bus, 'tom', t, 0.4, 0.32, 0.6)
+        this.play(bus, 'grit', t + 0.01, 0.5, 0.24, 0.8, 0.3, 0.01, 0.3)
+        this.play(bus, 'rumble', t, 0.52, 0.46, 2.7, 0.86, 0.25, 0.8)
+        this.play(bus, 'rail', t + 0.15, 0.09, 0.15, 2.2, 0.16, 0.5, 0.6)
+        this.play(bus, 'tom', t + 2.15, 0.55, 0.16, 0.4)
+        break
+      case 'sink':
+        // Stone slides back down, falling in pitch
+        this.play(bus, 'rail', t, 0.15, 0.1, 2, 0.075, 0.3, 0.6)
+        this.play(bus, 'rumble', t, 0.8, 0.24, 2.1, 0.42, 0.3, 0.4)
+        break
+      case 'shut':
+        // The blocks settle back, heavy but short
+        this.play(bus, 'tom', t, 0.5, 0.17, 0.3)
+        this.play(bus, 'grit', t + 0.03, 0.7, 0.13, 0.4, 0.42, 0.02, 0.2)
         break
       case 'erupt':
         // Crack, pressure front, then the lower rolling sound from the scene.

@@ -119,7 +119,19 @@ Finishing the career, winning the cup on Expert and a gold medal on each of the 
 
 **Single race** has five rivals. Left and right change difficulty. Rookie leaves the most room for recovery, and Expert rewards clean lines and frequent boosts. Each rival has a distinct motor. Listen for approaching engines on either side, the rumble of the striped curbs and the change in tire noise as you hit the shoulder. The starting grid and rival errors vary each race.
 
-**On Io, choose your line at the overhead sign on laps one and two.** Stay left for the blue jump and slip gate, or follow the amber arrows right across the cooled lava. The shortcut has less grip and one energy cell. The two lanes meet again before the finish. On the last lap, steer clear of the lava bomb warnings. Once the lake covers the road, follow the barrier onto the steel launcher. Save a boost for the jump back to the finish straight.
+**On Io, read the tide.** Every 27 seconds Jupiter and Europa squeeze the moon. Blocks of road rise by several metres, lava floods the low half of the road beside them, and a wave of radiation rolls over the valley. In the open it eats your boost, under a roof it charges it. The first high tide comes 8.5 seconds after the start. Seven ways leave the main road, and the small map shows them all: faint while they are shut, broken where they run under rock.
+
+| Way | What it is | Who it is for |
+| --- | --- | --- |
+| The gully | A calm cut on the inside of the first long climb | Everybody |
+| The terrace | A leap onto a narrow ledge above the same climb. Hard to hit, and you lose little when you miss | Experts |
+| The volcano | Straight ahead where the road bends left: through a mouth in the flank, down round a lake of lava and out through a tunnel. A curtain of lava shuts the mouth around every high tide | Everybody who comes in time |
+| The rafts | Off the bridge inside the volcano: down a tongue of rock and over the lake with one leap. The dark plate on the far side carries you. A clean leap wins up to a second, and a miss can cost more than two, because lava brakes | The brave |
+| The slag | A leap over the pit of the foundry. Who falls short lands on a floor and loses a second or two | Good drivers |
+| The low road | Along the lava field before the crane | Everybody |
+| The lava short cut | On laps one and two the amber arrows lead right, across cooled lava. Less grip, but shorter | Whoever holds a slide |
+
+On the last lap the volcano over the start erupts, and lava shuts the mouth and the low road for good. Steer clear of the marks where lava bombs come down, follow the barrier onto the steel launcher and save a boost for the leap over the lake.
 
 **On Europa, line up between the striped posts.** The ice bridge narrows to 13.6 metres. A row of three cells runs down its left side. When the shelf cracks on the last lap, a second line opens on the right. Follow the cyan guides and cross both vents for a longer boost. The middle stays clear all the way across.
 
@@ -165,6 +177,12 @@ The original engine code uses techniques associated with early 3D racers. Modern
 | course, bonus, runs | Closed splines sampled at roughly 2.5 m intervals. Driving, scenery placement, lap counting and the map share the same distance coordinates |
 | roads, edges, clefts | Variable road width, runoff, rail positions, lava fork, ice bridge, canyon and crater |
 | eruption, launch, blast | Io’s lava lake, bomb patterns, steel ramp and eruption lighting |
+| tide, tide-view, fault | Io’s tide: when the ground rises, which half of the road is quicker, and the steps, faults and lava one sees of it |
+| routes, routebook, routes-look | The ways beside the main road: where they run, what they carry, and how they look |
+| cave | The hollow volcano: its rock, light, lake and the curtain of lava over its mouth |
+| tiles | Draws only the parts of a map that are in the picture |
+| ahead, again | Prepares the next race while the player is still in the menu, and keeps a map for Restart, so that nothing has to load while racing |
+| clocks | What the sound goes by: the tide, the flood and the curtain of lava |
 | shelf, fracture | Europa’s final-lap clock, ice vents and bridge effects |
 | field, aurora | Ganymede’s magnetic launch and storm lighting |
 | meteor, shower | Callisto’s meteor strike, raised slab and landing boost |
@@ -188,7 +206,7 @@ Both the results screen and cup standings time the crossing between two simulati
 
 Karts pick up the light of the current environment, including the moving glow from the sides of the lava tube. On Europa and Ganymede, the game projects ice geometry along the sunlight direction to bake a reusable light map. Terrain samples that map through a second set of texture coordinates. Each kart samples the same map to adjust direct light and shadow strength. The Io title and podium retain their studio lighting. Grand Prix countdowns prepare the trophy and driver meshes a little at a time.
 
-Edit the four moons in `src/course.js` and Juniper Heights in `src/juniper.js`. Three more roads, under the ice of Europa, in a lava tube on Io and along Jupiter’s ring, are still in `src/runs.js` and `src/bonus.js`. They were courses of their own once and are becoming part of the big maps. Pad and jump locations up to 1 are lap fractions. Higher values are metres from the start. Widths and roadside features use metres. Run the geometry tests before tuning rivals. Change the affected course version in `src/ghost.js` to move both records and replays to new keys. Recheck all four medal targets and the works seed in `src/medaltimes.js`.
+Edit the four moons in `src/course.js` and Juniper Heights in `src/juniper.js`. The roads beside the main road stand in `src/routebook.js`. Three more roads, under the ice of Europa, in a lava tube on Io and along Jupiter’s ring, are still in `src/runs.js` and `src/bonus.js`. They were courses of their own once and are becoming part of the big maps. Pad and jump locations up to 1 are lap fractions. Higher values are metres from the start. Widths and roadside features use metres. Run the geometry tests before tuning rivals. Change the affected course version in `src/ghost.js` to move both records and replays to new keys. Recheck all four medal targets and the works seed in `src/medaltimes.js`.
 
 ## Space and art direction
 

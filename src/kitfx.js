@@ -584,7 +584,7 @@ export class Seven {
   }
   lie(f, x, z, r) {
     // how the road lies around x, z
-    const c = this.c,
+    const c = this,
       y = c.ground(x, z),
       a = c.ground(x + r, z),
       b = c.ground(x - r, z),
@@ -596,8 +596,11 @@ export class Seven {
     f[3] = (a + b - 2 * y) / r / r
     f[4] = (d + e - 2 * y) / r / r
   }
+  ground(x, z) {
+    return this.lane > 500 ? this.c.floor(this.lane, x, z) : this.c.ground(x, z)
+  } // lane: side of what is drawn just now. On a bridge or in a tunnel the land is not the floor
   slope(x, z, ux, uz) {
-    const c = this.c
+    const c = this
     return (c.ground(x + ux, z + uz) - c.ground(x - ux, z - uz)) / 2
   }
   dx(x) {
@@ -624,6 +627,7 @@ export class Seven {
     for (let i = 0; i < kit.live.length; i++) {
       const e = kit.live[i],
         w = this.was[i]
+      this.lane = e.side
       if (e.on && (!w.on || w.type !== e.type || e.age < w.age)) {
         this.fresh(e, i)
         w.phase = 0
@@ -867,6 +871,7 @@ export class Seven {
     b.z = z
     b.cold = cold
     b.size = size
+    b.lane = this.lane
   }
   // From the eye of the storm down into the ring: a main channel, bent at every step, and three that lead nowhere
   strike(e) {
@@ -1038,6 +1043,7 @@ export class Seven {
       if (!e.on) continue
       const d = this.far(e.x, e.z)
       if (d > NEAR + 20) continue
+      this.lane = e.side
       const f = this.fit[i],
         seed = (i * 0.137) % 1,
         left = e.life - e.age
@@ -1199,6 +1205,7 @@ export class Seven {
     for (let i = 0; i < karts.length; i++) {
       const k = karts[i]
       if (this.far(k.x, k.z) > NEAR) continue
+      this.lane = k.side
       const sa = sin(k.a),
         ca = cos(k.a),
         s = this.skin[i],
@@ -1449,6 +1456,7 @@ export class Seven {
       const a = now - b.t,
         l = b.cold ? 0.42 : 0.26
       if (a < 0 || a > l) continue
+      this.lane = b.lane
       mark.put(
         b.x,
         b.y,
@@ -1502,9 +1510,14 @@ export class Seven {
       const d = n * 4,
         x = e.x + sa * d,
         z = e.z - ca * d,
-        q = c.at(e.s + d, 0)
-      if (abs(this.dx(x - q.x) * cos(q.a) + (z - q.z) * sin(q.a)) > c.road.half(e.s + d) + 1.4) return
-      const y = c.ground(x, z) + DECK + 0.1
+        r = e.side > 500 ? c.road.routes.strip(e.side) : null,
+        q = c.at(e.s + d, r ? r.k * 1000 : 0)
+      if (
+        abs(this.dx(x - q.x) * cos(q.a) + (z - q.z) * sin(q.a)) >
+        (r ? r.half(r.metre(e.s + d)) : c.road.half(e.s + d)) + 1.4
+      )
+        return
+      const y = this.ground(x, z) + DECK + 0.1
       this.beam.put(ax, ay, az, 0.34, x, y, z, 0.34, 8, 0, seed, on, (n - 1) / 8, n / 8, 0, 0)
       ax = x
       ay = y
@@ -1532,7 +1545,7 @@ export class Seven {
         const v = i / n,
           x = lerp(x0, X, v),
           z = lerp(z0, Z, v),
-          y = c.ground(x, z) + DECK + 0.16
+          y = this.ground(x, z) + DECK + 0.16
         this.beam.put(ax, ay, az, 0.62, x, y, z, 0.62, 9, 0, seed + s * 0.21, on, (i - 1) / n, v, 0, 0)
         ax = x
         ay = y
@@ -1624,7 +1637,7 @@ export class Seven {
           bx = x + dx * v - nx * wave,
           bz = z + dz * v - nz * wave
         let by = y + dy * v + abs(slack * wave) * 0.4 + lift * b
-        if (s < n) by = max(by, this.c.ground(bx, bz) + DECK + 0.3) // over a crest, not through it
+        if (s < n) by = max(by, this.ground(bx, bz) + DECK + 0.3) // over a crest, not through it
         if (side < 0)
           this.beam.put(
             ax,
@@ -1671,7 +1684,7 @@ export class Seven {
     if (!slack)
       this.mark.put(
         X,
-        this.c.ground(X, Z) + DECK,
+        this.ground(X, Z) + DECK,
         Z,
         2.6,
         this.slope(X, Z, 1, 0),

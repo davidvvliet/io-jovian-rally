@@ -4,7 +4,8 @@
 //   europa(env,taken)      env from ice.js, taken = landmarkSites(course)
 import * as T from 'three'
 import { iceLight } from './ice-light.js'
-import { random, clamp, lerp, TAU } from './mesh.js'
+import { crossed } from './routes-look.js'
+import { random, clamp, lerp, finishBuild, TAU } from './mesh.js'
 import { crevasse, gapShape } from './clefts.js'
 const { sin, cos, abs, min, max, floor, sqrt } = Math,
   hypot = (x, y, z = 0) => sqrt(x * x + y * y + z * z)
@@ -441,7 +442,8 @@ class Ice {
   }
 }
 
-export function europa(env, taken) {
+export const europa = (env, taken) => finishBuild(europaOf(env, taken))
+export function* europaOf(env, taken) {
   const { course, ground, scene } = env,
     ice = new Ice(),
     rand = random(60117),
@@ -467,7 +469,8 @@ export function europa(env, taken) {
       return d > r + slack || (d > r - slack && course.project(x, z).d > r)
     }
   const vacant = (x, z, r) => !taken.some((q) => hypot(q.x - x, q.z - z) < q.r + 2 + r),
-    free = (x, z, r) => road(x, z, ROAD + r) && vacant(x, z, r)
+    lane = crossed(course),
+    free = (x, z, r) => road(x, z, ROAD + r) && vacant(x, z, r) && !lane?.({ x, z }, r)
   const solids = [] // [x,z,r,group] of what already stands
   const empty = (x, z, r, g) =>
     !solids.some((q) => q[3] !== g && hypot(q[0] - x, q[1] - z) < 0.72 * (q[2] + r))
@@ -958,6 +961,7 @@ export function europa(env, taken) {
       if (r >= 18) views.push([r + R(0, 6) - abs(d - 105) * 0.09, x, z, p.a, r])
     }
   }
+  yield
   views.sort((a, b) => b[0] - a[0])
   let group = 0
   for (const [, x, z, a, r] of views) {
@@ -994,6 +998,7 @@ export function europa(env, taken) {
       0,
       R(1.6, 2)
     )
+    yield
   }
   // Canyon walls stand along the same parts of the lap as before, in shorter runs of uneven height.
   const wall = (f, side) => sin(5 * TAU * f + 0.65 * side) > -0.28
@@ -1034,6 +1039,7 @@ export function europa(env, taken) {
         H > 22 ? 3 : 2
       )
       s += len * R(0.88, 1.1) + (rand() < 0.3 ? R(12, 30) : 0)
+      yield
     }
   // Vents, as before. A few broken plates lie around each one.
   for (let i = 0; i < 22; i++) {
@@ -1057,8 +1063,10 @@ export function europa(env, taken) {
       r = R(7, 15)
     if (free(p.x, p.z, 4) && empty(p.x, p.z, r * 0.6, 0)) jam(p.x, p.z, r, ++group)
   }
+  yield
   skyline()
   ice.ban = null
   crevasse(ice, course)
+  yield
   finish()
 }

@@ -18,6 +18,8 @@ export const FACTS = {
     'One lava flow on Io pours out more than 100 tons of lava every second.',
     'The shade in one pit on the Moon stays at about 17 degrees, day and night.',
     'There may be a lava tube on the Moon big enough to hold a whole city.',
+    'At one volcano on Io, lava runs about 100 km through tubes before it comes out again.',
+    "The skin of Io's biggest lava lake may sink when it gets heavier than the lava below.",
   ],
   1: [
     "Under this ice there is probably twice as much water as in all Earth's oceans.",
@@ -86,10 +88,14 @@ export const JUPITER = [
 ]
 export const HONEST = [
   // where we bent the truth: on these courses, kit: only with power-ups
+  { on: [0], line: 'Real tides take 42 hours. We are in a hurry.' },
+  { on: [0], line: 'The real bulge is as wide as the moon itself. You would never feel the slope.' },
+  { on: [0], line: 'Real radiation does not charge a kart. It just ruins your day.' },
+  { on: [0], line: "Europa is five times too big in Io's sky. It looked so good that we kept it." },
   { on: [2], line: 'Real auroras here are faint and mostly deep red. We mixed our own colours.' },
   { on: [3], line: 'The real Sun is a tiny, dazzling dot here. We drew it bigger so you can find it.' },
   { on: [4], line: 'The real ice is kilometres thick. We took a shortcut.' },
-  { on: [5], line: 'Real lava tubes have no racing line. Somebody had to put one in.' },
+  { on: [0, 5], line: 'Real lava tubes have no racing line. Somebody had to put one in.' },
   { on: [6], line: 'The real ring is so thin you could hardly see it. We gave it more dust and big rocks.' },
   { on: [118], line: 'Race fast enough against the spin and you would float. We hold you down a little.' },
   {

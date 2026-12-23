@@ -77,7 +77,7 @@ export function mirrors(scene, c) {
       for (let i = 0; i < all.length; i++) {
         const k = cars[i],
           on = !!k?.root.visible && over(c, ((all[i].s % c.len) + c.len) % c.len, GLASS)
-        if (on && !made[i]) {
+        if ((on || race.count > 0) && !made[i]) {
           for (let j = made.length; j <= i; j++) made.push(build(cars[j]))
         }
         if (made[i]) for (const m of made[i].list) m.visible = on

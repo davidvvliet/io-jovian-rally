@@ -7,7 +7,7 @@
 //   wall(s,side,air) null or {over,back,turn,guide}: signed penetration, safe offset, slant, soft airborne return
 //   rub(s,side,t,rival)  0 on tarmac, 1 on the shoulder, between on crust. Scales drag and loss of grip. A fork may bring its own rub(s,metres from the lane's middle,t);
 //                  t is the time of the race, missing when a line is planned; rival is true when a rival asks for himself
-//   lane(s,side)   0 main road, 1 on the cut of a fork
+//   lane(s,side)   0 main road, 1 on the cut of a fork, 1+k on route k (side above 500, see routes.js)
 //   heading(s,l)   where lane l points at s, for steering help
 //   rate(s,l)      metres of s per metre driven in lane l, for looking ahead
 //   corner(s)      0..1 through marked, tightening bends
@@ -18,6 +18,8 @@
 // Everything stays in (s, side), so progress, ghosts, places and the wrong-way test need no change:
 // a fork is a wide stretch with an island in it.
 import { clamp, lerp, TAU } from './mesh.js'
+import { across, laneOf } from './routes.js'
+import { pool, spill, crust } from './tide.js'
 
 const HALF = 8.7,
   ROOM = 1.75,
@@ -96,7 +98,17 @@ export const ROADS = {
     ],
     // Shortcut over cooled crust, inside the double right-hander. The ramp before it is on the other side of the road.
     turns: [540, 980],
-    fork: { from: 1110, to: 1252, side: 5, pull: 0.36, lo: 4.5, hi: 5.2, flare: [2, 0], rub: 0.23 },
+    fork: {
+      from: 1110,
+      to: 1252,
+      side: 5,
+      pull: 0.36,
+      lo: 4.5,
+      hi: 5.2,
+      flare: [2, 0],
+      rub: (s, d, t) => (t == null ? 0.06 : lerp(0.06, 1.3, s < 1128 ? spill(t) : pool(t))),
+      shut: (t) => !crust(t),
+    },
   },
   // Prism Shelf. The road is ploughed: snowbanks outside the hairpins, paved exits, open snowfields, and one bridge of ice.
   1: {
@@ -386,7 +398,11 @@ export class Road {
   }
   // How the ground holds and rolls here at time t. One shared object, so copy out what you need. A course fills it in: road.skin=(f,s,side,t)=>{}
   //   hold  share of the grip, .35 to 1.2    pace  times the top speed    drag  1/s    ice  0..1, tyres keep their force while they slip    carry  -1..1, the ground pushes along
-  feel(s, side, t) {
+  feel(s, side, t, v) {
+    if (side > 500) {
+      const r = this.routes.strip(side)
+      return r.feel(r.metre(s), across(side), t, v)
+    }
     const f = (this.felt ??= { hold: 1, pace: 1, drag: 0, ice: 0, carry: 0 })
     f.hold = this.grip ? this.grip(s, side, t) : 1
     f.ice = this.slick ? this.slick(s, side, t) : 0
@@ -405,13 +421,31 @@ export class Road {
     this.skin?.(f, s, side, t)
     return f
   }
+  grip(s, side, t) {
+    return 1
+  }
+  carry(s, side, t) {
+    return this.c.tide ? this.c.tide.carry(s, side, t) : 0
+  }
   lane(s, side) {
+    if (side > 500) return 1 + laneOf(side)
     if (!this.fork || side < 6) return 0
     const g = this.gate(s)
     if (g) return side > (g[0] + g[1]) / 2 ? 1 : 0
     return this.mix(this.C, s) && side > this.half(s) + 0.3 ? 1 : 0 // turning in, or coming back
   }
+  // How high above the ground something stands behind the rail that stops whoever flies into it, 0 where nothing does. tall:[[side,from,to,metres high,metres over which it rises at either end]]
+  tall(s, side) {
+    const T = this.data?.tall
+    if (!T || side > 500) return 0
+    s = wrap(s, this.c.len)
+    for (const [q, a, b, high, rise] of T)
+      if (q * side > 0 && s > a && s < b)
+        return Math.max(0.01, high * clamp((s - a) / rise) * clamp((b - s) / rise))
+    return 0
+  }
   wall(s, side, air = 0) {
+    if (side > 500) return null // a route has walls of its own: strip.touch
     const w = this.hit,
       q = side < 0 ? -1 : 1,
       T = q < 0 ? this.L : this.R
@@ -431,6 +465,7 @@ export class Road {
     }
     if (!w.over) return null
     w.guide = over > 0 && air > TOP[this.kind(s, q)]
+    if (w.guide && this.tall(s, q) > air) w.guide = false // something stands there that high
     w.turn = 0
     w.back = this.data ? side - w.over - 0.17 * Math.sign(w.over) : q * (HALF + ROOM - 0.17) // where to put the kart
     if (this.data) {
@@ -444,7 +479,23 @@ export class Road {
     return w
   }
   // The same for a kart that stands at an angle and so reaches further to both sides
+  // Whoever fell from a route and lies far beyond the edge is led back over a few ticks, not thrown
   touch(s, side, air, far) {
+    const w = this.meet(s, side, air, far)
+    if (w && this.routes && Math.abs(w.over) > 1.5)
+      w.back = side + Math.sign(w.over) * (w.far - (air > 0 ? 0.2 : 0.4))
+    if (this.routes && w === this.hit) w.soft = this.routes.loam(s, side) // out where only the fallen get to stands a bank of loose ground, no rail
+    return w
+  }
+  meet(s, side, air, far) {
+    const foot = this.routes?.flank(s, side, air, far)
+    if (foot) return foot
+    const rock =
+      this.c.tide && this.c.clock !== null ? this.c.tide.wall(s, side, air, this.c.clock, 1.6 + far) : null
+    if (rock) {
+      rock.far = 0
+      return rock
+    }
     let w = this.wall(s, side + far, air)
     if (w && w.over > 0) {
       w.far = far
@@ -460,28 +511,78 @@ export class Road {
     return w
   }
   rub(s, side, time, rival) {
+    if (side > 500 || this.routes?.trodden(s, side)) return 0
+    if (this.c.tide && time != null) {
+      const lava = this.c.tide.rub(s, side, time)
+      if (lava > 0.02) return lava
+    }
     if (Math.abs(side) <= this.half(s)) return 0
     if (this.data && this.kind(s, side) === 'apron') return 0 // paved, for slides that end wide
     if (this.fork && side > 0) {
       const c = this.mix(this.C, s)
       if (c && Math.abs(side - c) < this.fork.hi + 1) {
         const r = this.fork.rub
-        return typeof r === 'function' ? r(s, side - c, time, rival) : r
+        return typeof r === 'function' ? r(wrap(s, this.c.len), side - c, time, rival) : r
       }
     }
     return 1
   }
   // Metres of s per metre driven. The inside of a bend is shorter than its centre line.
   rate(s, lane = 0) {
-    return lane
-      ? 1 /
+    return lane > 1
+      ? this.routes.rate(s, lane - 1)
+      : lane
+        ? 1 /
           Math.max(
             0.35,
             1 - this.mix(this.C, s) * this.bend(Math.floor(wrap(s, this.c.len) / this.h) % this.n)
           )
-      : 1
+        : 1
+  }
+  // Metres from the edge of the surface of whatever road he is on, below 0 on it. And kart k beside kart p: metres to the right, 1e6 when they are on roads that do not touch
+  edge(s, side) {
+    if (side > 500) {
+      const r = this.routes.strip(side)
+      const q = across(side),
+        u = r.metre(s)
+      return Math.max(q - r.wide(u, 1), -q - r.wide(u, -1))
+    }
+    return Math.abs(side) - this.half(s)
+  }
+  beside(k, p) {
+    return this.routes && (k.side > 500 || p.side > 500)
+      ? this.routes.seen(k, p.side) - p.side
+      : k.side - p.side
+  }
+  // The limit of the main road at node i moves out to x metres, see routes.js
+  push(i, q, x) {
+    if (!this.data) {
+      this.data = { width: [], edges: [] }
+      const f = (y) => new Float32Array((this.n = this.c.count)).fill(y)
+      this.h = this.c.size
+      this.W = f(HALF)
+      this.L = f(HALF + ROOM)
+      this.R = f(HALF + ROOM)
+      this.A = f(0)
+      this.B = f(0)
+      this.C = f(0)
+      this.D = f(0)
+      this.G = f(0)
+      this.E = Array.from({ length: this.n }, () => ['rail', 'rail'])
+    }
+    const T = q ? this.R : this.L
+    if (x <= T[i]) return
+    T[i] = x
+    if (x > this.W[i] + ROOM + 0.6) this.E[i][q] = 'open'
+  }
+  // How far the road turns between d metres before s and d metres after it, on the road that belongs to side
+  arc(s, side, d) {
+    if (side > 500) return this.routes.arc(s, laneOf(side), d)
+    const c = this.c,
+      a = c.at(s + d).a - c.at(s - d).a
+    return a - TAU * Math.floor((a + Math.PI) / TAU)
   }
   heading(s, lane = 0) {
-    return this.c.at(s).a + (lane ? this.mix(this.D, s) : 0)
+    return lane > 1 ? this.routes.heading(s, lane - 1) : this.c.at(s).a + (lane ? this.mix(this.D, s) : 0)
   }
 }

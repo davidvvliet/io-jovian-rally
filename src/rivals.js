@@ -27,15 +27,24 @@
 // .results() rows for the finish screen. .reset() replays the same race
 import { angle, wrap } from './course.js'
 import { GUIDE_ANGLE } from './roads.js'
+import { SPLITS, planSide } from './tide.js'
 import { Hits, rail, reach, sway } from './contact.js'
 import { Ride } from './ride.js'
+import { fly, aloft, aim, choose } from './flight.js'
 import { BOOST, SLIDE, burn, stage } from './slide.js'
-import { FIRE, fit, fill, heat, dose, shade } from './fire.js'
+import { FIRE, LEE, fit, fill, front, heat, dose, shade } from './fire.js'
+const NONE = [],
+  SKY = { in: 0, k: 0 },
+  SKIES = [0, 0.1, 0.2, 0.3] // how much more often a level goes under a roof when a wave will be there with him
 import { CARRY, ENGINE, GRIP, fade, grip, holds, settle } from './tyres.js'
 import { clamp, lerp, random, TAU } from './mesh.js'
 import { wedge } from './meteor.js'
 import { FLOOR, FUNNEL } from './eruption.js'
 import { SLOT } from './kit.js'
+import { across, jets, LANE as FLOORS, laneOf } from './routes.js'
+import { BOTCH, TASTE, waysOf } from './ways.js'
+const slipped = (d, own) => (Math.abs(d - own) > 3 && Math.abs(d - own) < 45 ? d - own : 0) // the same on one and the same road: far inside a bend the nearest metre jumps
+const renamed = (d, own, far = 35) => (Math.abs(d - own) > 1 && Math.abs(d - own) < far ? d - own : 0) // metres of the lap that a change of road gave him, beyond what he drove
 
 // Numbers shared with the player's kart mirror src/physics.js. Metres, seconds, radians.
 // After a change there: update these, then run lab/rivals/field.mjs and retune LEVELS.
@@ -268,7 +277,7 @@ const lateral = (T, v, load, drift) => {
     (0.68 + 0.32 * load)
   )
 }
-const loaded = (T, fall, v, G) => clamp(T.crest[0] - (T.crest[1] * fall * v * v) / (16 * G), 0.35, 1) // fall: see crests()
+export const loaded = (T, fall, v, G) => clamp(T.crest[0] - (T.crest[1] * fall * v * v) / (16 * G), 0.35, 1) // fall: see crests()
 // How sharply the road falls away around each node, over 4 m fore and aft, and its slope there.
 function crests(course) {
   const N = course.count,
@@ -317,7 +326,7 @@ const SHOT = 0.13 // heading of the camera in Io's leap, as in view.js
 // keen: extra effort. pull: effort per metre. rate: change per second.
 const HUNT = { place: 2, end: 420, tow: 26, gap: 6, keen: 0.24, pull: 0.012, rate: 0.09 }
 const ROOKIE_TURN = 25 // m/s through the diversion, before the deck accelerates everyone
-const pull = (course, T) => (course.gravity ?? course.data?.gravity ?? 1.4) * T.gravityScale
+export const pull = (course, T) => (course.gravity ?? course.data?.gravity ?? 1.4) * T.gravityScale
 const near = (d, len) => d - len * Math.round(d / len)
 const toward = (a, b, r) => (a < b ? Math.min(b, a + r) : Math.max(b, a - r))
 
@@ -331,7 +340,7 @@ export function grid(course, i) {
 // ---------------------------------------------------------------- racing line
 // Gauss-Seidel on bending energy (curvature squared) plus c times stretch, with
 // the offset at each node boxed by lo and hi. A weight above 1 straightens flights.
-function relax(g, d, lo, hi, w, c, sweeps, from = 0, n = g.n) {
+export function relax(g, d, lo, hi, w, c, sweeps, from = 0, n = g.n) {
   const { X, Z, U, V, n: N, h } = g,
     px = g.px,
     pz = g.pz,
@@ -402,6 +411,7 @@ const plans = new WeakMap() // by course object: seeded runs may share an id
 // -> {lines:[fast, other], marks, split}. The other line takes the opposite choice at
 // every ramp where that costs under a second, listed in split. Each line has per-node offset D, slope S, path
 // curvature K, speed ceiling V and the curvature C of the corner that sets it.
+export const lineFor = (course, tune) => racingLine(course, { ...TUNE, ...tune }) // as the race will ask for it, ahead of time
 export function racingLine(course, T = TUNE) {
   const key = JSON.stringify(T),
     kept = plans.get(course)
@@ -710,6 +720,7 @@ class Car {
     this.place = id + 1
     this.hit = 0
     this.rescue = false
+    this.lag = 0 // metres that a change of road moved him along the lap. The order of the field takes them up slowly: nobody loses a place by a change of numbers
     this.vx = this.vy = this.vz = this.w = this.best = this.node = this.road = 0
     fit(this)
     this.shaded = 0
@@ -737,6 +748,8 @@ class Car {
       this.phase =
       this.corner =
         0
+    this.half = this.tideGo = 0
+    this.tideId = -1
     this.hunt =
       this.dare =
       this.forked =
@@ -766,6 +779,8 @@ class Car {
     this.ax = this.ay = this.wash = this.loose = this.force = this.dug = 0 // see tyres.js
     this.ride = new Ride() // see ride.js
     this.across = this.sideWas = 0 // m/s sideways on the road
+    this.way = this.botch = this.lane = 0
+    this.asked = null // way: the route he wants or is on. botch: metres of it where he will get it wrong, see decide
   }
 }
 const o = { d: 0, m: 0, k: 0, v: 0, c: 0 } // scratch for line samples
@@ -792,6 +807,7 @@ export class Rivals {
     this.laps = this.options.laps
     this.tops = this.options.drivers.map((d) => 1 + d.top - 0.985)
     this.plan = racingLine(course, T)
+    this.ways = course.road.routes ? waysOf(course, T, this.plan) : null
     this.g = pull(course, T)
     const N = course.count,
       f = () => new Float64Array(N)
@@ -815,7 +831,10 @@ export class Rivals {
       this.Z[i] = p.z
       this.A[i] = p.a
       this.B[i] = angle(course.at(s + course.size).a - p.a)
-      for (let k = 0; k < M; k++) this.Y[i * M + k] = course.at(s, 3 * k - (M - 1) * 1.5).y
+      for (let k = 0; k < M; k++) {
+        const q = course.at(s, 3 * k - (M - 1) * 1.5)
+        this.Y[i * M + k] = course.still(q.x, q.z) + 0.32
+      }
     }
     this.cars = Array.from(
       { length: this.options.count },
@@ -872,6 +891,7 @@ export class Rivals {
       c.save = 2 + 7 * rand()
       c.rank = c.id + 1
       c.hungry = rand()
+      if (this.ways) c.asked = new Int16Array(this.ways.length).fill(-1)
     })
     // Two of them make it personal: they go after a player who gets away.
     const keen = cars.map((c) => [c.driver.hunt * (0.35 + rand()), c]).sort((a, b) => b[0] - a[0])
@@ -887,6 +907,7 @@ export class Rivals {
 
   // Blend of the two lines at s, plus the driver's own wander. Fills o.
   sample(c, s, preview) {
+    if (c.way && this.ways[c.way - 1]?.fill(o, c, s, preview)) return o
     const L = this.plan.lines,
       A = L[0],
       B = L[1],
@@ -911,8 +932,66 @@ export class Rivals {
     return this.sample(c, s, 0).d
   }
 
+  // A leap onto a route: he hops at the point its author chose, and has turned his kart so far that it carries him there
+  spring(c, v) {
+    const W = this.ways[c.way - 1],
+      len = this.course.len
+    if (W.off === undefined || W.ramp) return v
+    const d = near(W.spot0 - c.s, len)
+    if (d > 0 || d < -6) return v
+    const go = Math.atan2(c.vx, -c.vz),
+      r = W.r,
+      a = r.heading(6),
+      x = W.onto.x + 1.3 * r.hand * Math.cos(a),
+      z = W.onto.z + 1.3 * r.hand * Math.sin(a),
+      need = angle(Math.atan2(this.course.dx(x - c.x), c.z - z) - go),
+      turn = clamp(need, -0.36, 0.36),
+      k = W.hop ? v * 0.955 : v
+    if (Math.abs(need) > 0.55 || v < W.least + 9) {
+      c.way = 0
+      c.goal = 0
+      c.shift = c.side - this.lineAt(c, c.s)
+      return v
+    } // somebody was in his way, or he is too slow: not this time
+    c.vx = k * Math.sin(go + turn)
+    c.vz = -k * Math.cos(go + turn)
+    c.vy = W.hop ? jets(c.vy, v) : clamp(c.vy, -2.1, 2.1)
+    c.fly = 1 / 60
+    c.crest = false
+    c.slide = 0
+    return k
+  }
+
   // Closest centre-line segment within four nodes of the last one.
   locate(c) {
+    const R = this.course.road.routes
+    if (R) {
+      const t = R.follow(c),
+        move = t.side - c.side
+      if (Math.abs(move) > 500) {
+        // another road: the same place, other numbers
+        c.lo += move
+        c.hi += move
+        c.sideWas += move
+        c.evade += move
+        c.lag -= renamed(t.s - c.s, c.speed / 60, R.far(t.side, c.side))
+        if (t.lane && !(c.way && R.list[c.way - 1].ends?.k === t.lane)) {
+          if (c.way !== t.lane) c.botch = 0
+          c.way = t.lane
+          if (R.strip(t.side).kind === 'catch') {
+            c.goal = 0
+            c.shift = across(t.side)
+          }
+        }
+      } else c.lag -= slipped(t.s - c.s, c.speed / 60)
+      if (t.gap) c.gap = t.gap
+      c.s = t.s
+      c.side = t.side
+      c.road = t.a
+      c.off = t.lane ? 0 : c.off
+      c.node = Math.floor(wrap(c.s, this.course.len) / this.course.size) % this.X.length
+      return
+    }
     const { X, Z, A, B } = this,
       N = X.length,
       h = this.course.size
@@ -947,6 +1026,8 @@ export class Rivals {
   // Same surface as course.at(s,side).y without the garbage. Cubic along the road,
   // because a linear blend has kinks sharp enough to throw karts off crests.
   height(c) {
+    if (c.side > 500) return this.course.floor(c.side, c.x, c.z) + 0.32
+    if (c.way && this.course.road.routes) return this.course.ground(c.x, c.z) + 0.32
     const Y = this.Y,
       M = this.M,
       N = this.X.length,
@@ -965,7 +1046,11 @@ export class Rivals {
       q = Y[b] * o + Y[b + 1] * w,
       m = Y[d] * o + Y[d + 1] * w,
       n = Y[e] * o + Y[e + 1] * w
-    return q + 0.5 * u * (m - p + u * (2 * p - 5 * q + 4 * m - n + u * (3 * (q - m) + n - p)))
+    return (
+      (this.course.tide ? this.course.tide.lift(c.x, c.z, this.course.clock ?? 0) : 0) +
+      q +
+      0.5 * u * (m - p + u * (2 * p - 5 * q + 4 * m - n + u * (3 * (q - m) + n - p)))
+    )
   }
 
   step(dt, player) {
@@ -977,7 +1062,8 @@ export class Rivals {
     this.er?.step(this.clock, this.me, this.pack, this.laps)
     this.watch(dt, player)
     for (const k of this.pack) {
-      k.across += (clamp((k.side - k.sideWas) / dt, -12, 12) - k.across) * 0.25
+      k.across +=
+        (clamp((Math.abs(k.side - k.sideWas) > 400 ? 0 : k.side - k.sideWas) / dt, -12, 12) - k.across) * 0.25
       k.sideWas = k.side
     }
     for (let i = 0; i < cars.length; i++) {
@@ -1007,6 +1093,7 @@ export class Rivals {
       return
     }
     m.ghost = 0
+    m.of = p
     m.moves = p.surge !== undefined
     const d = near(p.s - m.s, len)
     if (!this.seen) {
@@ -1015,7 +1102,16 @@ export class Rivals {
       this.seen = true
       m.x = p.x
       m.z = p.z
-    } else if (d < 30) m.s += d
+    } else if (d < Math.max(40, this.course.road.routes?.far(p.side, 1000 * m.lane) ?? 0)) {
+      m.s += d
+      m.lag -=
+        laneOf(p.side) !== m.lane
+          ? renamed(d, p.speed * dt, this.course.road.routes?.far(p.side, 1000 * m.lane))
+          : this.course.road.routes
+            ? slipped(d, p.speed * dt)
+            : 0
+    }
+    m.lane = laneOf(p.side)
     const vx = (p.x - m.x) / dt,
       vz = (p.z - m.z) / dt,
       sane = vx * vx + vz * vz < 6400
@@ -1061,6 +1157,7 @@ export class Rivals {
   }
   sort() {
     const r = this.ranks
+    for (let i = 0; i < r.length; i++) r[i].lag -= clamp(r[i].lag, -1 / 30, 1 / 30) // 2 m/s
     for (let i = 1; i < r.length; i++) {
       const c = r[i]
       let j = i
@@ -1073,7 +1170,11 @@ export class Rivals {
     for (let i = 0; i < r.length; i++) r[i].place = i + 1
   }
   leads(a, b) {
-    return a.finished && b.finished ? a.time < b.time : a.finished !== b.finished ? a.finished : a.s > b.s
+    return a.finished && b.finished
+      ? a.time < b.time
+      : a.finished !== b.finished
+        ? a.finished
+        : a.s + a.lag > b.s + b.lag
   }
   // Leader first. The player's own object stands in its place. The array is reused.
   order(player) {
@@ -1099,6 +1200,20 @@ export class Rivals {
   span(c) {
     const r = this.course.road,
       l = this.lanes
+    if (c.side > 500) {
+      const q = r.routes.strip(c.side),
+        u = q.metre(c.s),
+        e = Math.min(q.half(u), q.slim),
+        x = c.side - FLOORS * q.k
+      l[0] = FLOORS * q.k - Math.max(0.2, e - (q.wall(u, -1) ? 1.9 : 1.2))
+      l[1] = FLOORS * q.k + Math.max(0.2, e - (q.wall(u, 1) ? 1.9 : 1.2))
+      return l
+    }
+    if (c.fly && c.way && this.ways[c.way - 1].off !== undefined) {
+      l[0] = -40
+      l[1] = 40
+      return l
+    } // in the leap onto a route there is no tarmac to keep to
     const g = r.gate(c.s)
     if (g && r.lane(c.s, c.side)) {
       l[0] = g[1] + 0.9
@@ -1111,12 +1226,148 @@ export class Rivals {
         if (x && !g) l[1] = Math.max(l[1], x + 1.5)
       } // turning in or rejoining
     }
-    const e = this.er?.sides(c.s + c.speed * 0.45)
+    if (c.half) {
+      if (c.half < 0) l[1] = Math.min(l[1], -2)
+      else l[0] = Math.max(l[0], 2)
+    }
+    const e = this.er && !this.er.free?.(c) ? this.er.sides(c.s + c.speed * 0.45) : null
     if (e) {
       l[0] = Math.max(l[0], e[0] + 0.7)
       l[1] = Math.min(l[1], e[1] - 0.7)
     }
     return l
+  }
+
+  tideSide(c) {
+    const len = this.course.len
+    let half = 0
+    const way = c.way ? this.course.road.routes.list[c.way - 1] : null,
+      to = way ? way.aim : 0
+    for (let k = 0; k < SPLITS.length; k++) {
+      const q = SPLITS[k],
+        d = near(q.from - c.s, len),
+        lap = Math.round((c.s + d - q.from) / len)
+      if (d > 105 || d < q.from - q.to || (way && way.d.from < q.from && way.to > q.from)) continue // his route leaves the road before it
+      const id = lap * 8 + k
+      if (c.tideId !== id) {
+        c.tideId = id
+        c.tideGo = planSide(
+          k,
+          this.clock + Math.max(0, d) / Math.max(25, c.speed),
+          Math.max(25, c.speed),
+          this.clock,
+          this.level.skill,
+          this.rand()
+        )
+      }
+      if (
+        way &&
+        way.d.from > q.from &&
+        way.d.from < q.to + 45 &&
+        !(d < 4 && to * c.side < 0 && this.course.tide.step(c.s + 6, this.clock) > 0.45)
+      )
+        c.tideGo = to // the half that leads to his route
+      if (d < 4 && c.tideGo * c.side < 0 && this.course.tide.step(c.s + 6, this.clock) > 0.45)
+        c.tideGo = -c.tideGo // too late to cross
+      half = c.tideGo
+    }
+    c.half = half
+  }
+
+  // Side of k as c sees it: next to each other where two roads part, they are on different ones
+  sideOf(k, c) {
+    const R = this.course.road.routes
+    return R && (k.side > 500 || c.side > 500) ? R.seen(k, c.side) : k.side
+  }
+  // Take the route ahead? Once a lap for each, by its kind, the level, the driver, who is in the way, and whether it will be open
+  decide(c, s, v, len) {
+    const R = this.course.road.routes,
+      rand = this.rand,
+      w = c.driver,
+      n = this.options.level | 0,
+      lane = laneOf(c.side)
+    if (c.way) {
+      const r = R.list[c.way - 1],
+        W = this.ways[c.way - 1],
+        u = r.metre(s),
+        road = r.base(u)?.k ?? 0 // road: the one beside it, where he comes from or goes back to
+      if (lane && lane !== c.way && lane !== road) c.way = lane
+      else if (
+        (lane !== c.way &&
+          (u > r.long
+            ? u > r.long + 50
+            : !c.fly &&
+              (u > r.inner || (!R.enter(r) && !(u < 0 && R.open(r, this.clock - u / Math.max(20, v))))))) ||
+        !W
+      ) {
+        c.way = lane
+        c.botch = 0
+        c.goal = 0
+        c.shift = c.side - this.lineAt(c, s)
+      } // past it, fallen off it, or it shut before he was in
+      if (!lane || c.way !== lane || !r.doors.length) return // on a route that others leave he goes on asking himself
+    } else if (lane) {
+      c.way = this.ways[lane - 1] ? lane : 0
+      return
+    }
+    if (c.finished || c.fly || (this.er?.on && s > (this.laps - 1) * len + 900)) return
+    for (let i = 0; i < R.list.length; i++) {
+      const r = R.list[i],
+        W = this.ways[i],
+        d = near(r.from - s, len),
+        lap = Math.round((s + d - r.from) / len)
+      if (
+        !W ||
+        r.d.lands ||
+        W.home !== lane ||
+        d > W.lead - 4 ||
+        d < (W.off === undefined ? Math.min(W.lead - 32, lane ? 20 : 45) : W.lead - 32) ||
+        c.asked[i] === lap
+      )
+        continue // who only now comes onto this road is still asked, as long as he can turn in
+      c.asked[i] = lap
+      let want =
+        TASTE[r.kind][n] *
+        (r.d.taste?.[n] ?? r.d.taste ?? 1) *
+        (r.kind === 'normal' ? 1 : 0.55 + 0.6 * w.push)
+      if (r.kind === 'normal')
+        for (const k of this.pack)
+          if (k !== c && !(k.ghost > 0)) {
+            const e = near(k.s - s, len)
+            if (e > 3 && e < 34) want += k.way === r.k ? -0.3 : 0.2
+          } // out of the queue
+      if (W.off !== undefined && !W.ramp)
+        for (const k of this.pack)
+          if (k !== c && !(k.ghost > 0) && Math.abs(near(k.s - s, len) - 2) < 4) want = 0 // nobody leaps out of a crowd
+      if (
+        LEE &&
+        n &&
+        r.kind === 'normal' &&
+        r.cover.length &&
+        front(this.course, this.clock + d / Math.max(20, v), SKY) &&
+        SKY.in < 1 &&
+        want > 0
+      )
+        want += SKIES[n] // a wave will be there: under the roof is the place to be
+      const yes = rand() < want,
+        slip = rand(),
+        at = rand()
+      if (
+        !yes ||
+        !R.open(r, this.clock + d / Math.max(20, v)) ||
+        (W.least && W.least > Math.min(v + 6, this.tune.top * 1.15)) ||
+        (this.course.tide &&
+          !lane &&
+          r.aim * c.side < 0 &&
+          this.course.tide.split(s) &&
+          this.course.tide.step(s + 6, this.clock) > 0.45) ||
+        (r.d.ready && !r.d.ready(this.clock + d / Math.max(20, v), this.course, c))
+      )
+        continue
+      c.way = r.k
+      c.botch = slip < BOTCH[r.kind][n] * (0.6 + 6 * w.slip) ? 8 + at * Math.max(1, r.long - 30) : 0
+      return
+    }
   }
 
   // Tactics, ten times a second: corners, traffic, draft and how hard to try.
@@ -1129,6 +1380,7 @@ export class Rivals {
       v = c.speed,
       rand = this.rand
     c.hold -= dt
+    if (course.tide) this.tideSide(c)
     // A new corner is a new decision about line, commitment and nerve.
     this.sample(c, s, v * 0.6)
     const turn = Math.abs(o.c) > 0.009 && o.v < 60 ? Math.sign(o.c) : 0
@@ -1177,6 +1429,13 @@ export class Rivals {
       rate = 0.5
     }
     c.greed = toward(c.greed, greed, rate * dt)
+    if (this.ways) {
+      this.decide(c, s, v, len)
+      if (c.way && laneOf(c.side) !== c.way) {
+        const u = this.ways[c.way - 1]?.r?.metre(s)
+        if (u < 0) fork = true
+      }
+    }
 
     // A hunter's last lap: keep the bank for the run to the flag, and sit in the leader's tow on the straights before it.
     const lead = this.me,
@@ -1207,25 +1466,26 @@ export class Rivals {
       const ds = near(k.s - s, len),
         mine = k === this.me,
         room = LANE + (mine ? 0.85 : 0.1),
-        soon = clamp(k.across * 0.4, -1.6, 1.6)
+        soon = clamp(k.across * 0.4, -1.6, 1.6),
+        his = this.sideOf(k, c)
+      if (his > 9e5) continue
       if (
         ds > -6.2 - (mine ? 0.8 : 0) - Math.max(0, k.speed - v) * 0.3 &&
         ds < 6.2 + (mine ? 0.8 : 0) + Math.max(0, v - k.speed) * 0.3
       ) {
         // alongside: own the space on this side of them
         // Whoever is out wide keeps a lane of road: nobody gets squeezed onto the shoulder.
-        if (k.side < c.side)
-          lo = Math.max(lo, Math.min(right, Math.max(k.side + Math.max(0, soon), left) + room))
-        else hi = Math.min(hi, Math.max(left, Math.min(k.side + Math.min(0, soon), right) - room))
+        if (his < c.side) lo = Math.max(lo, Math.min(right, Math.max(his + Math.max(0, soon), left) + room))
+        else hi = Math.min(hi, Math.max(left, Math.min(his + Math.min(0, soon), right) - room))
       }
       if (ds < -3 && ds > -14 && k.speed > v - 1) chased = true
       if (ds > 5 && ds < 24) tow = true
       if (ds <= 1.5 || ds > 12 + v * 0.5 + Math.max(0, v - k.speed) * 1.5) continue
-      const over = Math.abs(k.side - c.side)
+      const over = Math.abs(his - c.side)
       if (over < 1.9 && ds > 3 && ds < 17 && v > 22 && Math.abs(o.k) < 0.012) draft = 1
-      if (over < 3.2 || Math.abs(k.side + soon - c.side) < 2.8)
+      if (over < 3.2 || Math.abs(his + soon - c.side) < 2.8)
         follow = Math.min(follow, Math.max(3, k.speed + (ds - (mine ? 6.8 : 6)) * 1.5))
-      if (ds < gap && Math.abs(k.side - (this.lineAt(c, k.s) + c.shift)) < 3.2) {
+      if (ds < gap && Math.abs(his - (this.lineAt(c, k.s) + c.shift)) < 3.2) {
         gap = ds
         block = k
       }
@@ -1241,7 +1501,7 @@ export class Rivals {
       c.hold = 0
     } else if (block && (v > block.speed - 1.5 || gap < 9 || c.stuck > 0.5)) {
       const base = this.lineAt(c, block.s),
-        side = block.side
+        side = this.sideOf(block, c)
       if (c.hold <= 0 || !c.pass) {
         let best = 1e9,
           pick = 0
@@ -1254,7 +1514,11 @@ export class Rivals {
             const k = this.pack[i]
             if (k === c || k === block || k.ghost > 0) continue
             const ds = near(k.s - s, len)
-            if (ds > -7 && ds < gap + 9 && Math.abs(k.side + clamp(k.across * 0.4, -1.6, 1.6) - lane) < 3.3)
+            if (
+              ds > -7 &&
+              ds < gap + 9 &&
+              Math.abs(this.sideOf(k, c) + clamp(k.across * 0.4, -1.6, 1.6) - lane) < 3.3
+            )
               cost += 6
           }
           if (cost < best) {
@@ -1268,7 +1532,14 @@ export class Rivals {
         } else c.pass = 0
       }
       c.goal = c.pass ? clamp(side + c.pass * (LANE + 0.15), left - 0.6, right + 0.6) - base : 0
-    } else if (duel && !turn && !c.pass && behind > 7 && behind < HUNT.tow) {
+    } else if (
+      duel &&
+      !turn &&
+      !c.pass &&
+      behind > 7 &&
+      behind < HUNT.tow &&
+      laneOf(lead.side) === laneOf(c.side)
+    ) {
       c.goal = clamp(lead.side, left, right) - this.lineAt(c, s + behind)
     } else if (c.hold <= 0) {
       c.pass = 0
@@ -1278,7 +1549,13 @@ export class Rivals {
         for (let i = 0; i < this.pack.length; i++) {
           const k = this.pack[i],
             ds = k.ghost > 0 || k === c ? 0 : near(k.s - s, len)
-          if (ds < -4 && ds > -11 && k.speed > v - 0.5 && Math.abs(k.side - c.side) > 1) {
+          if (
+            ds < -4 &&
+            ds > -11 &&
+            k.speed > v - 0.5 &&
+            Math.abs(k.side - c.side) > 1 &&
+            Math.abs(k.side - c.side) < 500
+          ) {
             c.goal = clamp((k.side - me) * 0.4, -1.8, 1.8)
             c.hold = 1.6
             break
@@ -1348,13 +1625,46 @@ export class Rivals {
     // Patience runs out in the end.
     c.sore = c.place > c.rank ? 2.5 : c.sore - dt
     c.rank = c.place
-    const hot = c.red > 0.3 + 0.45 * L.skill && rand() < 0.12 + 0.6 * L.skill
+    let hot = c.red > 0.3 + 0.45 * L.skill && rand() < 0.12 + 0.6 * L.skill,
+      hold = false
+    // A roof ahead on his way, or over him: he keeps what he has, takes the red in under it and burns there, where it runs back into the bar
+    if (
+      LEE &&
+      L.skill > 0.4 &&
+      !c.fried &&
+      (c.red > 0.02 || c.dose > 0.6 || (front(this.course, this.clock, SKY) && SKY.in > -3 && SKY.in < 6))
+    ) {
+      const side = c.way && laneOf(c.side) !== c.way ? 1000 * c.way : c.side,
+        over = (q) => shade(this.course, s + v * q, side, this.clock) > 0.5
+      if (c.roof > 0.5) hot = c.red > 0.02 && over(0.35) && rand() < 0.2 + 0.6 * L.skill
+      else if (c.red < 0.55 + 0.35 * L.skill) {
+        let q = 0.3
+        while (q < 2.8 && !(over(q) && over(q + 0.35))) q += 0.35
+        if (q >= 2.8 && !c.way && front(this.course, this.clock + 3, SKY) && SKY.in < 3 && SKY.in > -3)
+          for (const r of this.course.road.routes?.list ?? NONE)
+            if (r.kind === 'normal' && r.cover.length && !r.begins) {
+              const d = near(r.from - s, len) / Math.max(20, v)
+              if (d > 0 && d < 6) q = d
+            } // not on it yet, but he knows where it is
+        if (q < 6 && c.red + (q * c.dose) / FIRE.red[LEVELS.indexOf(L)] < 0.95) {
+          hot = false
+          hold = true
+        }
+      }
+    }
     if (hot && !c.finished && !c.fly && c.boost < 0.25) {
       this.turbo(c, FIRE.full * c.store)
       c.store = c.wait = 0
       c.save = 2 + 7 * rand()
       c.fired = this.clock
-    } else if (c.cells >= T.cells && !c.finished && !c.fly && c.boost < 0.25 && !(duel && togo > HUNT.end)) {
+    } else if (
+      !hold &&
+      c.cells >= T.cells &&
+      !c.finished &&
+      !c.fly &&
+      c.boost < 0.25 &&
+      !(duel && togo > HUNT.end)
+    ) {
       c.wait += dt * Math.max(L.skill, 0.8 * c.hunt)
       let clear = true
       for (let q = 0.4; q < 1.5 && clear; q += 0.35) clear = this.sample(c, s, v * q).v * c.pace > T.boostTop
@@ -1494,9 +1804,9 @@ export class Rivals {
         c.leap = null
       }
     } else {
-      c.y = y
+      c.y = f.t < er.lip ? y : er.deck(er.lip - 0.001) + 0.32
       c.vy = 0
-    }
+    } // over the lip the deck is behind him already
     c.whip = Math.max(0, c.whip - dt)
     c.air = c.fly ? Math.max(0.01, c.y - y) : 0
     c.speed = c.wasSpeed = v
@@ -1564,13 +1874,14 @@ export class Rivals {
       course = this.course,
       own = this.tops[c.id % this.tops.length]
     if (c.rescue) return this.tow(c, dt)
-    if (this.er?.follow(c, course.len)) return this.overLava(c, dt)
+    if (!(c.side > 500) && this.er?.follow(c, course.len)) return this.overLava(c, dt)
     if (this.clock < c.react) {
       c.speed = 0
       return
     }
     if (!c.finished) {
-      c.shaded = Math.max(shade(this.course, c.s, c.side, this.clock), c.draft * FIRE.tow)
+      c.roof = shade(this.course, c.s, c.side, this.clock)
+      c.shaded = Math.max(c.roof, c.draft * FIRE.tow)
       const now = heat(
         c,
         dose(this.course, c.s, c.side, this.clock) * (1 - c.shaded),
@@ -1605,13 +1916,15 @@ export class Rivals {
       [left, right] = this.span(c),
       heavy = course.weight ? course.weight(c.vx) : 1,
       g = this.g * heavy,
-      drop = (this.F[c.node] * v * v) / (16 * g)
+      on = c.side > 500 ? road.routes.strip(c.side) : null,
+      u = on ? on.metre(c.s) : 0,
+      drop = ((on ? on.mix(on.F, u) : this.F[c.node]) * v * v) / (16 * g)
     c.load = lerp(
       c.load,
       clamp(T.crest[0] - T.crest[1] * drop, 0.35, 1) * (course.weight ? 0.3 + 0.7 * heavy : 1),
       0.24
     )
-    const feel = road.feel(c.s, c.side, this.clock),
+    const feel = road.feel(c.s, c.side, this.clock, v),
       hold = c.fly ? 1 : feel.hold,
       pace = c.fly ? 1 : feel.pace,
       sand = c.fly ? 0 : feel.drag,
@@ -1632,8 +1945,13 @@ export class Rivals {
     const held = evade || Math.abs(target - o.d - c.shift) > 0.01
     c.shift = toward(c.shift, c.goal, (c.pass ? 4.5 : 1.8) * dt)
     // Held off the line by the road edge or a neighbour, follow the road, not the line's own slant.
-    const bend = held ? this.B[c.node] / course.size : o.k
-    const most = evade ? 6 : 2.4,
+    const bend = held ? (on ? on.mix(on.K, u) : this.B[c.node] / course.size) : o.k
+    const most =
+        evade || (road.routes && (c.side < left - 4 || c.side > right + 4))
+          ? 6
+          : c.half * target > 0 && c.half * c.side < 1.6
+            ? 4.6
+            : 2.4,
       e = clamp(c.side - target, -most, most),
       along = c.road + (held ? 0 : Math.atan(o.m)),
       skew = angle(go - along)
@@ -1643,7 +1961,8 @@ export class Rivals {
     let limit = o.v * nerve * Math.sqrt(tight)
     if (c.side < left - 1.3 || c.side > right + 1.3) limit *= 0.93
     // Ground that changes during the race: what it holds here and in the next second, with room to brake
-    if ((road.skin || road.grip) && !c.fly) {
+    if (c.way) limit = this.careful(c, limit, nerve, v)
+    if ((road.skin || road.grip) && !c.fly && !c.way) {
       const K = this.plan.lines[c.greed > 0.5 ? 0 : 1].K,
         n = K.length
       for (let q = 0; q < 5; q++) {
@@ -1694,7 +2013,11 @@ export class Rivals {
     c.rest -= dt
     if (c.slide && !c.fly)
       c.charge +=
-        dt * T.charge * clamp((((this.B[c.node] * 12) / course.size) * c.slide - T.arc[0]) / T.arc[1])
+        dt *
+        T.charge *
+        clamp(
+          ((on ? on.mix(on.K, u) * 12 : (this.B[c.node] * 12) / course.size) * c.slide - T.arc[0]) / T.arc[1]
+        )
     c.drift = toward(c.drift, c.fly ? 0 : c.slide, dt * 4.5)
     const stiff = lerp(T.stiff, T.slide, Math.abs(c.drift))
     // The nose leads the travel by the slip angle that makes this much side force.
@@ -1741,9 +2064,22 @@ export class Rivals {
         lerp(GRIP.scrub[0], GRIP.scrub[1], Math.abs(c.drift)) *
         Math.abs(R) *
         (1 - 0.45 * icy * Math.abs(c.drift))
-      F -= clamp(c.vy / Math.max(5, v), -0.22, 0.22) * this.g // hills
+      F -=
+        clamp(
+          course.tide
+            ? on
+              ? on.mix(on.P, u)
+              : this.P[c.node] + course.tide.tilt(c.x, c.z, this.clock)
+            : c.vy / Math.max(5, v),
+          -0.22,
+          0.22
+        ) * this.g // hills
     }
     if (F > 0) F *= loose.push
+    if (on?.d.haul && !c.fly) {
+      const h = on.d.haul(clamp(u / on.long))
+      if (h) F = v < h ? Math.max(F, Math.min(32, (h - v) * 6)) : v > h + 7 ? Math.min(F, (h + 7 - v) * 4) : F
+    }
     F -= loose.scrub
     settle(
       c,
@@ -1751,19 +2087,35 @@ export class Rivals {
       c.fly ? 0 : Math.max(0, -F - 4),
       dt
     )
-    c.vx += (F * sin + R * cos) * dt
-    c.vz += (R * sin - F * cos) * dt
+    if (c.fly && on?.d.sky && (c.thrown > 0 || on.hole(u))) {
+      if (!(c.thrown > 0)) choose(c, on, road.routes, g, LEVELS.indexOf(this.level), rand)
+      const h = aim(c, on, g)
+      fly(c, on, h[0], h[1], dt)
+      c.tyre = 0
+    } else {
+      if (c.thrown) c.thrown = 0
+      c.vx += (F * sin + R * cos) * dt
+      c.vz += (R * sin - F * cos) * dt
+    }
     if (v > 1 && !c.fly && Math.cos(go - c.a + c.twist) < 0) {
       c.vx *= 0.9
       c.vz *= 0.9
     } // knocked backwards: scrub it off
     c.x += c.vx * dt
     c.z += c.vz * dt
-    const s = c.s
+    const s = c.s,
+      before = c.side
     this.locate(c)
-    const wall =
-      (this.er && this.er.wall(c, 0)) ||
-      road.touch(c.s, c.side, c.fly ? c.y + (c.vy - g * dt) * dt - this.height(c) : 0, reach(c.a - c.road))
+    const now = c.side > 500 ? road.routes.strip(c.side) : null,
+      clear = c.fly || (now && c.y - this.height(c) > 0.45) ? c.y + (c.vy - g * dt) * dt - this.height(c) : 0
+    const wall = now
+      ? aloft(c, now)
+        ? null
+        : now.touch(c.x, c.z, clear, reach(c.a - c.road))
+      : (this.er && this.er.wall(c, 0)) ||
+        (c.gap && road.routes.leaps(c.gap, c.s, c.side) && !road.tall(c.s, c.side)
+          ? null
+          : road.touch(c.s, c.side, clear, reach(c.a - c.road)))
     if (wall) {
       // the energy rail turns momentum back, as it does for the player
       const q = Math.sign(wall.over),
@@ -1772,10 +2124,11 @@ export class Rivals {
       c.x -= d * Math.cos(c.road)
       c.z -= d * Math.sin(c.road)
       c.side -= d
-      if (wall.guide) {
-        if (Math.sin(angle(Math.atan2(c.vx, -c.vz) - line)) * q > 0) {
-          const k = Math.hypot(c.vx, c.vz),
-            a = line - q * GUIDE_ANGLE
+      if (wall.guide || wall.soft) {
+        const into = Math.sin(angle(Math.atan2(c.vx, -c.vz) - line)) * q
+        if (into > 0) {
+          const k = Math.hypot(c.vx, c.vz) * (wall.soft && !wall.high ? 1 - 0.35 * into : 1),
+            a = line - q * (wall.soft ? 0.02 : GUIDE_ANGLE)
           c.vx = k * Math.sin(a)
           c.vz = -k * Math.cos(a)
         }
@@ -1809,6 +2162,18 @@ export class Rivals {
         }
       }
     }
+    if (c.side > 500) c.under = 0
+    else if (course.tide && !c.leap) {
+      const out = course.tide.bar(c, this.clock)
+      if (out) {
+        const q = course.at(out.s, out.side)
+        c.s = out.s
+        c.side = out.side
+        c.x = q.x
+        c.z = q.z
+      }
+      c.under = course.tide.under(c.s, c.side, this.clock)
+    }
     if (c.draft > 0.4) c.tug += dt
     else if (c.tug) {
       if (c.tug > SURGE.draft && v > 28) this.moved(c, SURGE.shot)
@@ -1821,7 +2186,27 @@ export class Rivals {
     // Height: ramps throw the kart, gravity brings it back.
     const floor = this.height(c)
     v = Math.sqrt(c.vx * c.vx + c.vz * c.vz)
+    if (c.way && !c.fly && c.side < 500 && !c.botch) v = this.spring(c, v)
     if (c.fly) {
+      if (road.routes && c.vy > 0 && road.routes.over(c.x, c.z, c.y) < c.y + 1.9) c.vy = 0 // the underside of a bridge
+      if (road.routes && c.side > 500 && c.y - floor > 2) {
+        // the ceiling of a tunnel comes down to meet him, as it does for the player
+        const lid = road.routes.lid(c.x, c.z, c.y, floor) - 1.9
+        if (lid < c.y - 0.2) {
+          if (!(c.railed > 0)) {
+            v *= 0.72
+            c.vx *= 0.72
+            c.vz *= 0.72
+            c.boost = 0
+            c.trick = c.flip = false
+            c.hit = Math.max(c.hit, 0.5)
+          }
+          c.railed = 0.34
+          c.y = Math.max(floor, lid, c.y - 0.5)
+          c.vy = Math.min(c.vy, -8)
+        }
+      }
+      if (road.routes && c.crest && c.y - floor > 0.8 && (before > 500 || c.side > 500)) c.crest = false
       c.vy -= g * dt
       c.y += c.vy * dt
       c.fly += dt
@@ -1840,6 +2225,13 @@ export class Rivals {
         c.fly = 0
         if (!c.crest) c.hit = Math.max(c.hit, clamp(-c.vy / 12))
         c.vy = 0
+        if (c.gap) {
+          if (laneOf(c.side) === c.gap) {
+            if (this.course.road.routes.strip(c.side).d.bend) c.boost = 0
+            else this.turbo(c, 0.7)
+          }
+          c.gap = 0
+        }
         const kick = this.meteor?.land(c)
         if (c.trick) this.moved(c, SURGE.land)
         if (kick) this.turbo(c, kick)
@@ -1847,10 +2239,33 @@ export class Rivals {
         c.trick = c.crest = c.flip = false
         c.settle = 0.53
       }
+    } else if (course.tide && !c.ramp && c.y - floor > 0.35 && course.tide.split(c.s - 1)) {
+      // over the edge of a block
+      c.fly = dt
+      c.crest = false
+      c.slide = 0
+      c.flip = c.y - floor > 1.6 && rand() < w.flair * this.level.skill
+      c.vy = clamp(c.vy, -3, 3) - g * dt
+      c.y += c.vy * dt
     } else {
+      const fell =
+        road.routes &&
+        (before > 500 || c.side > 500) &&
+        (c.y - floor - c.rise > 0.45 || (c.side > 500 && c.y - floor > 0.02 && road.routes.pit(c))) &&
+        !c.ramp // over the edge of a route: he falls as he was going
+      if (fell) {
+        const W = c.way && this.ways[c.way - 1],
+          hop = W && W.hop && !c.botch
+        c.fly = dt
+        c.crest = false
+        c.vy = (hop ? jets(c.vy, v) : clamp(c.vy, -9, 0.3 * v)) - g * dt
+        if (hop) c.speed *= 0.955
+        c.y += c.vy * dt
+        c.slide = 0
+      }
       // Magnetic wheels hold the crests, so only ramps let go. The foot must be hit
       // square on; sliding off the side is just a drop.
-      c.vy = clamp((floor - c.y + c.rise) / dt, -15, 15)
+      else c.vy = clamp((floor - c.y + c.rise) / dt, -15, 15)
       for (let i = 0; i < course.jumps.length; i++) {
         const j = course.jumps[i],
           foot = j.s + T.rampAt,
@@ -1897,10 +2312,18 @@ export class Rivals {
       ) {
         c.fly = dt
         c.crest = true
-        c.vy = this.P[c.node] * v + 1.48
+        c.vy = (now ? now.mix(now.P, now.metre(c.s)) : this.P[c.node]) * v + 1.48
         c.y = Math.max(floor + 0.01, c.y + c.vy * dt)
       }
       if (!c.fly) c.y = floor + c.rise
+      if (now)
+        for (const p of now.pads)
+          if (
+            !course.road.routes.dead(now, p.u) &&
+            Math.abs(c.side - p.x) < T.padHalf &&
+            this.crossed(s, c.s, p.s - T.padLong)
+          )
+            this.turbo(c, T.padTime)
       for (let i = 0; i < course.pads.length; i++) {
         // once per strip, at its front edge
         const p = course.pads[i]
@@ -1960,7 +2383,10 @@ export class Rivals {
     }
     // Trouble: first try the other way round, then get towed.
     c.stuck = v < 3.5 ? c.stuck + dt : Math.max(0, c.stuck - 2 * dt)
-    c.off = Math.abs(c.side) > road.half(c.s) + 4 && rub === 1 ? c.off + dt : 0
+    c.off =
+      Math.abs(c.side) > road.half(c.s) + 4 && rub === 1
+        ? c.off + dt * (road.routes && road.limit(c.s, c.side) > road.half(c.s) + 9 ? 0.45 : 1)
+        : 0 // where people fall there is room, and he needs a moment
     if (c.stuck > 1.6 && c.ghost <= 0 && c.stuck < 1.7) {
       c.pass = -c.pass
       c.hold = 0
@@ -1977,6 +2403,51 @@ export class Rivals {
     c.a = NaN
     this.tow(c, dt)
     return true
+  }
+  // On a route: he looks at the ground as it will be, and where he gets it wrong he comes too slowly to a leap, or drifts over an open edge
+  careful(c, limit, nerve, v) {
+    const W = this.ways[c.way - 1],
+      r = W?.r
+    if (!r) return limit
+    const u = r.metre(c.s),
+      T = this.tune,
+      n = W.K.length
+    if (!c.fly && u < r.long)
+      for (let q = 0; q < 5; q++) {
+        const far = q * 0.26 * v,
+          i = Math.floor((W.lead + u + far) / W.h)
+        if (i < 0 || i >= n || u + far < 0 || u + far > r.long) continue
+        const k = Math.abs(W.K[i])
+        if (k < 0.004) continue
+        const on = r.feel(u + far, 0, this.clock + q * 0.26, v)
+        if (on.hold >= 1 && !on.ice) continue
+        limit = Math.min(
+          limit,
+          nerve * Math.sqrt((0.95 * holds(v, 1, on.hold, 1, 0.7 * on.ice)) / k + T.brake * on.hold * far)
+        )
+      }
+    if (!c.botch && W.least && !c.fly && u > 0) {
+      const d = W.edge(u)
+      if (d > 0 && d < 52) {
+        // before a leap he goes to the middle, where the launch strip lies, and burns what he has if he is too slow
+        c.goal = 0
+        c.shift -= Math.sign(c.shift) * Math.min(Math.abs(c.shift), 4 / 60)
+        if (d < 32 && v < W.least + 3 && c.boost < 0.1 && c.store > FIRE.least && !c.fried) {
+          const x = Math.min(c.store, 0.3)
+          this.turbo(c, FIRE.full * x)
+          c.store -= x
+        }
+      }
+    }
+    if (c.botch && W.least) {
+      const d = W.edge(u)
+      if (d > 0 && d < 46) limit = Math.min(limit, W.least - 2)
+    } else if (c.botch && u > c.botch && u < c.botch + 22) {
+      const q = !r.wall(u, -1) ? -1 : !r.wall(u, 1) ? 1 : 0
+      if (q) c.shift += (q * 7) / 60
+      else limit *= 0.8
+    }
+    return limit
   }
   push(c, x) {
     c.effort = x
@@ -2073,7 +2544,7 @@ export class Rivals {
       road = this.course.road
     for (const c of this.cars) {
       let want = 0
-      if (c.fly && !c.crest && !c.leap && !c.rescue && !(c.ghost > 0))
+      if (c.fly && !c.crest && !c.leap && !c.rescue && !(c.ghost > 0) && !(c.side > 500))
         for (const k of this.pack) {
           if (k === c || !k.fly || k.leap || k.ghost > 0 || Math.abs(k.y - c.y) > 2.6) continue
           const ds = Math.abs(near(k.s - c.s, len)),

@@ -199,6 +199,7 @@ export class Garage {
     this.dir = this.at.a
     // Everything hangs from one group that borrows the light of the course, so it can leave as it came
     const g = (this.stage = new T.Group())
+    g.name = 'garage'
     g.fog = view.scene.fog
     g.userData = { ...view.scene.userData, pack: [] }
     view.scene.add(g)

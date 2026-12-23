@@ -9,6 +9,7 @@
 // which the camera has to stay while the player is at p.s, p.side. One place for a fault, a wall, a pillar, a house.
 import { angle, STEP } from './course.js'
 import { clamp, lerp, PI } from './mesh.js'
+import { laneOf } from './routes.js'
 const { sin, cos, abs, exp, max, min, sqrt, hypot, atan2 } = Math
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 export const PACE = [1, 1.15, 1.3, 1.45],
@@ -25,6 +26,8 @@ const BREATH = 2,
   HELD = 0.5 // pictures a boost holds its breath, and how fast the clock runs meanwhile
 // How quickly each thing follows, 1/s: the higher, the closer. All without overshoot
 const W = {
+  lid: 14,
+  sill: 9,
   look: 19,
   swing: 9,
   roll: 8,
@@ -58,6 +61,9 @@ const LINE = [
   ],
   TURN = ['a', 'heading', 'travel']
 const EYE = [
+  'high',
+  'lid',
+  'sill',
   'look',
   'air',
   'swing',
@@ -75,6 +81,7 @@ const EYE = [
   'x',
   'z',
   'sway',
+  'sky',
 ]
 const AXES = [
     ['x', 'vx'],
@@ -83,6 +90,9 @@ const AXES = [
   ],
   FLAT = 0.06,
   STEEP = 0.14 // m in one tick that nobody notices, sideways and up
+const HEAD = 1.1,
+  OPEN = 6,
+  ROOF = 2.4 // under a bridge the lens stays HEAD below its surface. OPEN: m above the kart, nothing overhead. ROOF: a floor lower than that over his feet is a step beside him, not a roof
 const ROOM = 0.11,
   FREE = 60 // ROOM of half the picture: at least so much road stays visible below the kart. FREE: no limit from the map
 // The larger, the smaller of two, without a corner where they meet. k: how wide the bend is
@@ -109,7 +119,18 @@ export class Chase {
     const p = race?.player,
       N = this.now
     for (const n of EYE) N[n] = 0
-    Object.assign(N, { look: p?.a ?? 0, up: p?.y ?? 0, lens: this.spec.lens[0], from: -FREE, to: FREE }) // x, z: how far the camera lags behind the kart
+    this.lane = 0
+    this.turn = this.tip = this.goal = this.lean = 0
+    this.over = ''
+    Object.assign(N, {
+      lid: (p?.y ?? 0) + OPEN,
+      sill: (p?.y ?? 0) - OPEN,
+      look: p?.a ?? 0,
+      up: p?.y ?? 0,
+      lens: this.spec.lens[0],
+      from: -FREE,
+      to: FREE,
+    }) // x, z: how far the camera lags behind the kart
     Object.assign(this.was, N)
     Object.assign(this.at, N)
     this.speed = Object.fromEntries(EYE.map((n) => [n, 0]))
@@ -276,16 +297,28 @@ export class Chase {
     this.fresh = max(0, this.fresh - h)
     if (this.fresh < 0.27) this.breath = 0 // also when no picture was drawn meanwhile
     // Where it looks: along the way of travel, and a little into the bend ahead
-    const road = c.at(p.s + 5),
-      ahead = c.at(p.s + 17),
+    const R = c.road.routes,
+      on = p.side > 500,
       l = p.leap,
-      w = smooth(N.wide)
-    const to =
+      w = smooth(N.wide),
+      road = on ? R.way(p, 5) : c.at(p.s + 5),
+      ahead = on ? R.way2(p, 17) : c.at(p.s + 17)
+    let to =
       l && race.eruption
         ? p.heading +
           0.37 * angle(race.eruption.at(l.t + 9).a - p.heading) +
           w * 0.95 * angle(SHOT - p.heading)
         : p.heading + 0.23 * angle(road.a - p.heading) + 0.18 * angle(ahead.a - p.heading)
+    // Another road under him bends another way: the camera takes that over within half a second
+    const swap = R && this.lane !== laneOf(p.side)
+    if (swap) this.turn = angle(this.goal - to)
+    if (R) {
+      to += this.turn
+      this.turn *= exp(-5 * h)
+      this.goal = to
+      this.high(p, h)
+      N.sky = clamp(N.sky + (p.thrown > 0 ? h / 0.7 : -h / 0.5))
+    } else N.high = p.air
     this.go('look', N.look + angle(to - N.look), h)
     // In a slide it hangs behind: the kart shows its flank and moves to the outside, the bend opens on the inside
     this.go(
@@ -299,19 +332,37 @@ export class Chase {
       h
     ) // wall: riding a rock face, see tide.js
     const lies = c.still ? 'still' : 'ground',
-      near = c[lies](p.x - 4 * sin(N.look), p.z + 4 * cos(N.look)),
-      far = c[lies](p.x + 13 * sin(N.look), p.z - 13 * cos(N.look)) // still: the land without a rising block
-    this.go('slope', clamp((far - near) / 17, -0.24, 0.24), h)
+      X = p.x - 4 * sin(N.look),
+      Z = p.z + 4 * cos(N.look),
+      x1 = p.x + 13 * sin(N.look),
+      z1 = p.z - 13 * cos(N.look),
+      near = on ? c.floor(p.side, X, Z) : c[lies](X, Z),
+      far = on ? c.floor(p.side, x1, z1) : c[lies](x1, z1) // still: the land without a rising block
+    let up = clamp((far - near) / 17, -0.24, 0.24)
+    if (R) {
+      if (swap) this.tip = this.lean - up
+      up += this.tip
+      this.tip *= exp(-5 * h)
+      this.lean = up
+      this.lane = laneOf(p.side)
+      this.roof(p, c, R, h)
+    }
+    this.go('slope', up, h)
     // The camera hangs on the kart by soft ropes. As long as the kart runs evenly it stands exactly behind it; a hit, a hop or a landing
     // throws the kart, not the camera
     const o = this.last,
       dx = c.dx(P.x - o.x),
       dy = P.y - o.y,
       dz = P.z - o.z,
-      air = (c.data.place ? min(p.air, 4) : p.air) * 0.24 * (1 - N.wide)
+      air = (c.data.place || N.sky > 0 ? min(N.high, 4) : N.high) * 0.24 * (1 - N.wide) - 1.7 * smooth(N.sky)
     if (dx * dx + dz * dz > 9 || abs(dy) > 4) {
       N.x = N.z = V.x = V.z = V.up = 0
       N.up = P.y
+      N.high = p.air
+      N.lid = P.y + OPEN
+      N.sill = P.y - OPEN
+      V.lid = V.sill = 0
+      this.over = ''
       N.air = V.air = 0
       o.on = false
     } // put back on the road
@@ -346,7 +397,7 @@ export class Chase {
     this.go('squat', boost && !still ? 0.022 : 0, h)
     this.go('rush', (boost ? (p.burn > 0 ? 1.7 : 1) : 0) + (this.fresh > 0 ? 0.4 : 0), h)
     this.go('flow', clamp((abs(p.speed) * (race.pace || 1) - 24) / 42), h)
-    const [a, b] = c.sight?.(p) ?? [-FREE, FREE]
+    const [a, b] = (!on && c.sight?.(p)) || [-FREE, FREE]
     N.from += (a - N.from) * f(N.from < -20 && a > -20 ? 60 : 8)
     N.to += (b - N.to) * f(N.to > 20 && b < 20 ? 60 : 8)
     // The leap on Io's last lap: swing round until Jupiter stands behind the kart, step back and zoom in, so that the
@@ -355,12 +406,40 @@ export class Chase {
       u = fly ? (l.t - race.eruption.lip) / fly.run : 1
     N.wide = clamp(N.wide + (!still && fly && ((1 - u) * fly.run) / p.speed > 1.4 ? 0.024 : -0.036))
     // Wheels on the edge of the road: for the pad, the picture stays quiet
-    const edge = abs(abs(p.side) + 1.3 - c.road.half(p.s)),
+    const edge = abs(c.road.edge(p.s, p.side) + 1.3),
       kerb =
         p.air < 0.1 && !l && abs(p.speed) > 9
           ? max(clamp(1.35 - edge * 1.6), 0.75 * c.road.rub(p.s, p.side, race.time))
           : 0
     this.buzz = lerp(this.buzz, kerb * v, 0.35)
+  }
+  // Height over the road below him, for the camera. Over an edge it changes by metres from one tick to the next: the camera sees it change at 20 m/s
+  high(p, h) {
+    const N = this.now
+    N.high = min(p.air, N.high + 20 * h)
+    if (p.air < N.high) N.high = max(p.air, N.high - 60 * h)
+  }
+  // A floor over his head: the lens stays below it, and goes down in time. A floor he has fallen from: the lens stays above it until it is past its edge
+  roof(p, c, R, h) {
+    const N = this.now,
+      b = this.spec.back,
+      sx = sin(N.look),
+      sz = -cos(N.look),
+      feet = p.y - 0.32,
+      own = laneOf(p.side),
+      at = (d) => R.over(p.x + d * sx, p.z + d * sz, feet, own),
+      high = (d) => {
+        const y = at(d)
+        return y > feet + ROOF ? y : Infinity
+      }
+    const kart = min(high(0), high(8), high(-0.4 * b)),
+      lens = at(-b),
+      step = lens < feet + ROOF,
+      low = step ? kart : min(kart, lens)
+    if (low > 1e6) this.over = ''
+    else if (!this.over) this.over = kart < 1e6 ? 'under' : 'above'
+    this.go('lid', this.over === 'under' ? low - HEAD : p.y + OPEN, h)
+    this.go('sill', lens < 1e6 && (step || this.over === 'above') ? lens + 0.9 : p.y - OPEN, h)
   }
   put(a) {
     this.a = a = min(1, a)
@@ -414,26 +493,33 @@ export class Chase {
     }
     let y = A.up + lerp(S.up + tall, 3.14, w) - A.slope * (reverse ? -1 : 1) * 0.67 * range * (1 - w)
     // Never in the ground, and never a crest between lens and kart
-    y = over(y, c.ground(x, z) + 1.3, 0.5)
+    y = over(y, c.ground(x, z, p.y) + 1.3, 0.5)
     for (const q of [0.4, 0.72])
-      y = over(y, p.y + 1 + (c.ground(p.x + (x - p.x) * q, p.z + (z - p.z) * q) + 0.55 - p.y - 1) / q, 0.5)
+      y = over(
+        y,
+        p.y + 1 + (c.ground(p.x + (x - p.x) * q, p.z + (z - p.z) * q, p.y) + 0.55 - p.y - 1) / q,
+        0.5
+      )
+    if (c.road.routes) y = under(over(y, A.sill, 0.5), A.lid, 0.5)
     return Object.assign((this.view ??= {}), { x, y, z, range, look, w })
   }
   place(cam, p, c, race, reverse, narrow = 0) {
     const { x, y, z, look, w, range } = this.view,
       A = this.at,
       S = this.spec,
-      air = c.data.place ? min(p.air, 4) : p.air
+      air = c.data.place ? min(A.high, 4) : A.high
     cam.position.set(x, y, z)
     cam.fov = lerp(A.lens, 41, w) + narrow
-    let down = lerp(
-      -S.tip +
-        0.075 * smooth(clamp(1 - race.time * 0.88)) +
-        (reverse ? -0.71 : 0.71) * A.slope -
-        min(air, 6) * 0.004,
-      -0.082,
-      w
-    )
+    let down =
+      lerp(
+        -S.tip +
+          0.075 * smooth(clamp(1 - race.time * 0.88)) +
+          (reverse ? -0.71 : 0.71) * A.slope -
+          min(air, 6) * 0.004,
+        -0.082,
+        w
+      ) -
+      0.13 * smooth(A.sky)
     // The whole kart stays in the picture, whatever its length and the slope: the lens tips down as far as its tail needs
     if (!reverse)
       down = under(

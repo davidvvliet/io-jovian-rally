@@ -6,6 +6,7 @@
 //   b.draw(cam,models,karts)      before gl.render. models[i] is the model of karts[i], the player first
 //   b.rumble                      0..1, how hard the ground shakes under the player now, for gamepad and sound
 import * as T from 'three'
+import { weld } from './weld.js'
 import { TAU, random, clamp, lerp } from './mesh.js'
 import { surface } from './surface.js'
 import { LAKE } from './eruption.js'
@@ -735,6 +736,8 @@ export class Blast {
       b.setAttribute('position', new T.Float32BufferAttribute(rim.pos, 3))
       b.setAttribute('rise', new T.Float32BufferAttribute(rim.rise, 1))
       KEEP.rim = b
+      weld(b)
+      weld(g)
       return g
     })
     return this.add(

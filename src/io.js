@@ -3,11 +3,13 @@
 import * as T from 'three'
 import { finishBuild, random, clamp, lerp, TAU } from './mesh.js'
 import { surface, surfaceMaterial } from './surface.js'
+import { carve } from './cave.js'
 import { ash, bombs } from './fumes.js'
 
 // A one-channel temperature map wraps around each cone. Draw branching,
 // narrowing flows into the map once. The shader samples it over the same
 // rock as the rest of the valley, so only the molten parts give off light.
+export const SURGE = { value: 1 }
 let flows
 function heatMap() {
   if (flows) return flows
@@ -63,18 +65,19 @@ function lavaRock(time) {
   material.onBeforeCompile = (s) => {
     s.uniforms.flow = { value: heatMap() }
     s.uniforms.clock = time
+    s.uniforms.surge = SURGE
     s.vertexShader =
       'attribute vec2 river; varying vec2 vRiver;\n' +
       s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvRiver=river;')
     s.fragmentShader =
-      'uniform sampler2D flow; uniform float clock; varying vec2 vRiver;\n' +
+      'uniform sampler2D flow; uniform float clock,surge; varying vec2 vRiver;\n' +
       s.fragmentShader.replace(
         '#include <color_fragment>',
         `
         vec3 rock=diffuseColor.rgb;
         float t=texture2D(flow,vRiver).r;
         float eddy=sin(clock*2.8-81.*vRiver.y+cos(vRiver.x*238.));
-        float heat=t*(.94+.09*eddy)+min(.19,rock.r*.54)*smoothstep(.2,.6,t);
+        float heat=t*(.94+.09*eddy)*(.88+.12*surge)+min(.19,rock.r*.54)*smoothstep(.2,.6,t);
         vec3 light=vec3(1.6*heat*heat, .56*pow(heat,4.), .062*pow(heat,7.));
         diffuseColor.rgb=rock*vColor+light;
       `
@@ -165,7 +168,12 @@ function cone(b, rnd, x, z, r, h, buried, ground) {
         a = u * TAU + angle
       const spur = ridges[i] * 0.124 + 0.025 * Math.sin(9 * a + 3 * f) + 0.032 * (rnd() - 0.5)
       const d = r * radius * (1 + spur * (1 - f))
-      const y = h * (height + spur * (0.53 + 0.36 * Math.sin(f * 8)) + 0.018 * Math.sin(a * 4 + f))
+      const y =
+        h *
+        (height +
+          (ground ? 0.19 * Math.sin(Math.PI * f ** 1.3) : 0) +
+          spur * (0.53 + 0.36 * Math.sin(f * 8)) +
+          0.018 * Math.sin(a * 4 + f))
       const X = x + Math.sin(a) * d,
         Z = z + Math.cos(a) * d
       const lift = ground ? ground(x, z) * (1 - f) + ground(X, Z) * f : 0
@@ -352,7 +360,7 @@ function ejecta(scene, time, vents, title) {
       const rise = h * (0.22 + rnd() ** 2 * 0.62)
       add(h * 0.99, r * (0.03 + rnd() * 0.27), rise, h * (0.08 + rnd() * 0.18), 2, r * 0.061 * rnd())
     }
-    for (let i = 0; i < (title ? 346 : 192); i++) {
+    for (let i = 0; i < (title ? 540 : 300); i++) {
       const rise = h * (0.06 + rnd() ** 3 * 0.83)
       add(
         h * 0.993,
@@ -379,10 +387,11 @@ function ejecta(scene, time, vents, title) {
     blending: T.AdditiveBlending,
     uniforms: {
       clock: time,
+      surge: SURGE,
       fogRange: { value: new T.Vector2(scene.fog?.near ?? 100, scene.fog?.far ?? 480) },
     },
     vertexShader: `
-      uniform float clock;
+      uniform float clock,surge;
       uniform vec2 fogRange;
       attribute vec2 corner;
       attribute vec4 jet;
@@ -393,10 +402,10 @@ function ejecta(scene, time, vents, title) {
       void main(){
         float age=fract(jet.a+size.z*clock);
         float rise=age*4.*(1.-age);
-        vec3 p=position+jet.xyz*vec3(age,rise,age);
+        vec3 fly=jet.xyz*vec3(.55+.45*surge,surge,.55+.45*surge),p=position+fly*vec3(age,rise,age);
         vec4 mv=modelViewMatrix*vec4(p,1.);
-        float intensity=1.-smoothstep(fogRange.x,fogRange.y,-mv.z);
-        vec2 d=corner*size.x;
+        float intensity=(1.-smoothstep(fogRange.x,fogRange.y,-mv.z))*(.45+.55*surge);
+        vec2 d=corner*size.x*(size.y<2.5?.5+.5*surge:1.);
         hot=0.;
         if(size.y<.5){
           light=vec3(.72,.135,.023);
@@ -407,7 +416,8 @@ function ejecta(scene, time, vents, title) {
           d*=.57+.86*age;
           light=vec3(.27,.084,.022)*(1.-age)*(1.-rise*.73);
         }else{
-          vec3 velocity=jet.xyz*vec3(1.,4.-8.*age,1.);
+          if(fract(jet.a*57.)>surge*.64)intensity=0.;     // at the big squeeze all of them fly
+          vec3 velocity=fly*vec3(1.,4.-8.*age,1.);
           vec2 axis=(modelViewMatrix*vec4(velocity,0.)).xy;
           vec2 unit=axis/max(length(axis),.0001);
           d=vec2(unit.y,-unit.x)*d.x+unit*d.y+corner.y*size.z*axis*.008;
@@ -453,7 +463,7 @@ export function* buildVolcanoes(scene, course, title = false) {
     : [
         [-29, -258, 102, 49],
         [311, -102, 85, 66],
-        [66, 107, 48, 29],
+        [69, 108, 52, 44],
         [-209, 44, 75, 60],
         [-120, 331, 96, 51],
         [332, 226, 87, 50],
@@ -461,7 +471,15 @@ export function* buildVolcanoes(scene, course, title = false) {
   for (const v of sites) {
     const [x, z] = v
     if (!title) v[2] = Math.min(v[2], course.project(x, z).d - 20)
-    cone(peaks, rnd, ...v, title ? 3 : 12)
+    if (!title && v[3] === 44)
+      cone(
+        peaks,
+        rnd,
+        ...v,
+        3,
+        (X, Z) => course.ground(X, Z) * Math.min(1, Math.hypot(X - x, Z - z) / v[2] / 0.97)
+      ) // its foot follows the land
+    else cone(peaks, rnd, ...v, title ? 3 : 12)
   }
   function cluster(x, z, r, h, n, sulfur) {
     for (let j = 0; j < n; j++) {
@@ -512,7 +530,7 @@ export function* buildVolcanoes(scene, course, title = false) {
       [170, 5, 19, 12],
       [260, -17, 37, 23],
       [312, 42, 36, 16],
-      [141, 141, 28, 22],
+      [178, 126, 24, 20],
       [-53, 136, 17, 7],
       [-40, 275, 28, 10],
       [-215, 177, 36, 20],
@@ -554,7 +572,9 @@ export function* buildVolcanoes(scene, course, title = false) {
   }
   yield
   cliffs.build(scene, surfaceMaterial(0, 'cliff'))
+  if (!title) yield* carve(scene.children.at(-1), course, 1.8)
   peaks.build(scene, lavaRock(time))
+  if (!title) yield* carve(scene.children.at(-1), course, 1.8)
   ash(scene, time, sites, title) // the dark column first, the fountain glows in front of it
   ejecta(scene, time, sites, title)
   bombs(scene, time, sites, title)

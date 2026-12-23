@@ -13,8 +13,9 @@
 // them, a warm sun against coloured shade, and one small painted picture of a sky laid over paint and metal by the
 // direction they face. Worn edges, dirt and corner shade are painted into the corners once (bake below).
 import * as T from 'three'
+import { weld } from './weld.js'
 import { kartShade } from './shade.js'
-import { PI, TAU, group, makeCanvas, random, clamp, lerp } from './mesh.js'
+import { PI, TAU, group, makeCanvas, random, clamp, lerp, finishBuild } from './mesh.js'
 import { sides, sin, cos, abs, X, V, cells, occlusion, settle, worn, lowest } from './kartforge.js'
 import { kits, build, HUBS } from './kartbodies.js'
 export const teams = [0xff3d0a, 0x019eff, 0xfbc517, 0x01d094, 0xdd2044, 0x9849f0]
@@ -268,17 +269,29 @@ function paintMaps() {
 }
 // ---- One kart as buffers ----
 const built = {}
-function model(id, fine) {
+const model = (id, fine) => finishBuild(shape(id, fine))
+// The karts of the rivals ahead of time, in bites
+export function* models(ids) {
+  for (const id of ids) {
+    yield* shape(id, false)
+    yield
+  }
+}
+function* shape(id, fine) {
   const key = id + (fine ? 'f' : '')
   if (built[key]) return built[key]
   const kit = kits[id],
     b = build(id, fine)
+  yield
   settle(b)
   settle(b)
-  const ao = occlusion(b),
-    wear = worn(b),
+  yield
+  const ao = occlusion(b)
+  yield
+  const wear = worn(b),
     g = new T.BufferGeometry(),
     count = b.xyz.length / 3
+  yield
   const set = (name, data, size, Type, scale, norm = true) => {
     const a = new Type(data.length)
     for (let i = 0; i < a.length; i++) a[i] = Math.round(data[i] * scale)
@@ -327,6 +340,7 @@ function model(id, fine) {
   const ix = [...b.index, ...b.detail]
   g.setIndex(new T.BufferAttribute(new (count > 65535 ? Uint32Array : Uint16Array)(ix), 1))
   g.boundingSphere = new T.Sphere(V(0, 1.1, 0), 3.3)
+  weld(g)
   const cast = new T.BufferGeometry()
   for (const k of ['position', 'rig']) cast.setAttribute(k, g.attributes[k])
   cast.setIndex(g.index)

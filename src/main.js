@@ -158,12 +158,51 @@ function screen(s, html, selected = 0) {
   motion.screen(s)
   tools()
 }
-function background(idx = 0, preview = false) {
+// late: somebody leafs through the maps. The one before stays on show until he has rested on this one for so many ms, only then it is built
+let rest = 0
+function background(idx = 0, preview = false, late = 0) {
+  sound.expect?.(idx) // rush.js: the sounds of the map on show
+  clearTimeout(rest)
+  rest = 0
   if (shown === idx && view.preview === preview) return
+  if (late && view.preview) {
+    rest = setTimeout(() => {
+      if (state !== 'pick' || id !== idx) return
+      if (view.begun(idx) || drawn?.id === idx) return settle()
+      drawn = new Course(idx)
+      rest = setTimeout(settle, 30)
+    }, late)
+    return
+  } // the course and the change of scenes in two pictures
   shown = idx
-  course = preview && idx === 0 && view.readyIo ? view.readyIo.course : new Course(idx)
+  course = (preview && view.begun(idx)) || (drawn?.id === idx ? drawn : new Course(idx))
+  drawn = null
   view.load(course, null, preview)
   view.draw(worldTime, 0)
+}
+const settle = () => {
+  if (rest) background(id, true)
+}
+// How a map looks from above, beside its name: drawn once. The course it was drawn from is handed on to background()
+const plans = new Map()
+let drawn = null
+const plan = (i) => {
+  let p = plans.get(i)
+  if (!p) {
+    const c = !view.race && course?.id === i ? course : (drawn = new Course(i))
+    plans.set(i, (p = { svg: diagram(c), len: c.len }))
+  }
+  return p
+}
+// The others are drawn ahead, one at a time with a pause between, as soon as Io can be shown
+let calm = 0
+const sketch = () => {
+  if (rest || view.readyIo?.work || (state !== 'home' && state !== 'pick') || ++calm < 15) return false
+  const i = COURSES.find((k) => !plans.has(k))
+  if (i === undefined) return false
+  calm = 0
+  plan(i)
+  return true
 }
 // Rows of the title screen. The first one leads straight to the five circuits
 const ROWS = ['race', 'career', 'prix', 'trial']
@@ -221,7 +260,9 @@ garage = new Garage({
   },
 })
 const openGarage = (head, back, go) => (
+  settle(),
   mode === 'trial' && warm(prefs, id),
+  view.lit(),
   garage.open({ head, go: state === 'pick' && mode === 'trial' ? 'Start trial' : 'Race', back, start: go })
 )
 // What the career may use of the game. play({id,laps} or {cup}, need, done(result), leave()) runs one stop
@@ -297,13 +338,13 @@ function championship() {
 }
 // Course select: the five maps, all of them open from the first day
 let told = {} // the facts of this visit: looking through the courses must not use them up
-function pick(next = id) {
+function pick(next = id, wait = 300) {
   if (state !== 'pick') told = {}
   id = next
   suburbWarm() // the houses of Juniper Heights are built in idle moments, before anybody goes there
   const time = prefs.records[recordKey()] / (mode === 'trial' ? pace() : 1)
   paced(pace())
-  background(id, true)
+  background(id, true, state === 'pick' ? wait : 0)
   const items = COURSES.map((k) =>
     button(
       'pick' + k,
@@ -332,11 +373,11 @@ function pick(next = id) {
       action('start', 'play', 'Choose kart') +
       '</div></section>' +
       '<div class="route">' +
-      diagram(course) +
+      plan(id).svg +
       '<h2>' +
       moons[id].track +
       '</h2><p>' +
-      (course.len / 1000).toFixed(2) +
+      (plan(id).len / 1000).toFixed(2) +
       ' km<i></i>' +
       LAPS +
       ' laps' +
@@ -373,7 +414,7 @@ function gameEvent(k, label, strength, kart) {
 }
 function start() {
   shown = -1
-  course = view.preview && view.c.id === id ? view.c : new Course(id)
+  course = view.course(id)
   race = new Race(
     course,
     mode,
@@ -427,6 +468,7 @@ function pause() {
   controls.held.clear()
   jump = boost = launch = wasGas = item = itemBack = false
   sound.mode('pause')
+  view.prepare(id)
   screen(
     'pause',
     panel(
@@ -600,7 +642,7 @@ function finish() {
     const [lead, words] = aside(prefs, id, save, kit),
       told = words && '<p class="fact">' + (lead && '<b>' + lead + '</b>') + words + '</p>'
     const show = () =>
-      screen(
+      (view.prepare(grand && !last ? grand.courses[round + 1] : id), screen)(
         'results',
         panel(
           grand
@@ -760,7 +802,7 @@ function command(k) {
     if (state === 'prix') championship()
     else if (state === 'pick') pick()
   }
-  if (k.startsWith('pick')) pick(+k.slice(4))
+  if (k.startsWith('pick')) pick(+k.slice(4), 30) // clicked, not leafed to with the keys: that is a choice
   if (k === 'harder' || k === 'easier') {
     prefs.level = wrap(prefs.level + (k === 'harder' ? 1 : -1), levels.length)
     save()
@@ -1063,7 +1105,10 @@ function render(dt) {
   }
   if (live || state === 'finish') {
     const p = race.player
-    const rumble = live && !count ? (view.blast?.rumble ?? view.fracture?.rumble) : 0
+    const rumble =
+      live && !count
+        ? Math.max(view.blast?.rumble || 0, view.fracture?.rumble || 0, view.tide?.rumble || 0)
+        : 0
     sound.update(
       Math.abs(p.speed) / 50,
       !count && !!p.drift,
@@ -1083,7 +1128,8 @@ function frame(now) {
   options.frame(now)
   if (state === 'career' || state === 'ending') career.frame?.(dt)
   if (state === 'drive') {
-    if (count < 2.85) view.sample(dt)
+    if (count > 0) view.lights(count > 0.7 ? 5 : 12)
+    if (count < 2.85 && !(count && view.rest)) view.sample(dt) // the graphics are measured by pictures without that work
     const run = dt * (count > 0 ? 1 : race.pace * view.chase.breathe())
     acc += run
     if (!count) acc += view.chase.creep(run, acc % STEP)
@@ -1093,8 +1139,10 @@ function frame(now) {
     }
   } else acc = 0
   coast(dt)
+  if (MENUS.has(state) && !sketch()) view.idle()
   render(dt)
 }
+const MENUS = new Set(['home', 'pick', 'garage', 'prix', 'career', 'help', 'audio', 'pause', 'results']) // here the next race is made ready between two pictures
 let frozen = false
 home()
 requestAnimationFrame(frame)

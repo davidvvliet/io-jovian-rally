@@ -2324,6 +2324,23 @@ const build = {
   // --- Callisto: observatory and depot
   // Steerable telescopes. They track one target together and re-point twice a minute.
   scope(k, o, P) {
+    if (o.gate && !o.up) {
+      for (const x of [-7.6, 7.6])
+        for (const z of [-6, 6]) {
+          const g = k.foot(x, z, 3, 0.9)
+          k.beam([x, g - 0.3, z], [x * 0.9, 9.6, z * 0.9], 1.7, P.main)
+          k.lamp([x * 0.96 - Math.sign(x) * 1.1, 5.6, z * 0.95], P.lamp, 1.7)
+          k.stub(x, z, 1.5)
+        }
+      for (const x of [-7, 7]) k.beam([x, 9.6, -6.6], [x, 9.6, 6.6], 1.5, P.steel)
+      for (const z of [-5.4, 5.4]) {
+        k.beam([-8, 9.8, z], [8, 9.8, z], 1.5, P.alt)
+        k.beam([-6.9, 8.9, z], [-3.4, 9.7, z], 0.6, P.steel)
+        k.beam([6.9, 8.9, z], [3.4, 9.7, z], 0.6, P.steel)
+      }
+      k.light([0, 7, 0], P.lamp, 15, 1.1, 0, 9)
+      return k.at([0, 11.4, 0], [0, 0, 0], () => build.scope(k, { ...o, up: 1 }, P))
+    }
     const R = o.R ?? 13,
       Y = R * 0.98,
       aim = (i) => 0.9 * sin(i * 2.4),
@@ -2331,7 +2348,8 @@ const build = {
     k.lathe(
       [0, 0, 0],
       [
-        [-DEEP, R * 0.62, P.main, STONE],
+        [o.up ? -1.3 : -DEEP, o.up ? 0.1 : R * 0.62, P.main, STONE],
+        ...(o.up ? [[-1.3, R * 0.62]] : []),
         [1.1, R * 0.62],
         [1.1, R * 0.56, P.steel, STEEL],
         [1.5, R * 0.56],
@@ -2341,7 +2359,7 @@ const build = {
       ],
       24
     )
-    k.stub(0, 0, R * 0.66)
+    if (!o.up) k.stub(0, 0, R * 0.66)
     k.move(
       [0, 1.4, 0],
       (t, m) => m.makeRotationY(track(t) + o.seed * 0.02),
@@ -2483,16 +2501,30 @@ const build = {
   bowl(k, o, P) {
     const R = 27,
       H = 44,
+      up = o.gate ? 8 : 0,
       Y = 9,
       rows = [],
+      way = (i) => up && i % 10 === 0,
+      brace = (i) => up && (i % 10 === 0 || i % 10 === 9),
       rim = (t, y, r = R + 0.6) => [sin(t) * r, y, cos(t) * r]
     for (let i = 0; i <= 7; i++) {
       const r = R * (1 - i / 7)
       rows.push([Y * (r / R) ** 2 + 0.7, max(0.02, r), 0xc4c8c8])
     }
-    k.lathe([0, 0, 0], rows, 40)
+    k.lathe([0, up, 0], rows, 40)
+    if (up) {
+      k.lathe(
+        [0, up, 0],
+        [...rows].reverse().map(([y, r]) => [y - 0.7, r, P.steel, RIB]),
+        40
+      )
+      for (const z of [-17, -6, 6, 17])
+        for (const x of [-8.4, 8.4]) k.lamp([x, up + 1.2 + z * z * 0.004, z], P.lamp, 1.8)
+      k.light([0, up - 2, -12], P.lamp, 24, 1.2, 0, 8)
+      k.light([0, up - 2, 12], P.lamp, 24, 1.2, 0, 8)
+    }
     k.lathe(
-      [0, 0, 0],
+      [0, up, 0],
       [
         [Y * 0.25, R * 0.74, P.steel, RIB],
         [Y + 0.3, R + 0.4],
@@ -2501,28 +2533,30 @@ const build = {
       ],
       40
     )
-    k.ringwalk([0, Y + 0.9, 0], R + 0.3, 1.5, 36, P.steel)
-    k.lathe(
-      [0, 0, 0],
-      [
-        [-DEEP, R * 0.72, P.main, STONE],
-        [Y * 0.3, R * 0.72],
-      ],
-      24
-    )
+    k.ringwalk([0, up + Y + 0.9, 0], R + 0.3, 1.5, 36, P.steel)
+    if (!up)
+      k.lathe(
+        [0, 0, 0],
+        [
+          [-DEEP, R * 0.72, P.main, STONE],
+          [Y * 0.3, R * 0.72],
+        ],
+        24
+      )
     for (let i = 0; i < 20; i++) {
       const a = (i / 20) * TAU
-      k.beam(rim(a, -DEEP), rim(a, Y + 0.6), 0.5, P.main)
-      k.beam(rim(a, 0), rim(a + TAU / 20, Y), 0.2, P.steel, { k: 3 })
+      if (!way(i)) k.beam(rim(a, -DEEP), rim(a, up + Y + 0.6), up ? 0.8 : 0.5, P.main)
+      if (!brace(i)) k.beam(rim(a, 0), rim(a + TAU / 20, up + Y), 0.2, P.steel, { k: 3 })
     }
     for (let i = 0; i < 10; i++) {
       const a = ((i + 0.5) / 10) * TAU
-      k.lamp(rim(a, Y - 1.4, R * 0.96), P.lamp, 1.5)
-      k.lamp(rim(a, 2.4, R * 0.74), 0xffc27a, 1.1)
+      k.lamp(rim(a, up + Y - 1.4, R * 0.96), P.lamp, 1.5)
+      k.lamp(rim(a, up + 2.4, R * 0.74), 0xffc27a, 1.1)
     }
     k.light(rim(PI / 2, 3, R + 3), P.lamp, 26, 1.1, 0, 16)
     k.light(rim(-PI / 2, 3, R + 3), P.lamp, 26, 1.1, 0, 16)
-    for (let i = 0; i < 8; i++) k.stub(sin((i * TAU) / 8) * R * 0.9, cos((i * TAU) / 8) * R * 0.9, 4)
+    for (let i = 0; i < 8; i++)
+      if (!up || i % 4) k.stub(sin((i * TAU) / 8) * R * 0.9, cos((i * TAU) / 8) * R * 0.9, up ? 2 : 4)
     for (let i = 0; i < 3; i++) {
       const a = (i * TAU) / 3 + PI / 2,
         b = a + TAU / 3,
@@ -2560,7 +2594,7 @@ const build = {
         }
       )
     })
-    k.light([0, 12, 0], 0xbcd6ff, 34, 0.5)
+    k.light([0, up + 12, 0], 0xbcd6ff, 34, 0.5)
   },
   // Container yard with a slow stacker and a lit hangar.
   yard(k, o, P) {
@@ -2674,33 +2708,33 @@ const PLAN = [
   // The first 200 m stay empty: the grid looks across them at a volcano and Jupiter.
   [
     ['tap', 0.165, -26, 20, { seed: 1 }],
-    ['pumpjack', 0.292, 21, 9, { seed: 1 }],
-    ['pumpjack', 0.307, 21, 9, { seed: 2 }],
-    ['pumpjack', 0.322, 21, 9, { seed: 3 }],
-    ['conveyor', 0.375, 0, 52],
+    ['pumpjack', 0.268, 56, 9, { seed: 1 }],
+    ['pumpjack', 0.292, 48, 9, { seed: 2 }],
+    ['pumpjack', 0.316, 41, 9, { seed: 3 }],
+    ['conveyor', 0.768, 0, 52],
     ['rack', 0.435, 0, 24],
-    ['spheres', 0.555, 17.5, 24],
-    ['crane', 0.585, 0, 22],
-    ['refinery', 0.625, 16.5, 38],
-    ['rack', 0.68, 0, 24, { sign: 3 }],
+    ['spheres', 0.555, 30, 24],
+    ['crane', 0.585, -46, 22],
+    ['refinery', 0.605, -45, 38],
+    ['rack', 0.945, 0, 24, { sign: 3 }],
     ['tap', 0.74, 26, 20, { seed: 2 }],
     ['antenna', 0.905, 20, 17, { h: 52 }],
     ['tap', 0.92, -26, 20, { seed: 3 }],
     ['pad', 0, OFF, 27, { level: LOW }],
   ],
   [
-    ['launch', 0.05, 24, 20],
+    ['launch', 0.05, 24, 20, { on: ['trough', 60], gate: 1 }],
     ['drill', 0.08, -25, 24, { seed: 1 }],
     ['domes', 0.165, -19.6, 30, { R: 13 }],
-    ['ropeway', 0.215, 0, 64],
+    ['ropeway', 0.215, 0, 64, { on: ['ridge', 62, -111, 0, 29], ends: [91, 58], gate: 1 }],
     ['station', 0.405, 0, 40],
     ['spheres', 0.445, -17.5, 24],
     ['drill', 0.48, 24, 24, { seed: 2 }],
     ['antenna', 0.52, -20, 17],
     ['rack', 0.68, 0, 24, { sign: 2 }],
     ['domes', 0.705, -19.6, 30, { R: 11 }],
-    ['launch', 0.76, 24, 20],
-    ['crane', 0.79, 0, 22],
+    ['launch', 0.567, 29, 20],
+    ['crane', 0.866, 0, 22],
     ['drill', 0.885, -25, 24, { seed: 3 }],
   ],
   [
@@ -2720,14 +2754,14 @@ const PLAN = [
   [
     ['span', 0.085, 0, 24],
     ['dome', 0.14, -29, 22],
-    ['scope', 0.185, 26, 16, { seed: 1 }],
+    ['scope', 0.185, 26, 16, { seed: 1, on: ['step', 84], gate: 1 }],
     ['scope', 0.22, 26, 16, { seed: 2 }],
     ['scope', 0.25, 26, 16, { seed: 3 }],
     ['yard', 0.345, -20, 34, { seed: 1 }],
-    ['bowl', 0.42, -52, 52],
+    ['bowl', 0.42, -52, 52, { on: ['dish', 140], gate: 1 }],
     ['span', 0.6, 0, 24],
     ['crane', 0.65, 0, 22],
-    ['antenna', 0.69, 20, 17, { h: 40 }],
+    ['antenna', 0.72, -20, 17, { h: 40 }],
     ['domes', 0.78, -19.6, 28, { R: 10 }],
     ['scope', 0.89, -27, 18, { seed: 4, R: 16 }],
     ['yard', 0.97, 20, 34, { seed: 2 }],
@@ -2770,11 +2804,21 @@ const LINES = [
 ]
 
 const on = (course, u, off) => course.at(u * course.len, off)
+// A gate stands on a lane, not beside the road. on: [lane, metre of it, turned by degrees, metres ahead, metres to the right]
+const pose = (course, o) => {
+  const r = o && course.road.routes?.list.find((r) => r.id === o[0])
+  if (!r) return null
+  const p = r.point(o[1], 0, {}),
+    a = p.a + ((o[2] ?? 0) * PI) / 180,
+    d = o[3] ?? 0,
+    q = o[4] ?? 0
+  return { x: p.x + sin(a) * d + cos(a) * q, y: p.y + 0.32, z: p.z - cos(a) * d + sin(a) * q, a }
+}
 export function landmarkSites(course) {
   const plan = PLAN[course.id] ?? [],
     more = []
-  const sites = plan.map(([kind, u, off, r]) => {
-    const p = on(course, u, off ? off + Math.sign(off) * r * 0.5 : 0)
+  const sites = plan.map(([kind, u, off, r, opt]) => {
+    const p = pose(course, opt?.on) ?? on(course, u, off ? off + Math.sign(off) * r * 0.5 : 0)
     // The launcher is a long line rather than a disc: breech, track and muzzle, square to the road
     if (kind === 'driver')
       for (const x of [-127, -96, -64, -34, 34, 64, 96, 128, 150])
@@ -2880,8 +2924,9 @@ export class Landmarks {
   }
   place(kind, u, off, opt, P) {
     const { course, kit: k } = this,
-      p = on(course, u, off),
-      side = Math.sign(off) || 1,
+      gate = pose(course, opt.on),
+      p = gate ?? on(course, u, off),
+      side = gate ? 1 : Math.sign(off) || 1,
       yaw = -p.a + (side < 0 ? PI : 0),
       c = cos(yaw),
       s = sin(yaw)
@@ -2895,6 +2940,7 @@ export class Landmarks {
     for (let x = reach[0]; x <= reach[1]; x += 3)
       for (let z = -reach[2]; z <= reach[2]; z += 3) y = max(y, course.ground(X(x, z), Z(x, z)))
     if (off) y = min(y, p.y + 4)
+    if (gate) y = p.y - 0.32
     if (opt.level !== undefined) y = course.at(u * course.len, 0).y + opt.level
     k.M = new T.Matrix4().makeRotationY(yaw)
     k.M.setPosition(p.x, y, p.z)
@@ -3439,7 +3485,7 @@ export class Landmarks {
   dispose() {
     for (const o of this.objects) {
       this.scene.remove(o)
-      o.geometry.dispose()
+      o.traverse((m) => m.geometry?.dispose())
     }
     for (const m of this.own) m.dispose()
     this.shadowMap?.dispose()

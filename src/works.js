@@ -9,6 +9,8 @@ import { TIMES, SEEDS } from './medaltimes.js'
 import { arc } from './field.js'
 import { MOVES } from './moves.js'
 import { SLIDE, stage } from './slide.js'
+import { SPLITS, pick } from './tide.js'
+import { homeRun } from './io-line.js'
 // drift, extras (launch, banked boost, tricks), brake: what this driver uses. lag, every: reaction and how often they look, in ticks.
 // fresh: takes what the last lap adds, the vents, the field line or the slab. care: how much of the errors goes while doing so.
 // wise: never slides against the bend. snap, link, clean: uses that move. tricks: how many it dares in a flight, 1 to 3. slip: slipshots in a race. sure: timing error in seconds, as a standard deviation
@@ -29,6 +31,57 @@ export const WORKS = {
 }
 // What the works driver can do with the skill moves
 export const SKILLED = { wise: 1, hold: 1.15, snap: 1, link: 1, tricks: 3, clean: 1, sure: 0.04 }
+// Reads the tide: which half of a split road he takes, chosen once 95 m before it, and whether the short cut is dry. Style for drive(), empty where there is no tide
+export function tidal(c) {
+  if (!c.tide) return {}
+  const kept = {},
+    L = c.len,
+    f = c.road.fork,
+    wrap = (n) => ((n % L) + L) % L,
+    dry = (p) => {
+      const t = c.clock + Math.max(0, 1110 - (p.s % L)) / Math.max(25, p.speed)
+      return !f.shut?.(t)
+    }
+  return {
+    cut: 0,
+    home: c.id ? undefined : homeRun,
+    half: (w, x, p) => {
+      if (f && w > f.from - 40 && w < f.to && (kept['cut' + Math.floor(p.s / L)] ??= dry(p)))
+        return w < f.from - 12
+          ? 6.2
+          : w < f.from + 45
+            ? Math.max(6.2, c.road.mix(c.road.C, w + 9) + 3.4)
+            : c.road.mix(c.road.C, w) + 0.8
+      for (let k = 0; k < SPLITS.length; k++) {
+        const q = SPLITS[k],
+          d = q.from - wrap(p.s),
+          near = d - L * Math.round(d / L),
+          at = ((((w - q.from + L / 2) % L) + L) % L) - L / 2
+        if (
+          near > 95 ||
+          (wrap(p.s) > q.to && near < 0) ||
+          near < q.from - q.to ||
+          at < -65 ||
+          (w > q.to + 2 && at > 0)
+        )
+          continue
+        const v = Math.max(25, p.speed),
+          side = (kept[k + '/' + Math.round((p.s + near - q.from) / L)] ??= pick(
+            k,
+            c.clock + Math.max(0, near) / v,
+            v
+          ))
+        if (side) {
+          const b =
+            Math.atan2(Math.sin(c.at(w + 12).a - c.at(w - 12).a), Math.cos(c.at(w + 12).a - c.at(w - 12).a)) /
+            24
+          return side * 4.6 - b * 110
+        } // on the outside of a bend he aims further out, or he would cut the corner into the step
+      }
+      return null
+    },
+  }
+}
 export const line = (seed) => ({ ...WORKS, ...SKILLED, seed, pads: seed & 1, cut: (seed >> 1) & 1 })
 const noise = (seed) => () => {
   seed = Math.imul(seed ^ (seed >>> 15), 1 | seed)
@@ -38,12 +91,13 @@ const noise = (seed) => () => {
 export function drive(c, s, tune = {}, mode = 'trial', level = 1, watch) {
   // A works run shares baked geometry with the live trial, but must never
   // leave its finished eruption on the player's road.
-  const { deck, leap } = c
+  const { deck, leap, clock } = c
   try {
     return simulate(c, s, tune, mode, level, watch)
   } finally {
     c.deck = deck
     c.leap = leap
+    c.clock = clock
   }
 }
 function simulate(c, s, tune, mode, level, watch) {
@@ -53,8 +107,13 @@ function simulate(c, s, tune, mode, level, watch) {
     seen = [],
     marks = [],
     rnd = noise((s.seed ?? 1) * 7919 + c.id)
+  const home = s.home?.(r, c, s.seed) // drives instead of the hands below
   const L2 = 2 * c.len,
-    hands = s.snap || s.link || s.clean || s.tricks > 1 || s.slip || s.wise ? skilled(s, r, c) : null
+    hands = home
+      ? null
+      : s.snap || s.link || s.clean || s.tricks > 1 || s.slip || s.wise
+        ? skilled(s, r, c)
+        : null
   let f = null,
     steer = 0,
     drift = false,
@@ -124,6 +183,7 @@ function simulate(c, s, tune, mode, level, watch) {
     }
     const way = hands?.(inp)
     if (way) drift = way > 0
+    if (home) home(inp, p, n)
     s.hand?.(inp, p, n)
     r.step(inp)
     watch?.(p, r)
@@ -301,7 +361,8 @@ function lane(c, p, u, s) {
     w = ((u % L) + L) % L,
     f = c.road?.fork
   let x = 0
-  if (s.cut && f && w > f.from - 45 && w < f.to) x = (w > f.from && c.road.mix(c.road.C, w)) || f.side
+  if ((typeof s.cut === 'function' ? s.cut(p, c) : s.cut) && f && w > f.from - 45 && w < f.to)
+    x = (w > f.from && c.road.mix(c.road.C, w)) || f.side
   else if (s.pads) {
     let near = 1e9
     for (const j of [...c.pads, ...c.jumps]) {
@@ -312,6 +373,7 @@ function lane(c, p, u, s) {
       }
     }
   }
+  if (s.half) x = s.half(w, x, p, c) ?? x
   return c.road ? clamp(x, 2 - c.road.limit(w, -1), c.road.limit(w, 1) - 2) : x
 }
 // Ten frames a second, like a recorded tape. The clock is stretched by a hair where needed, so the ghost always finishes on the iridium time
@@ -326,7 +388,9 @@ export const warm = (prefs, id) => {
 }
 function run(c) {
   const log = [],
-    { time } = drive(c, line(SEEDS[c.id]), {}, 'trial', 1, (p) => log.push([p.s, p.x, p.y, p.z, p.a]))
+    { time } = drive(c, { ...line(SEEDS[c.id]), ...tidal(c) }, {}, 'trial', 1, (p) =>
+      log.push([p.s, p.x, p.y, p.z, p.a])
+    )
   const goal = TIMES[c.id]?.[3],
     out = []
   if (!Number.isFinite(time) || !goal) return

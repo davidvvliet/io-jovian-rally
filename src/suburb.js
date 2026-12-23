@@ -2174,7 +2174,10 @@ export class SunMap {
       m.depthTexture.dispose()
       m.dispose()
     }
-    for (const b of this.batches ?? []) b.m.dispose()
+    for (const b of this.batches ?? []) {
+      b.m.dispose()
+      b.m.geometry.dispose()
+    }
     this.material.dispose()
   }
 }

@@ -965,13 +965,13 @@ const floorAt = (at, u, a) => {
 
 // Boat house in an upturned hull. Half of it still wears its plates, the rest is bare frames, and the diving boat hangs in the ribs.
 export function launch(k, o, P, L) {
-  k.at([3.1, 0, 0], [0, 0, 0], () => shed(k, o, P, L))
+  k.at([o.gate ? 0 : 3.1, 0, 0], [0, 0, 0], () => shed(k, o, P, L))
 }
 function shed(k, o, P, L) {
   const { PLATE, RIB, HULL, MACHINE, STEEL, GLASS } = L,
     f = o.f,
     Z = [-13, -7.4, -1.8, 3.8, 9.4],
-    B = [5.8, 7.4, 7.8, 7.4, 5.8],
+    B = o.gate ? [7.3, 7.7, 7.9, 7.7, 7.5] : [5.8, 7.4, 7.8, 7.4, 5.8],
     H = [17, 20.4, 21.6, 21, 18.4]
   const sec = (i) => [
     [B[i], -2],
@@ -1071,10 +1071,17 @@ function shed(k, o, P, L) {
       [
         [0, H[0] - 0.6, -15.4 * f],
         ...Z.map((z, i) => [0, H[i] + 0.7, z * f]),
-        [0, 14.6, 14.6 * f],
-        [0, 7.6, 17.6 * f],
-        [0, -1, 18.6 * f],
-        [0, -8, 18.8 * f],
+        ...(o.gate
+          ? [
+              [0, H[4] + 1.8, 13.4 * f],
+              [0, H[4] + 4.4, 16.6 * f],
+            ]
+          : [
+              [0, 14.6, 14.6 * f],
+              [0, 7.6, 17.6 * f],
+              [0, -1, 18.6 * f],
+              [0, -8, 18.8 * f],
+            ]),
       ],
       2
     ),
@@ -1083,7 +1090,7 @@ function shed(k, o, P, L) {
     P.keel,
     { s: [1, 0, 0] }
   )
-  k.stub(0, 18 * f, 0.8)
+  if (!o.gate) k.stub(0, 18 * f, 0.8)
   for (const s of [-1, 1])
     bar(
       k,
@@ -1093,8 +1100,12 @@ function shed(k, o, P, L) {
           [s * B[2] * 1.06, H[2] * 0.33, Z[2] * f],
           [s * B[3] * 1.06, H[3] * 0.33, Z[3] * f],
           [s * B[4] * 1.05, H[4] * 0.33, Z[4] * f],
-          [s * 3.8, 6.6, 15 * f],
-          [0, 6.8, 17.8 * f],
+          ...(o.gate
+            ? []
+            : [
+                [s * 3.8, 6.6, 15 * f],
+                [0, 6.8, 17.8 * f],
+              ]),
         ],
         2
       ),
@@ -1113,15 +1124,31 @@ function shed(k, o, P, L) {
     () => [-1, 0.3, 0],
     1.2
   )
-  pool(k, L, P, 5.6)
-  k.light([0, 2, 0], P.hot, 20, 1.9, 0.1, 16)
-  k.lamp([0, 1.2, 0], P.hot, 9)
-  k.stub(0, 0, 6.6)
+  if (o.gate)
+    for (const [i, z] of Z.entries())
+      for (const s of [-1, 1])
+        for (const [y, w] of i === 4
+          ? [
+              [0.12, 1.02],
+              [0.3, 1.02],
+              [0.5, 0.92],
+              [0.7, 0.76],
+              [0.88, 0.46],
+            ]
+          : [[0.3, 1.02]])
+          k.lamp([s * (B[i] * w - 0.9), H[i] * y, (z + (i === 4 ? 1.1 : 0)) * f], P.lamp, i === 4 ? 2.6 : 2)
+  if (o.gate) for (const z of [-10, -2, 6]) k.light([0, 6, z * f], 0xffd0a0, 16, 1.5, 0, 9)
+  if (!o.gate) {
+    pool(k, L, P, 5.6)
+    k.light([0, 2, 0], P.hot, 20, 1.9, 0.1, 16)
+    k.lamp([0, 1.2, 0], P.hot, 9)
+    k.stub(0, 0, 6.6)
+  }
   k.move(
     [0, 20, 0],
     (t, m) => {
       m.makeRotationZ(0.03 * sin(t * 0.8))
-      m.setPosition(0, -6.4 * shuttle(t, 40), 0)
+      m.setPosition(0, o.gate ? 1.2 : -6.4 * shuttle(t, 40), 0)
     },
     () => {
       for (const z of [-2.6, 2.6]) k.beam([0, 0.5, z * 0.6], [0, -6.4, z], 0.16, 0x18191b, { k: 3 })
@@ -1173,30 +1200,33 @@ function shed(k, o, P, L) {
 // Ropeway of lifeboats. The pylons are two whale-jaws of steel, bent apart and back together, with a sheave at each tip.
 export function ropeway(k, o, P, L) {
   const { PLATE, RIB, STONE, GLOW, HAZARD, TILE } = L,
-    E = 58,
+    ends = o.ends ?? [58, 58],
     F = 29,
-    Y = (x) => (abs(x) < F ? 19.4 + 3.8 * (x / F) ** 2 : 23.2 - (abs(x) - F) * 0.52)
+    Y = (x) =>
+      abs(x) < F ? 19.4 + 3.8 * (x / F) ** 2 : 23.2 - ((abs(x) - F) * 15.08) / (ends[x < 0 ? 0 : 1] - F)
   for (const s of [-1, 1]) {
-    const x = s * F
+    const x = s * F,
+      E = ends[s < 0 ? 0 : 1],
+      w = s < 0 && o.gate ? 2.6 : 0
     for (const e of [-1, 1]) {
-      const g = k.foot(x, e * 4.2, 4, 0.8, 0x8f9aa0)
+      const g = k.foot(x, e * (4.2 + w), 4, 0.8, 0x8f9aa0)
       k.stack(
-        [x, 0, e * 4.2],
+        [x, 0, e * (4.2 + w)],
         [
           [g - 0.2, 3.4, 3.2],
           [g + 1.6, 3, 2.8, P.dark, PLATE],
         ]
       )
-      k.stub(x, e * 4.2, 2.4)
+      k.stub(x, e * (4.2 + w), w ? 1.5 : 2.4)
       bar(
         k,
         L,
         curve(
           [
-            [x, g + 1.2, e * 4.2],
-            [x + s * 0.5, 8, e * 7.4],
-            [x + s * 0.9, 15.4, e * 7.8],
-            [x + s * 0.6, 21.4, e * 5.6],
+            [x, g + 1.2, e * (4.2 + w)],
+            [x + s * 0.5, 8, e * (7.4 + w)],
+            [x + s * 0.9, 15.4, e * (7.8 + w * 0.8)],
+            [x + s * 0.6, 21.4, e * (5.6 + w * 0.3)],
             [x, 24.6, e * 2.2],
           ],
           2
@@ -1211,9 +1241,9 @@ export function ropeway(k, o, P, L) {
         L,
         curve(
           [
-            [x + s * 0.62, 12.4, e * 8.55],
-            [x + s * 0.95, 16, e * 8.7],
-            [x + s * 0.75, 20, e * 7.4],
+            [x + s * 0.62, 12.4, e * (8.55 + w)],
+            [x + s * 0.95, 16, e * (8.7 + w * 0.8)],
+            [x + s * 0.75, 20, e * (7.4 + w * 0.4)],
           ],
           2
         ),
@@ -1225,15 +1255,19 @@ export function ropeway(k, o, P, L) {
       k.wheel([x, Y(F) - 1.05, e * 3.6], 1.25, 0.8, P.head, { k: 12, spokes: 4 })
       k.beam([x, Y(F) - 1, e * 3.6], [x + s * 0.4, Y(F) - 0.4, e * 6], 0.7, P.dark)
       k.lamp([x - s * 0.8, 20.4, e * 6.6], P.lamp, 1.6)
-      cable(
-        k,
-        [x + s * 0.9, 16.4, e * 7.9],
-        [x + s * 14, post(k, P, L, x + s * 14, e * 11), e * 11],
-        0.42,
-        0.02
-      )
+      const px = x + s * (o.gate && s < 0 ? 7 : 14),
+        pz = e * (o.gate ? (s < 0 ? 18 : e > 0 ? 7 : 11) : 11)
+      if (w)
+        for (const [y, q] of [
+          [5, 6.4],
+          [10, 7.6],
+          [15.4, 7.8],
+          [20, 6.2],
+        ])
+          k.lamp([x + s * 1.9, y, e * (q + w * (y > 18 ? 0.4 : 0.9))], P.lamp, 3)
+      cable(k, [x + s * 0.9, 16.4, e * 7.9], [px, post(k, P, L, px, pz), pz], 0.42, 0.02)
     }
-    k.box([x + s * 0.55, 8.6, 0], [1.6, 1.7, 14.4], P.keel, PLATE)
+    k.box([x + s * 0.55, w ? 13.4 : 8.6, 0], [1.6, 1.7, 14.4 + w * 2], P.keel, PLATE)
     k.lamp([x, 26, 0], P.beacon, 2.6, [0.6, s * 0.2])
     k.box([x, 24.7, 0], [1.5, 1.5, 5], P.keel, PLATE)
     // Boat shed: a barrel of plates between heavy hoops, open towards the pylons
@@ -1248,7 +1282,7 @@ export function ropeway(k, o, P, L) {
         [7.2, 13],
         [6.2, 11.4],
       ]
-    k.at([0, 0, 0], [0, s > 0 ? 0 : PI, 0], () => {
+    k.at([0, o.gate ? min(0, o.lift(s * (E + 4), 0)) : 0, 0], [0, s > 0 ? 0 : PI, 0], () => {
       const ring = (j) => arch(X[j], ...R[j])
       for (let j = 1; j < 3; j++) {
         const A = ring(j - 1),
@@ -1312,8 +1346,8 @@ export function ropeway(k, o, P, L) {
   }
   for (const z of [-3.6, 3.6])
     for (let i = 0; i < 18; i++) {
-      const a = lerp(-E - 2, E + 2, i / 18),
-        b = lerp(-E - 2, E + 2, (i + 1) / 18)
+      const a = lerp(-ends[0] - 2, ends[1] + 2, i / 18),
+        b = lerp(-ends[0] - 2, ends[1] + 2, (i + 1) / 18)
       k.beam([a, Y(a), z], [b, Y(b), z], 0.2, 0x1c1d20, { k: 3 })
     }
   for (let i = 0; i < 6; i++) {
@@ -1322,7 +1356,8 @@ export function ropeway(k, o, P, L) {
     k.move(
       [0, 0, dir * 3.6],
       (t, m) => {
-        const x = dir * lerp(-E, E, (((t / 38 + ph) % 1) + 1) % 1)
+        const q = (((t / 38 + ph) % 1) + 1) % 1,
+          x = lerp(-ends[0], ends[1], dir > 0 ? q : 1 - q)
         m.makeRotationZ(0.05 * sin(t * 1.1 + i * 2))
         m.setPosition(x, Y(x), 0)
       },

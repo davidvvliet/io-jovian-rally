@@ -108,6 +108,19 @@ function put(b, faces) {
 }
 const lamp = (b, c, p, s, r) => b.box(c, p, s, r, 0, -1)
 
+export {
+  prop as kitProp,
+  crate as kitCrate,
+  slab as kitSlab,
+  rect as kitRect,
+  put as kitPut,
+  hazard as kitHazard,
+  rod as kitRod,
+  scuff as kitScuff,
+  lit as kitLit,
+  lamp as kitLamp,
+  pipe as kitPipe,
+}
 // ---- stock parts ------------------------------------------------------------------------------------
 // Chamfered box. The chamfers carry the bare-metal edge wear. cut=0 gives a plain 12-triangle box.
 // sit=true leaves out the underside and its chamfers (30 triangles, not 44) for things standing on something.

@@ -15,6 +15,7 @@
 // Only this file writes those fields. physics.js and rivals.js read burn and stun where they work out the drive.
 import { angle, wrap, STEP as dt } from './course.js'
 import { clamp, lerp, random, PI } from './mesh.js'
+import { LANE, across, laneOf } from './routes.js'
 
 export const KIT = [
   { id: 1, name: 'Meteor', line: 'A burning rock down the road. It never steers: move over.' },
@@ -167,6 +168,7 @@ export class Kit {
     this.cpu = cpu
     this.len = c.len
     this.karts = [race.player, ...race.cars]
+    this.R = c.road.routes ?? null // R: more than one way round, see routes.js
     this.mind = MINDS[Math.max(0, ['easy', 'medium', 'hard', 'expert'].indexOf(cpu.level.name))]
     this.rand = random((seed * 6007 + (c.id | 0) * 15485863 + 41) >>> 0)
     for (let i = 0; i < 9; i++) this.rand()
@@ -223,6 +225,8 @@ export class Kit {
       y0: 0,
       z0: 0,
       gone: -1,
+      aim: -1,
+      way: 0,
     }))
     // What the rules remember about each kart. saw: 0 not yet seen, 1 noticed, 2 missed, 3 knows the clever answer
     this.notes = this.karts.map((k) => ({
@@ -331,8 +335,76 @@ export class Kit {
       for (const q of this.notes) if (q.well === n) q.well = -1
     }
   }
+  // Where the road forks. Lanes are numbered as in routes.js: side above 500 is a route
+  // How far k is across the road from e, seen from e's road. Far too much if they are on different ones
+  off(k, e) {
+    return this.R && (k.side > 500 || e.side > 500) ? this.R.seen(k, e.side) - e.side : k.side - e.side
+  }
+  // Not over or under each other either, on a bridge or in a tunnel
+  level(k, e) {
+    return !this.R || Math.abs(k.y - e.y) < 5
+  }
+  // Can what goes along the road get from a to b without turning off: the same road, or one of them is before the fork or after the end of the other's route
+  linked(a, b) {
+    const m = laneOf(a.side),
+      n = laneOf(b.side)
+    if (m === n || !this.R) return true
+    if (m && n) return false
+    const r = this.R.list[(m || n) - 1],
+      main = m ? b : a,
+      s = main.s - this.len * Math.round((main.s - r.mid) / this.len)
+    let from = r.from,
+      to = r.to
+    for (let i = 0; i < r.mouths.length; i++) {
+      const q = r.mouths[i]
+      if (q.end === 'in') from = q.s1
+      else to = q.s0
+    }
+    return s < from || s > to
+  }
+  // Does e, a meteor, come to where k is? For the warning
+  reaches(e, k) {
+    const m = laneOf(e.side),
+      n = laneOf(k.side)
+    if (m === n || !this.R) return true
+    return n ? this.karts[e.aim] === k && this.linked(e, k) : this.linked(e, k)
+  }
+  aside(e, k) {
+    const x = -this.off(k, e)
+    return Math.abs(x) < 1e4 ? x : 0
+  }
+  // side at s, kept so many metres away from the edge, and not further out than most
+  within(side, s, less, most = 1e9) {
+    if (side <= 500) {
+      const h = Math.min(most, this.c.road.half(s) - less)
+      return clamp(side, -h, h)
+    }
+    const r = this.R.strip(side),
+      h = Math.min(r.J || r.doors.length ? 1e9 : most, r.half(clamp(r.metre(s), 0, r.long)) - less)
+    return LANE * r.k + clamp(across(side), -h, h)
+  }
+  // d metres further along his own road. A route has other metres than the lap: on a short cut the lap runs faster than he does
+  along(k, d) {
+    if (!(k.side > 500) || !this.R) return k.s + d
+    const r = this.R.strip(k.side),
+      u = r.metre(k.s)
+    return k.s + r.s(u + d) - r.s(u)
+  }
+  headed(k) {
+    return this.R && k.side > 500 ? this.R.heading(k.s, laneOf(k.side)) : this.heading(k.s)
+  }
   // Put something on the road at s, side
   lay(e, s, side) {
+    if (side > 500) {
+      if (this.R.lay(e, s, side)) {
+        e.road = e.a
+        e.node = this.node(e.s)
+        e.y = this.cpu.height(e)
+        return
+      }
+      s = e.s
+      side = e.side // past the end of the route the main road goes on
+    }
     const c = this.cpu,
       f = wrap(s, this.len) / this.c.size,
       i = Math.floor(f) % this.c.count,
@@ -354,7 +426,7 @@ export class Kit {
   }
   // Fired straight down the road, half corrected by where the kart is going
   bore(k, i) {
-    const road = this.heading(k.s)
+    const road = this.headed(k)
     return road + 0.5 * clamp(angle((i ? Math.atan2(k.vx, -k.vz) : k.travel) - road), -0.5, 0.5)
   }
   // Up into the air. Gravity differs from moon to moon, a throw should not: step() pulls it down at the same rate everywhere.
@@ -520,19 +592,26 @@ export class Kit {
       e.z = k.z - 3 * Math.cos(a)
       e.a = a
       e.q = rear ? R.slug.rear : Math.max(R.slug.v, k.speed + R.slug.over)
-      this.cpu.locate(e)
+      e.aim = -1
+      if (this.R) {
+        e.side = k.side
+        e.y = k.y
+        e.way = laneOf(k.side)
+        if (!rear) e.aim = this.ahead(i, 130)
+        this.find(e)
+      } else this.cpu.locate(e)
       e.y = this.cpu.height(e)
     } else if (type === 2) {
-      let s = k.s + (rear ? R.vent.ahead : -R.vent.behind)
-      for (const j of this.c.jumps) {
-        const d = near(s - j.s, this.len)
-        if (d > -12 && d < 3) s -= d + 12
-      } // not under a ramp
+      let s = this.along(k, rear ? R.vent.ahead : -R.vent.behind)
+      if (!(k.side > 500))
+        for (const j of this.c.jumps) {
+          const d = near(s - j.s, this.len)
+          if (d > -12 && d < 3) s -= d + 12
+        } // not under a ramp
       if (this.closed(s)) return false
       const e = this.spawn(2, i, R.vent.life)
       if (!e) return false
-      const h = this.c.road.half(s) - 1
-      this.lay(e, s, clamp(k.side, -h, h))
+      this.lay(e, s, this.within(k.side, s, 1))
       e.q = R.vent.half
     } else if (type === 3) {
       k.field = R.field.time
@@ -543,14 +622,15 @@ export class Kit {
       if (!e) return false
       e.target = j
       e.phase = j < 0 ? 1 : 0
-      this.lay(e, k.s + 45, clamp(k.side, -5, 5))
+      const s = this.along(k, 45)
+      this.lay(e, s, k.side > 500 ? this.within(k.side, s, 1, 5) : clamp(k.side, -5, 5))
       k.tow = this.live.indexOf(e)
     } else if (type === 5) {
-      const s = k.s + R.well.ahead
+      const s = this.along(k, R.well.ahead)
       if (this.closed(s)) return false
       const e = this.spawn(5, i, R.well.fly + R.well.life)
       if (!e) return false
-      this.lay(e, s, clamp(k.side, -1.8, 1.8))
+      this.lay(e, s, k.side > 500 ? this.within(k.side, s, 1, 1.8) : clamp(k.side, -1.8, 1.8))
       e.vx = k.x + this.dx(e.x - k.x)
       e.vz = e.z
       e.q = R.well.r
@@ -599,7 +679,7 @@ export class Kit {
     if (type < 7) this.say(['slug', 'vent', 'field', 'tow', 'well', 'burn'][type - 1], undefined, 1, i)
     return true
   }
-  // Nearest kart in front, on the road, whichever lap it is on
+  // Nearest kart in front, on the road, whichever lap it is on. Not one on another way round
   ahead(i, far, from = 6) {
     const k = this.karts[i]
     let best = far,
@@ -608,7 +688,7 @@ export class Kit {
       const o = this.karts[j]
       if (j === i || !this.able(o)) continue
       const d = near(o.s - k.s, this.len)
-      if (d > from && d < best) {
+      if (d > from && d < best && (!this.R || this.linked(k, o))) {
         best = d
         pick = j
       }
@@ -620,7 +700,7 @@ export class Kit {
     let best = far
     for (let j = 0; j < this.karts.length; j++) {
       const d = j === i ? -1 : near(k.s - this.karts[j].s, this.len)
-      if (d > 0 && d < best) best = d
+      if (d > 0 && d < best && (!this.R || this.linked(this.karts[j], k))) best = d
     }
     return best
   }
@@ -711,31 +791,35 @@ export class Kit {
       r = this.c.road
     e.x += e.q * Math.sin(e.a) * dt
     e.z -= e.q * Math.cos(e.a) * dt
-    this.cpu.locate(e)
-    let q = e.side < 0 ? -1 : 1,
-      over = Math.abs(e.side) - (r.limit(e.s, q) - 0.3)
-    if (over <= 0 && r.fork && e.side > 6) {
-      const g = r.gate(e.s)
-      if (g && e.side > g[0] && e.side < g[1]) over = e.side - g[0]
-    } // the island of a fork
-    if (over > 0) {
-      const back = Math.cos(e.a - e.road) < 0,
-        line = back ? e.road + PI : e.road,
-        off = angle(e.a - line)
-      if (off * q * (back ? -1 : 1) > 0) {
-        e.phase++
-        this.say('bounce', undefined, e.phase > R.bounce ? 0.4 : 1, e.owner)
-        if (e.phase > R.bounce) {
-          this.drop(e)
-          return
+    if (this.R) {
+      if (!this.trail(e)) return
+    } else {
+      this.cpu.locate(e)
+      let q = e.side < 0 ? -1 : 1,
+        over = Math.abs(e.side) - (r.limit(e.s, q) - 0.3)
+      if (over <= 0 && r.fork && e.side > 6) {
+        const g = r.gate(e.s)
+        if (g && e.side > g[0] && e.side < g[1]) over = e.side - g[0]
+      } // the island of a fork
+      if (over > 0) {
+        const back = Math.cos(e.a - e.road) < 0,
+          line = back ? e.road + PI : e.road,
+          off = angle(e.a - line)
+        if (off * q * (back ? -1 : 1) > 0) {
+          e.phase++
+          this.say('bounce', undefined, e.phase > R.bounce ? 0.4 : 1, e.owner)
+          if (e.phase > R.bounce) {
+            this.drop(e)
+            return
+          }
+          e.a = line - off * R.keep
         }
-        e.a = line - off * R.keep
+        e.x -= q * over * Math.cos(e.road)
+        e.z -= q * over * Math.sin(e.road)
+        e.side -= q * over
       }
-      e.x -= q * over * Math.cos(e.road)
-      e.z -= q * over * Math.sin(e.road)
-      e.side -= q * over
+      e.y = this.cpu.height(e)
     }
-    e.y = this.cpu.height(e)
     for (const j of this.c.jumps) {
       const d = near(e.s - j.s, this.len)
       if (d > -7 && d <= 0 && Math.abs(e.side - j.x) < 4.18) e.y += (7 + d) * 0.15
@@ -747,12 +831,13 @@ export class Kit {
       const k = K[i]
       if ((i === e.owner && e.age < 0.7) || k.leap) continue
       const d = near(k.s - e.s, this.len) * way,
-        x = Math.abs(k.side - e.side)
+        x = Math.abs(this.off(k, e))
       if (d > 0 && d < best && x < 3.2) {
         best = d
         e.target = i
       }
-      if (Math.abs(d) > 1.9 || x > R.half || k.y - e.y > R.high || !this.open(k)) continue
+      if (Math.abs(d) > 1.9 || x > R.half || k.y - e.y > R.high || !this.level(k, e) || !this.open(k))
+        continue
       if (k.field > 0 && this.race.time - this.notes[i].raised <= RULES.field.parry) {
         // Straight back to where it came from, at the one who fired it
         const o = K[e.owner]
@@ -771,6 +856,66 @@ export class Kit {
       return
     }
   }
+  // Where the road forks it stays on its road, with one exception: if the kart it is meant for has turned off, and the fork still lies ahead, it goes after him
+  find(e) {
+    const t = this.R.follow(e)
+    e.s = t.s
+    e.side = t.side
+    e.road = t.a
+    e.way = t.lane
+    e.node = this.node(e.s)
+  }
+  trail(e) {
+    const S = RULES.slug,
+      R = this.R,
+      was = laneOf(e.side),
+      y = e.y
+    const to = e.aim >= 0 && !was ? laneOf(this.karts[e.aim].side) : 0
+    if (to) {
+      const r = R.list[to - 1]
+      if (r.d.enter === 'lane')
+        for (let i = 0; i < r.mouths.length; i++) {
+          const m = r.mouths[i],
+            s = e.s - this.len * Math.round((e.s - r.mid) / this.len)
+          if (m.end !== 'in' || s < m.s0 - 4 || s > m.s1 + 8) continue
+          const p = r.point(
+            clamp(r.metre(e.s) + 16, 2, r.long),
+            0,
+            (this.o.spot ??= { x: 0, y: 0, z: 0, a: 0 })
+          )
+          e.a = Math.atan2(this.dx(p.x - e.x), e.z - p.z)
+          e.way = to
+        }
+    }
+    this.find(e)
+    const now = laneOf(e.side),
+      w = now ? R.strip(e.side).touch(e.x, e.z, 0, 0.3) : this.c.road.touch(e.s, e.side, 0, 0.3)
+    if (w && w.over) {
+      const q = Math.sign(w.over),
+        over = Math.abs(w.over),
+        back = Math.cos(e.a - e.road) < 0,
+        line = (back ? e.road + PI : e.road) + (w.turn || 0) * (back ? -1 : 1),
+        off = angle(e.a - line)
+      if (off * q * (back ? -1 : 1) > 0) {
+        e.phase++
+        this.say('bounce', undefined, e.phase > S.bounce ? 0.4 : 1, e.owner)
+        if (e.phase > S.bounce) {
+          this.drop(e)
+          return false
+        }
+        e.a = line - off * S.keep
+      }
+      e.x -= q * over * Math.cos(e.road)
+      e.z -= q * over * Math.sin(e.road)
+      e.side -= q * over
+    }
+    e.y = this.cpu.height(e)
+    if ((was || now) && Math.abs(e.y - y) > 1.6) {
+      this.drop(e)
+      return false
+    } // over an edge, or into a gap
+    return true
+  }
   // It never throws the one who dropped it, but he can ride it like anybody else
   vent(e) {
     const R = RULES.vent,
@@ -783,7 +928,8 @@ export class Kit {
       if (
         near(e.s - k.s, this.len) > 0 ||
         near(e.s - q.s0, this.len) <= 0 ||
-        Math.abs(k.side - e.side) > R.half ||
+        Math.abs(this.off(k, e)) > R.half ||
+        !this.level(k, e) ||
         k.leap
       )
         continue
@@ -825,7 +971,8 @@ export class Kit {
         (q.slid > R.cut && e.age > 0.3) ||
         !this.able(o) ||
         e.q > R.far + 15 ||
-        Math.abs(angle(this.heading(o.s) - this.heading(k.s))) > 1.1
+        (this.R && !this.linked(k, o)) ||
+        Math.abs(angle(this.headed(o) - this.headed(k))) > 1.1
       ) {
         q.slid = 0
         this.release(i)
@@ -859,7 +1006,12 @@ export class Kit {
         dx = this.dx(e.x - k.x),
         dz = e.z - k.z,
         d = Math.hypot(dx, dz)
-      if (d > R.r || k.air > 2.5 || !this.able(k)) {
+      if (
+        d > R.r ||
+        k.air > 2.5 ||
+        !this.able(k) ||
+        (this.R && (!this.level(k, e) || Math.abs(this.off(k, e)) > R.r + 3))
+      ) {
         if (q.well === n) {
           // out again: was that close, fast and clean?
           q.well = -1
@@ -897,9 +1049,8 @@ export class Kit {
   // The ring runs ahead of its kart, where that kart will be when the lightning comes if it does nothing
   follow(e) {
     const k = this.karts[e.target],
-      s = k.s + k.speed * RULES.storm.lock,
-      h = this.c.road.half(s) + 1
-    this.lay(e, s, clamp(k.side, -h, h))
+      s = this.along(k, k.speed * RULES.storm.lock)
+    this.lay(e, s, this.within(k.side, s, -1))
   }
   ring(e) {
     const R = RULES.storm,
@@ -917,7 +1068,7 @@ export class Kit {
       for (let i = 0; i < this.karts.length; i++) {
         const o = this.karts[i],
           d = Math.hypot(this.dx(o.x - e.x), o.z - e.z)
-        if (d < R.r + 0.4) this.hit(i, 7, e.owner)
+        if (d < R.r + 0.4 && this.level(o, e)) this.hit(i, 7, e.owner)
         else if (i === e.target && d < R.near && this.open(o)) {
           this.by = e.owner
           this.say('dodge', 'Near miss', 1, i)
@@ -957,6 +1108,10 @@ export class Kit {
         const ds = near(e.s - c.s, L)
         let side = e.side,
           half = 0
+        if (this.R) {
+          side = c.side - this.off(c, e)
+          if (Math.abs(side - c.side) > 1e4 || !this.level(c, e)) continue
+        } // on another road: none of his business
         if (e.type === 1) {
           if (e.owner === i && e.age < 0.7) continue
           const off = e.a - e.road,

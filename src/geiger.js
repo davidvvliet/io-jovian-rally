@@ -2,6 +2,7 @@
 //   crackle(tools)                 its sounds, for the bank
 //   const g=new Geiger(rush)
 //   g.update(t,p,race,go)          every picture. Reads p.dose 0..1 (what comes in here and now), p.red 0..1 (1: it shorts out), p.fried (seconds left), race.wave {in: seconds, k: strength}
+// Under a roof (p.roof 0..1) the alarm falls silent, and while the red runs into the gold (p.lee 0..1) one hears that and nothing else
 //   g.fx(name,strength,kart)       'fry' the kart shorts out, 'boot' it comes back
 // Its dice are its own. The race does not know that somebody is counting
 const PI = Math.PI,
@@ -59,6 +60,33 @@ export function crackle({ once, loop, dull, band, noise, crack, embers, SR }) {
         for (let h = 1; h < 9; h++) y += sin(TAU * 110 * h * t + h * h) / h ** 0.8
         const g = 0.5 + 0.5 * sin(TAU * 10 * t)
         return tanh(0.75 * y * (0.55 + 0.45 * g * g) + 0.6 * b(noise(), 1700) * g ** 4)
+      }
+    },
+    0,
+    1
+  )
+  // Shelter: what was too much runs back into the bar, thick and warm. A3, all in whole hertz
+  loop(
+    'gPour',
+    2,
+    () => {
+      const a = dull(0.022),
+        b = band(2.2)
+      return (t) => {
+        const m = 1 + 0.13 * sin(TAU * 1.5 * t) + 0.09 * sin(TAU * 3.5 * t + 1),
+          q = 0.6 + 0.4 * sin(TAU * 2 * t + 2)
+        return tanh(
+          0.62 *
+            m *
+            (0.4 * sin(TAU * 110 * t) +
+              0.7 * sin(TAU * 220 * t) +
+              0.62 * q * sin(TAU * 330 * t + 0.4) +
+              0.52 * sin(TAU * 441 * t + 1) +
+              0.4 * q * sin(TAU * 660 * t) +
+              0.2 * sin(TAU * 881 * t + 2)) +
+            1.5 * a(noise()) +
+            0.16 * b(noise(), 380) * m
+        )
       }
     },
     0,
@@ -196,6 +224,8 @@ export class Geiger {
     this.told = 0
     this.near = 9
     this.dark = 0
+    this.roof = 0
+    this.lee = 0
   }
   dice() {
     return (this.seed = (Math.imul(this.seed || 31337, 1664525) + 1013904223) >>> 0) / 4294967296
@@ -253,11 +283,26 @@ export class Geiger {
         this.next += max(0.012, -Math.log(1 - this.dice() * 0.999) / often)
       }
     }
+    const lee = go && !(p.fried > 0) ? clamp(p.lee || 0) : 0,
+      open = 1 - (this.roof += (clamp(p.roof || 0) - this.roof) * 0.16)
+    this.lee += (lee - this.lee) * (lee > this.lee ? 0.3 : 0.07)
+    // Mostly he burns while it runs, and then it only runs as fast as he makes room. It sinks as it empties, and comes to rest on the lowest note of the bar
+    r.set(
+      'pour',
+      'gPour',
+      t,
+      this.lee > 0.015 ? 0.34 * Math.sqrt(this.lee) : 0,
+      this.lee > 0.015 ? 2 ** ((r.scale()[0] - 12 - 57 + 7 * red) / 12) : 1,
+      undefined,
+      0.06,
+      r.hits,
+      2
+    )
     r.set(
       'rattle',
       'gRattle',
       t,
-      red > 0 ? 0.17 + 0.22 * red : 0,
+      red > 0 ? (0.17 + 0.22 * red) * open : 0,
       0.85 + 0.55 * red,
       undefined,
       0.05,
@@ -268,7 +313,7 @@ export class Geiger {
       'hum',
       'gHum',
       t,
-      red > 0 ? 0.05 + 0.17 * red * red : 0,
+      red > 0 ? (0.05 + 0.17 * red * red) * open : 0,
       0.75 * 2 ** (red * 1.25),
       undefined,
       0.05,

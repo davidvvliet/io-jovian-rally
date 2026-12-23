@@ -9,7 +9,23 @@ const PI = Math.PI,
   TAU = 2 * PI,
   { sin, cos, exp, abs, min, max, tanh, round, floor } = Math,
   clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x)
-export function strings({ once, loop, dull, low, band, noise, crack, embers, bell, put, add, samples, SR }) {
+export function strings({
+  once,
+  loop,
+  dull,
+  low,
+  band,
+  noise,
+  crack,
+  embers,
+  bell,
+  put,
+  add,
+  early,
+  lot,
+  samples,
+  SR,
+}) {
   const saw = (p, d) => {
     p -= floor(p)
     let y = 2 * p - 1
@@ -127,11 +143,13 @@ export function strings({ once, loop, dull, low, band, noise, crack, embers, bel
   // Two bars of a drummer each, as one would have cut them off an old record: kick and snare from above, the ghost notes, the hats, the room, all squeezed through one hot channel. Sixteen steps of a tenth of a second
   const kit = {},
     m = (k, len, f) =>
-      add(() => {
-        const n = round(len * SR),
-          d = (kit[k] = new Float32Array(n))
-        for (let i = 0; i < n; i++) d[i] = f(i / SR)
-      }),
+      early(() =>
+        add(() => {
+          const n = round(len * SR),
+            d = (kit[k] = new Float32Array(n))
+          for (let i = 0; i < n; i++) d[i] = f(i / SR)
+        })
+      ),
     h = hat(),
     o = hat(),
     s = snare(),
@@ -165,58 +183,60 @@ export function strings({ once, loop, dull, low, band, noise, crack, embers, bel
     0.12,
     (t) => 2.6 * z(noise(), 1750) * (exp(-95 * t) + (t > 0.011 ? 0.9 * exp(-70 * (t - 0.011)) : 0))
   )
-  const loopOf = (name, swing, bars, S = 0.1, hot = 1) => {
-    const n = round(S * 16 * bars.length * SR),
-      x = new Float32Array(n)
-    bars.forEach((bar, b) => {
-      for (const k in bar)
-        add(() => {
-          const row = bar[k].replaceAll(' ', '')
-          for (let i = 0; i < 16; i++) {
-            const v = row[i] === '.' ? 0 : row[i] === 'x' ? 1 : +row[i] / 10
-            if (!v) continue
-            const smp = kit[k === 'g' ? 's' : k],
-              at = round((b * 16 + i + (i % 2 ? swing : 0) + 0.05 * noise() + 0.05) * S * SR),
-              rate = 1 + 0.03 * noise()
-            for (let j = 0; j * rate < smp.length - 1; j++)
-              x[(at + j) % n] +=
-                v *
-                smp[floor(j * rate)] *
-                ({ h: 0.36, r: 0.3, g: 0.8, o: 0.34, c: 0.42, w: 0.5, p: 0.62, i: 0.4 }[k] ?? 0.9)
-          }
-        })
-    })
-    for (const side of [0, 1]) {
-      const D = (side ? [1153, 1777, 2339] : [1259, 1621, 2543]).map((d) => new Float32Array(d)),
-        I = [0, 0, 0],
-        y = new Float32Array(n)
-      let e = 0,
-        dc = 0
-      for (const keep of [0, 1])
-        for (let a = 0; a < n; a += 16384)
+  const loopOf = (name, swing, bars, S = 0.1, hot = 1) =>
+    lot(name, () => {
+      const sides = []
+      const n = round(S * 16 * bars.length * SR),
+        x = new Float32Array(n)
+      bars.forEach((bar, b) => {
+        for (const k in bar)
           add(() => {
-            for (let i = a; i < min(n, a + 16384); i++) {
-              let w = 0
-              for (let q = 0; q < 3; q++) {
-                const o = D[q][I[q]]
-                w += o
-                D[q][I[q]] = x[i] * 0.5 + o * 0.52
-                I[q] = (I[q] + 1) % D[q].length
-              }
-              let v = x[i] + 0.3 * w
-              dc += (v - dc) * 0.028
-              v -= dc
-              e = max(abs(v), e * 0.99975)
-              v = hot ? tanh((1.9 * v) / (0.35 + 0.8 * e)) : tanh(1.25 * v)
-              if (keep) y[i] = v * 0.62
+            const row = bar[k].replaceAll(' ', '')
+            for (let i = 0; i < 16; i++) {
+              const v = row[i] === '.' ? 0 : row[i] === 'x' ? 1 : +row[i] / 10
+              if (!v) continue
+              const smp = kit[k === 'g' ? 's' : k],
+                at = round((b * 16 + i + (i % 2 ? swing : 0) + 0.05 * noise() + 0.05) * S * SR),
+                rate = 1 + 0.03 * noise()
+              for (let j = 0; j * rate < smp.length - 1; j++)
+                x[(at + j) % n] +=
+                  v *
+                  smp[floor(j * rate)] *
+                  ({ h: 0.36, r: 0.3, g: 0.8, o: 0.34, c: 0.42, w: 0.5, p: 0.62, i: 0.4 }[k] ?? 0.9)
             }
           })
-      add(() => {
-        ;(kit[name] ??= []).push(y)
-        if (side) put(name, kit[name])
       })
-    }
-  }
+      for (const side of [0, 1]) {
+        const D = (side ? [1153, 1777, 2339] : [1259, 1621, 2543]).map((d) => new Float32Array(d)),
+          I = [0, 0, 0],
+          y = new Float32Array(n)
+        let e = 0,
+          dc = 0
+        for (const keep of [0, 1])
+          for (let a = 0; a < n; a += 16384)
+            add(() => {
+              for (let i = a; i < min(n, a + 16384); i++) {
+                let w = 0
+                for (let q = 0; q < 3; q++) {
+                  const o = D[q][I[q]]
+                  w += o
+                  D[q][I[q]] = x[i] * 0.5 + o * 0.52
+                  I[q] = (I[q] + 1) % D[q].length
+                }
+                let v = x[i] + 0.3 * w
+                dc += (v - dc) * 0.028
+                v -= dc
+                e = max(abs(v), e * 0.99975)
+                v = hot ? tanh((1.9 * v) / (0.35 + 0.8 * e)) : tanh(1.25 * v)
+                if (keep) y[i] = v * 0.62
+              }
+            })
+        add(() => {
+          sides.push(y)
+          if (side) put(name, sides)
+        })
+      }
+    })
   loopOf('bRock', 0, [
     {
       k: 'x... ..5. x.x. ....',
@@ -715,6 +735,10 @@ export class Band {
     this.rise = 0
     this.sky = 0
     this.wet = 0
+    if (this.aloft) {
+      this.aloft = 0
+      this.r.thin.frequency.setTargetAtTime(12, this.r.ctx.currentTime, 0.05)
+    }
   }
   // One note or one drum. len: how long it is held; after that it fades within tail
   note(
@@ -835,7 +859,7 @@ export class Band {
     }
     // Under water one hears it through the water
     const wet = p.wet ? 1 : 0
-    if (wet !== this.wet) {
+    if (wet !== this.wet && !r.hull.land) {
       this.wet = wet
       r.open = wet ? 3200 : 20000
       r.lid.frequency.setTargetAtTime(r.open, t, wet ? 0.06 : 0.25)

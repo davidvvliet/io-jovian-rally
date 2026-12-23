@@ -298,13 +298,18 @@ export class Slot {
           close = (l.q || 0) - Math.max(0, p.speed),
           t = d / close
         if (l.age < 0.1) l.far = 0
-        l.far = t < 0.6 && d >= 1 && crossing(l, r) > 4 ? (l.far || 0) + gone : 0
+        if (r.kit.R && !r.kit.reaches(l, p)) {
+          l.miss = true
+          continue
+        } // on another road
+        l.far =
+          t < 0.6 && d >= 1 && !(l.side > 500 || p.side > 500) && crossing(l, r) > 4 ? (l.far || 0) + gone : 0
         l.miss = d < 1 || l.far > 0.15 // it will pass by: no badge, and no sound either
         if (l.miss || close < 3 || t > 3.2 || t > best) continue
         best = t
         kind = 1
         sure = l.target === 0
-        side = l.side - p.side // across the road: far behind in a bend a slug lies on the inside whatever lane it is in
+        side = r.kit.aside(l, p) // across the road: far behind in a bend a slug lies on the inside whatever lane it is in
       } else if (l.type === 7 && l.target === 0 && l.phase < 2 && best > 0.9) {
         best = 0.9
         kind = 7

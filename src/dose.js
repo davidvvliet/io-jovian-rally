@@ -8,9 +8,10 @@
 //   course.tide.shelter(s,side,t)                      shade that moves, 0..1
 //   course.shield(s,side,t)                            whatever else it needs: share that gets through, 0..1, 0 under water
 import { clamp } from './mesh.js'
+import { CLOCK, X } from './tide.js'
 // base: everywhere, all the time.   wave: first, every, s of the race. rise, stay, fall in s
 export const BELT = {
-  0: { base: 0.25, first: 14.5, every: 23, stay: 3, rise: 0.6, fall: 1.6, wave: 1 }, // Io: 5.5 s after each high tide the volcanoes' plasma arrives
+  0: { base: 0.25, first: CLOCK.start + X.wave, every: CLOCK.period, stay: 3, rise: 0.6, fall: 1.6, wave: 1 }, // Io: 5.5 s after each high tide the volcanoes' plasma arrives
   1: { base: 0.32 }, // Europa: hot on the ice, nothing in the ocean
   2: {
     base: 0,
@@ -49,6 +50,7 @@ export function front(c, t, out) {
 }
 const W = { in: 0, k: 0 }
 export function shade(c, s, side, t) {
+  if (side > 500) return c.road.routes.shade(s, side)
   const L = c.len
   s -= L * Math.floor(s / L)
   let k = c.tide?.shelter ? c.tide.shelter(s, side, t) : 0

@@ -164,6 +164,7 @@ export class Motion {
   }
   reset() {
     this.drum = { v: 0, w: 0 }
+    this.pour = this.head = this.under = 0
     this.fuel = this.glow = this.hot = this.burn = this.age = this.board = this.since = this.had = 0
     this.tank = false
     this.omen = { v: 0, at: 0, k: 0, t: 0 }
@@ -327,7 +328,8 @@ export class Motion {
     if (kart || !this.on) return
     const p = this.race.player
     if (name === 'lap') this.jolt(0, 0.5)
-    if (name === 'crash') this.jolt((p.side < 0 ? 1 : -1) * 0.8 * strength, 0.7 * strength)
+    if (name === 'crash')
+      this.jolt((p.side > 500 ? -(p.wallSide || 1) : p.side < 0 ? 1 : -1) * 0.8 * strength, 0.7 * strength)
     if (name === 'fry') this.jolt(0.5, 1.1)
     if (name === 'boot') this.jolt(0, 0.8)
     if (name === 'land') this.jolt(0, 0.4 + 0.2 * min(2, strength))
@@ -585,6 +587,7 @@ export class Motion {
     m.pop()
   }
   // ---- Speed, and the one bar below it: full of light up to where it is filled, a notch where it can be used, and past full the red
+  // Under a roof the red runs out over the seam and is gold by the time it gets there
   dial(m, dt) {
     const r = this.race,
       p = r.player,
@@ -606,6 +609,12 @@ export class Motion {
     this.glow = max(0, min(1, this.glow + (this.fuel - was) * 14) - dt * 2.6)
     this.hot += (red - this.hot) * min(1, dt * 18)
     this.burn += ((p.boost > 0 ? 1 : 0) - this.burn) * min(1, dt * (p.boost > 0 ? 22 : 7))
+    const lee = p.lee || 0,
+      roof = p.roof > 0 ? 1 : 0
+    this.pour = max(0, this.pour + (lee - this.pour) * min(1, dt * (lee > this.pour ? 26 : 8)))
+    if (this.pour < 0.02) this.pour = this.head = 0
+    else this.head = calm ? 1 : min(1, this.head + dt * 9)
+    this.under += (roof - this.under) * min(1, dt * 9)
     const slide = calm ? 0 : this.age < 0.42 ? 1 : ring(this.age - 0.42, 15, 10),
       b = this.burn,
       W = L - zone - (zone ? 0.7 : 0),
@@ -626,6 +635,29 @@ export class Motion {
     if (b > 0.02) m.flash({ x: -10, y: 4.6, z: -4, w: 48, h: 22, tint: [1, 0.3, 0.03], alpha: 0.24 * b })
     m.slab({ x: -L / 2 - 1.1, y: 1.7, z: -1, w: L + 1.7, h: 4, tint: INK, slant: LEAN })
     m.lamp({ x: left + W / 2, y: 1.7, z: 0.2, w: W, h: H, tint: AMBER, lit: 0 })
+    const amber = ready ? [1.05, 0.68, 0.12] : [0.62, 0.3, 0.04],
+      light = 1 + 0.35 * this.glow + (lit && !calm ? 0.12 * sin(this.age * 41) : 0),
+      end = left + fill,
+      seam = -0.8 - zone,
+      run = zone ? min(1, this.pour * 6) : 0,
+      over = max(9, seam - end) * this.head,
+      flow = calm ? 0 : (this.age * 13) % 512
+    if (run && end < seam) {
+      const w = (seam - end + 0.5) * (end < seam - 1.2 ? this.head : 1)
+      m.lamp({
+        x: seam - w / 2,
+        y: 1.7 - H * 0.17,
+        z: 0.4,
+        w,
+        h: H * 0.66,
+        tint: amber,
+        lit: light * run,
+        from: seam - over,
+        over,
+        red: run,
+        flow,
+      })
+    }
     if (fill > 0.3)
       m.lamp({
         x: left + fill / 2,
@@ -633,8 +665,12 @@ export class Motion {
         z: 0.5,
         w: fill,
         h: H,
-        tint: ready ? [1.05, 0.68, 0.12] : [0.62, 0.3, 0.04],
-        lit: 1 + 0.35 * this.glow + (lit && !calm ? 0.12 * sin(this.age * 41) : 0),
+        tint: amber,
+        lit: light,
+        from: seam - over,
+        over,
+        red: run,
+        flow,
       })
     if (this.glow > 0.03 || lit)
       m.flash({
@@ -670,7 +706,9 @@ export class Motion {
           w,
           h: H + 0.5,
           tint: [1.5, 0.05, 0.004],
-          lit: 1 + (calm ? 0 : 0.35 * sin(this.age * (18 + 30 * this.hot))),
+          lit:
+            (1 + (calm ? 0 : 0.35 * (1 - this.under) * sin(this.age * (18 + 30 * this.hot)))) *
+            (1 - 0.5 * this.under * (1 - run)),
         })
         m.flash({
           x: -1.1 - zone / 2,
@@ -679,7 +717,7 @@ export class Motion {
           w: zone * 4,
           h: 14,
           tint: [1, 0.06, 0.01],
-          alpha: 0.5 * this.hot,
+          alpha: 0.5 * this.hot * (1 - 0.6 * this.under),
         })
       }
     }

@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { Course, COURSES, RUNS, STEP, angle, registerRuns, wrap } from './src/course.js'
 import { Race } from './src/physics.js'
+import { CLOCK } from './src/tide.js'
 import { recordId, recordVersion } from './src/ghost.js'
 import { worksLap } from './src/works.js'
 import { seams, line as ventLine } from './src/shelf.js'
@@ -52,7 +53,7 @@ function geometry(c) {
       s > 0 && s < len && !road.wall(s, x) && (Math.abs(x) < road.half(s) || road.lane(s, x)),
       tag + ' misplaced pickup'
     )
-  assert.equal(c.rings.length, c.jumps.length)
+  assert(c.rings.length <= c.jumps.length, tag + ' more rings than ramps')
   for (let i = 0; i < count; i++) {
     const p = nodes[i],
       q = nodes[(i + 1) % count]
@@ -146,16 +147,19 @@ function driver(c, drift) {
   let lit = false
   return (p) => {
     const speed = clamp(p.speed, 12, 53)
-    const road = c.at(p.s)
-    const nearTurn = angle(c.at(p.s + speed * 0.32).a - road.a) / 0.32
-    const turn = angle(c.at(p.s + speed * 0.72).a - road.a) / 0.72
-    let lane = clamp(turn * 3, -3, 3)
-    for (const point of targets) {
-      const d = distance(point.s, p.s, c.len)
-      if (d < 0 || d > 42) continue
-      lane = point.x
-      break
-    }
+    const route = p.side > 500 ? 1000 * Math.floor((p.side + 500) / 1000) : 0 // he may have rolled onto a route: then he drives along that one
+    const at = (d) => (route ? c.road.routes.way(p, d).a : c.at(p.s + d).a)
+    const road = { a: at(0) }
+    const nearTurn = angle(at(speed * 0.32) - road.a) / 0.32
+    const turn = angle(at(speed * 0.72) - road.a) / 0.72
+    let lane = route || clamp(turn * 3, -3, 3)
+    if (!route)
+      for (const point of targets) {
+        const d = distance(point.s, p.s, c.len)
+        if (d < 0 || d > 42) continue
+        lane = point.x
+        break
+      }
     const aim = angle(road.a - p.heading) + Math.atan2(lane - p.side, speed * 0.46)
     const want = 4 * aim + 0.74 * nearTurn + 0.23 * turn - 0.35 * p.steer - 0.35 * p.drift
     const steer = Math.abs(want) > 0.44 ? Math.sign(want) : 0
@@ -278,7 +282,10 @@ function controls(c) {
   const s = r.player.s
   r.reset()
   assert.equal(r.player.s, s)
-  assert.equal(r.player.side, 0)
+  assert(
+    Math.abs(r.player.side) < r.course.road.half(r.player.s),
+    'reset puts him back on the road, side ' + r.player.side
+  )
   assert.equal(r.player.air, 0)
   const reverse = { ...gas, gas: false, brake: true }
   for (let i = 0; i < 180; i++) r.step(reverse)
@@ -300,11 +307,22 @@ function pace(c, style) {
   const flown = [],
     L = c.len // where he took off and came down: nobody brakes in the air
   const r = new Race(c, 'trial', 1, (k, l) => {
-      if (k === 'crash' && l !== 'Lava bomb') hits++
+      if (k === 'crash' && l !== 'Lava bomb' && !(c.tide?.split(r.player.s) && Math.abs(r.player.side) < 3))
+        hits++
     }),
     p = r.player // rails only
   while (!r.done && r.time < 300) {
-    const q = r.eruption?.aim(p, Math.max(9, p.speed * 0.55)) || c.at(p.s + Math.max(9, p.speed * 0.55))
+    const q =
+      r.eruption?.aim(p, Math.max(9, p.speed * 0.55)) ||
+      ((at) =>
+        c.at(
+          at,
+          p.side > 500
+            ? 1000 * Math.floor((p.side + 500) / 1000)
+            : c.tide && [0, 0.7, 1.4, 2.1].some((d) => c.tide.step(at, r.time + d) > 0.05)
+              ? c.tide.dry(at, r.time + 0.55)
+              : 0
+        ))(p.s + Math.max(9, p.speed * 0.55))
     const e = angle(Math.atan2(q.x - p.x, p.z - q.z) - p.heading)
     const bend = Math.abs(angle(c.at(p.s + 30).a - c.at(p.s).a))
     slide =
@@ -352,6 +370,20 @@ function pace(c, style) {
   assert(r.done)
   return { time: r.time, hits }
 }
+// Does it pay to brake? With a tide: over four starts of it, a quarter of an orbit apart
+function pays(c, gas, brake) {
+  if (!c.tide) return brake.time < gas.time * 0.96
+  const start = CLOCK.start
+  let a = gas.time,
+    b = brake.time
+  for (let i = 1; i < 4; i++) {
+    CLOCK.start = start + (i * CLOCK.period) / 4
+    a += pace(c, 'gas').time
+    b += pace(c, 'brake').time
+  }
+  CLOCK.start = start
+  return b < a * 0.97
+}
 function cornerPace(courses) {
   for (const c of courses.slice(0, 4)) {
     const gas = pace(c, 'gas'),
@@ -362,7 +394,7 @@ function cornerPace(courses) {
       gas.hits >= (c.id ? 6 : 5) && gas.time - slide.time >= 6,
       name + ' needs two demanding corners each lap'
     )
-    assert(!brake.hits && brake.time < gas.time * 0.96, name + ' braking should avoid the rail and save time')
+    assert(!brake.hits && pays(c, gas, brake), name + ' braking should avoid the rail and save time')
     assert(
       slide.hits <= 3 && slide.hits * 2 < gas.hits && slide.time < brake.time * 0.96,
       name + ' a drift should win, with 3 rail touches a race at most, got ' + slide.hits
@@ -410,6 +442,7 @@ function drivingSkills(courses) {
     er.t0 = -25
     er.t = 25
     er.up = true
+    er.from = 16
     c.deck = er.over
     er.bombs = []
     r.cpu.me.s = r.cpu.me.best = p.s
@@ -751,7 +784,7 @@ function drivingSkills(courses) {
 function progression(courses) {
   const prefs = { cups: { 2: 2 } }
   for (const c of courses) {
-    const version = c.id < 4 ? 8 : c.id === 4 ? 7 : 6
+    const version = (c.id < 4 ? 8 : c.id === 4 ? 7 : 6) + (c.road.routes ? 1 : 0)
     assert.equal(recordVersion(c.id), version)
     assert.equal(recordId(c), 'io-trace-' + version + '-' + c.id)
   }

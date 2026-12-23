@@ -139,9 +139,10 @@ export class Wind {
       fz = -cos(y),
       x = cam.position.x + 17 * fx,
       z = cam.position.z + 17 * fz
-    const g = c.ground(x, z) + 0.32,
-      a = c.ground(x + 12 * fx, z + 12 * fz) + 0.32,
-      b = c.ground(x - 12 * fx, z - 12 * fz) + 0.32,
+    const lane = p.side || 0,
+      g = c.floor(lane, x, z) + 0.32,
+      a = c.floor(lane, x + 12 * fx, z + 12 * fz) + 0.32,
+      b = c.floor(lane, x - 12 * fx, z - 12 * fz) + 0.32,
       k = (a - b) / 24
     u.mid.value.set(x, 0, z)
     u.plane.value.set((g * 2 + a + b) / 4, k * fx, k * fz)

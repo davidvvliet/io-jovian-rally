@@ -116,7 +116,7 @@ let spare
 export function warm(gl, scene, cam, tick) {
   if (tick.build) {
     tick.busy = () => {
-      if (!tick.build(9, gl)) warm(gl, scene, cam, tick)
+      if (!tick.build(20, gl)) warm(gl, scene, cam, tick)
       return true
     }
     return
@@ -154,7 +154,8 @@ export function warm(gl, scene, cam, tick) {
       }
       const s = (spare[tick.set] = new T.Scene())
       makeKart(s, 0)
-      new Effects(s)
+      const fx = new Effects(s)
+      if (tick.set === 'town') fx.town()
       tick.lens(s)
       programs(s)
       list = []

@@ -2,7 +2,7 @@
 //   const m=new Metal(gl)                      gl: a WebGL2 context. m.cut(ms) a few letters at a time until it returns true, then m.ready
 //   m.begin(w,h,rem,sky) … m.end()             size in pixels, pixels per rem, colours to mirror {top,high,horizon,low,floor}
 //   m.text('FINAL LAP',{x,y,z,size,...})       size = height of the capitals in rem, origin in the middle of the picture, y up. Returns its width
-//   m.slab({x,y,w,h,...})  a plate             m.lamp({x,y,w,h,lit})  a lit cell             m.flash({x,y,w,h,bar})  light
+//   m.slab({x,y,w,h,...})  a plate             m.lamp({x,y,w,h,lit})  a lit cell. from, over, red 0..1, flow: from there on to the right it turns red within so many rem, and runs to the left             m.flash({x,y,w,h,bar})  light
 //   m.push({x,y,z,rx,ry,rz,s,alpha}) … m.pop() everything between hangs on one plate
 // Common options: rx ry rz (radians), sx sy (stretch), slant, tint [r,g,b], ink (width of the dark edge), depth, bevel, glint -1..2, alpha, heat 0..1, anchor 0..1.
 // letter(i,n,l) fills l.x y z rx ry rz s alpha for letter i of n
@@ -103,7 +103,9 @@ void main(){
     n=normalize(R*normalize(n));vec3 r=reflect(vec3((l+vec2(0.))*0.004,-1.),n);
     float rough=vl.x<.5?.02:.22;vec3 m=sky(r,rough);
     if(vl.x<.5){c=m*mix(vt.rgb,vec3(1.),.18*smoothstep(1.,1.8,dot(m,vec3(.33))));c+=vt.rgb*.05;vec3 two=vt.rgb*mix(mix(.50,.80,clamp((v01+.5)*2.,0.,1.)),mix(1.02,1.38,clamp(v01*2.,0.,1.)),smoothstep(-.05,.05,v01))*mix(1.-.42*g.y,1.,flat_);c=mix(two*(wall>.5?.35:1.),c,vt.a);c*=1.-.62*wall*(hit/D);}
-    else if(vl.x>3.5){float g_=vm.w,mid_=exp(-pow(v01*2.4,2.));c=mix(vec3(.015,.02,.035)+m*.10,vt.rgb*(.45+1.1*mid_)*g_+m*vt.rgb*.12,g_);if(flat_<.5)c=mix(m*.22,vt.rgb*.8,g_*.7);if(wall>.5)c*=.4;}
+    else if(vl.x>3.5){float g_=vm.w,mid_=exp(-pow(v01*2.4,2.));vec3 hue=vt.rgb;
+      if(vu.z>0.){float n=noise(vec2(at.x*.42+vu.w,at.y*1.3))*.65+noise(vec2(at.x*1.1+vu.w*2.1,at.y*2.6+7.))*.35,k=smoothstep(.05,.8,(at.x-vu.x)/vu.y+.45*(n-.5))*vu.z;hue=mix(hue,vec3(1.5,.05,.004),k)*(1.+vu.z*(1.3*n-.55));}
+      c=mix(vec3(.015,.02,.035)+m*.10,hue*(.45+1.1*mid_)*g_+m*hue*.12,g_);if(flat_<.5)c=mix(m*.22,hue*.8,g_*.7);if(wall>.5)c*=.4;}
     else{float br=noise(vec2(at.x*.35,at.y*26.))*.5+noise(vec2(at.x*.9,at.y*70.))*.5;c=mix(vt.rgb,m*vt.rgb*1.3+m*.03,.45)*(.80+.34*br);c*=mix(1.,.70+.30*step(.5,fract(gl_FragCoord.y/line)),flat_);
       c*=mix(1.,.72+.5*(v01+.5),flat_);c=mix(m*vec3(.85,.9,1.),c,flat_);if(wall>.5)c=m*.22;}
     float sweep=exp(-pow((at.x-mid.x)/max(vl.x<.5?vl.y*.7:vb.z*.09,.01)-(vm.y-.5)*(vl.x<.5?5.:11.)+v01*1.1,2.)*5.);c+=sweep*vec3(1.1,1.12,1.2)*(vl.x<.5?.9:.28);
@@ -514,6 +516,12 @@ export class Metal {
     box[2] = w + 2 * m
     box[3] = h + 2 * m
     uv.fill(0)
+    if (o.red > 0) {
+      uv[0] = o.from - o.x
+      uv[1] = o.over
+      uv[2] = o.red
+      uv[3] = o.flow
+    }
     this.put(o, 4, h, 0.3, b, 0.12, 1, null, o.slant ?? 0.2, o.lit ?? 1)
   }
   flash(o) {

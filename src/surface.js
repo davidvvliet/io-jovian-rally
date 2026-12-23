@@ -16,7 +16,7 @@
 // The maps carry the hue, so vertex colours carry LIGHT: near-neutral, 1 = flat ground in full sun, .3-.5 for shade.
 // The road needs u=side/8.7 with 0 on the centre line and v=s/8.7 counted from the start over the whole lap.
 import * as T from 'three'
-import { random, makeCanvas, clamp, TAU } from './mesh.js'
+import { random, makeCanvas, clamp, finishBuild, TAU } from './mesh.js'
 import { Course } from './course.js'
 import * as by from './painters.js'
 
@@ -408,10 +408,16 @@ function texture(canvas, name, flags) {
   return Object.assign(map, { name }, flags)
 }
 export function surface(id, kind) {
+  return maps.get(kind + id) ?? finishBuild(paintSurface(id, kind))
+}
+// The same in two bites, ahead of time
+export function* paintSurface(id, kind) {
   const key = kind + id
   if (!maps.has(key)) {
-    const road = kind === 'road',
-      draw = paint[kind][id](917 + id * 131 + KINDS.indexOf(kind) * 1009)
+    const road = kind === 'road'
+    let draw = paint[kind][id](917 + id * 131 + KINDS.indexOf(kind) * 1009)
+    if (draw.next) draw = yield* draw
+    yield
     const map = texture(
         draw.finish(mean(id, kind), road ? by.streaks() : null, undefined, road ? 0.09 : 0.05),
         key

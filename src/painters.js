@@ -890,7 +890,8 @@ export function molten(p, seed) {
 }
 // Old lava, one flow over the other, 32 m: each 1 to 3 m thick, its upper edge caught by the light, dark runs and drips
 // under it, some split from top to bottom, one or two cooled into short columns. p: {base hi lo dark warm cold cap}
-export function flows(p, seed) {
+export function* flows(p, seed) {
+  // in bites: surface.js asks for the next one
   const W = 32,
     b = new Brush(W, W, 1024, 1024, p.base, seed),
     L = []
@@ -944,7 +945,9 @@ export function flows(p, seed) {
       )
     }
   }
+  yield
   b.soften(4, 0.6)
+  yield
   L.forEach((l, i) => {
     const lo = top(i - 1)
     if (cols.includes(i)) {
@@ -1020,7 +1023,9 @@ export function flows(p, seed) {
       )
     }
   })
+  yield
   b.soften(2, 0.35)
+  yield
   b.each(900, (x, y) =>
     b.pebble(x, y, b.span(0.03, 0.12), { rock: p.base, hi: p.hi, lo: p.lo, dark: p.dark })
   ) // blisters

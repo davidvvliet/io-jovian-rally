@@ -2,11 +2,26 @@
 // per minute after base64. Reconstruct the rest from the course spline.
 import { angle } from './course.js'
 import { lerp, clamp } from './mesh.js'
+import { LANE, across, laneOf } from './routes.js'
 const STRIDE = 8,
   FPS = 10
 // A time and its replay must always describe the same course rules.
-export const recordVersion = (id) => [8, 8, 8, 8, 7][id] ?? 6
+import { BOOK } from './routebook.js'
+export const recordVersion = (id) => ([8, 8, 8, 8, 7][id] ?? 6) + (BOOK[id] ? 1 : 0) // a map that gets routes starts its records and ghosts again
 export const recordId = (c) => 'io-trace-' + recordVersion(c.id) + '-' + c.id
+// A route in the sixteen bits of side, in cm: the main road up to 50 m either way. Above that 34 m to each side of eight routes in steps of 2 cm, below it the same for eight more
+const pack = (side) => {
+  const k = laneOf(side)
+  if (!k) return side * 100
+  const j = (k - 1) % 8
+  return (k < 9 ? 1 : -1) * (5000 + 3400 * j + 1700 + clamp(across(side), -33.9, 33.9) * 50)
+}
+const unpack = (v) => {
+  const m = Math.abs(v)
+  if (m < 5000) return v / 100
+  const j = Math.min(7, Math.floor((m - 5000) / 3400))
+  return LANE * (j + (v < 0 ? 9 : 1)) + (m - 5000 - 3400 * j - 1700) / 50
+}
 const cache = new Map()
 export class Tape {
   constructor(course) {
@@ -26,9 +41,9 @@ export class Tape {
       this.best = []
       for (let i = 0; i < bytes.length; i += STRIDE) {
         const s = v.getUint16(i) / 8 - 32,
-          side = v.getInt16(i + 2) / 100
-        const p = course.leap?.replay(s, side) || course.at(s, side)
-        this.best.push({ s, x: p.x, y: v.getInt16(i + 4) / 100, z: p.z, a: v.getInt16(i + 6) / 10000 })
+          side = course.road.routes ? unpack(v.getInt16(i + 2)) : v.getInt16(i + 2) / 100
+        const p = (!(side > 500) && course.leap?.replay(s, side)) || course.at(s, side)
+        this.best.push({ s, side, x: p.x, y: v.getInt16(i + 4) / 100, z: p.z, a: v.getInt16(i + 6) / 10000 })
       }
     } catch {}
   }
@@ -42,7 +57,7 @@ export class Tape {
     this.frames.forEach(([s, side, y, a], i) => {
       const j = i * STRIDE
       data.setUint16(j, Math.round(clamp(s + 32, 0, 8191) * 8))
-      data.setInt16(j + 2, Math.round(side * 100))
+      data.setInt16(j + 2, Math.round(this.course.road.routes ? pack(side) : side * 100))
       data.setInt16(j + 4, Math.round(y * 100))
       data.setInt16(j + 6, Math.round(a * 10000))
     })
@@ -66,7 +81,8 @@ export class Tape {
     const x = lerp(a.x, b.x, f),
       y = lerp(a.y, b.y, f),
       z = lerp(a.z, b.z, f)
-    const ground = this.course.ground(x, z) + 0.32
+    const ground = this.course.ground(x, z, y) + 0.32,
+      on = a.side > 500 || b.side > 500
     return {
       x,
       y,
@@ -74,7 +90,8 @@ export class Tape {
       a: a.a + angle(b.a - a.a) * f,
       air: Math.max(0, y - ground),
       s: lerp(a.s, b.s, f),
-      speed: (b.s - a.s) * FPS,
+      side: a.side > 500 && laneOf(a.side) === laneOf(b.side) ? a.side : 0,
+      speed: on ? Math.hypot(this.course.dx(b.x - a.x), b.z - a.z) * FPS : (b.s - a.s) * FPS,
       steer: 0,
       boost: 0,
       drift: 0,
