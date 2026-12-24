@@ -29,13 +29,13 @@ const SR = 44100,
 // Sounds that only some maps need: they are baked when such a map is on show and dropped when another one is. What is not in this list is there on every map
 const HOME = {
   0: 'bRock bChug gAsh gSlag gSkin gSmooth gCrust gSear gSand gGravel gPour pVolcano pDraught pLake pRun pShut',
-  1: 'bStep bReese eSea eStream eBub eSmoke eSing eGroan eSplash eSpout eGasp eFall fRoar fRattle gPour',
+  1: 'bStep bReese eSea eStream eBub eSmoke eSing eGroan eSplash eSpout eGasp eFall eOpen eCalve fRoar fRattle gPour',
   2: 'bFunk gAsh gGravel gCrust oGrate fRoar fRattle xWool xTone xLamp xSlip xGrain xNear xWide gPour',
   3: 'bRock gSand gGravel oGrate eFall jRail fRoar fRattle',
   4: 'bFunk bReese',
   5: 'bTribe bChug',
   6: 'bStep bReese',
-  118: 'bBrush bUpright bTap bVibes bThere tTrain tSpray tFount tGong wRain wGlass wRoof wTyre wCreek wDoor wHome wHum oJoint oSill oDeck oGrate gLawn gFord gGravel gSand gPlank gMud',
+  118: 'bBrush bUpright bTap bVibes bThere tTrain tSpray tFount tGong tCrick tRadio wRain wGlass wRoof wTyre wCreek wDoor wHome wHum oJoint oSill oDeck oGrate gLawn gFord gGravel gSand gPlank gMud',
 }
 const homes = new Map()
 for (const id in HOME) for (const n of HOME[id].split(' ')) homes.set(n, (homes.get(n) || new Set()).add(+id))
@@ -491,6 +491,10 @@ const DARK = new Set([
   'gPour',
   'wCreek',
   'gFord',
+  'eOpen',
+  'eCalve',
+  'tCrick',
+  'tRadio',
   'eSea',
   'eStream',
   'eBub',
@@ -711,7 +715,9 @@ export class Rush {
     this.late = 0
     this.before = 0
   }
+  // A long single sound (the ice that breaks, the gong) does not go on into the next race
   clear() {
+    for (const q of [...this.shots]) if (q.long) q.kill()
     this.boosting = 0
     this.chain = -1
     this.hot = 0
@@ -829,6 +835,7 @@ export class Rush {
     const me = {
       rank,
       level,
+      long: b.duration > 3,
       to: (v, t) => {
         if (!o.len) g.gain.setTargetAtTime(v, t, 0.05)
       },
@@ -987,6 +994,7 @@ export class Rush {
     }
   }
   tell(name, strength = 1, kart = 0, label) {
+    this.s.off = null // where the old sounds of audio.js come from, if somebody says so for this one
     if (this.geiger.fx(name, strength, kart)) return true
     if (!kart && (this.sea.fx(name, strength) || this.moon.fx(name))) {
       this.band.fx(name, strength, kart)

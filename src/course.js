@@ -253,7 +253,7 @@ export class Course {
     this.clock = null // race time in seconds, set by Race. null while the scenery is built: no tide then
     if (id === 0) this.tide = new Tide(this)
     this.rings = this.jumps.map((j) => ({ s: j.s + 17, x: j.x }))
-    if ([0, 1, 3].includes(id)) this.rings = []
+    if ([0, 1, 3, 118].includes(id)) this.rings = []
     this.items = this.rings
   }
   // Rasterize superelevation once. All tyres, shadows, scenery and the track

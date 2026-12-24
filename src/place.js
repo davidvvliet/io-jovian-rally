@@ -3,13 +3,14 @@
 //   const q=new Place(rush); q.update(t,p,race,go)
 //   q.here {r,u}                     the way he is on and his metre of it, null on the main road.   q.out 0..1 how open to the sky it is.   q.hall 0..1 how wide the room is
 //   q.to(k)                          0..1 how much of kart k comes through the rock
+//   q.through(p,x,z,full,clear)      something big breaks at x,z: how strong, how late and how dull it gets here through the ground. q.deep: the way into it
 // Rooms need no list: a way that says roofed(u) is a room, ceil(u) says how high it is. Below 12 m, or without a number, a bore, short and hard, above it a hall.
 // Everything goes by race.time and the place of the kart, nothing by the picture. In sulphur dioxide at 130 degrees sound runs 255 m/s, not 343: Io's echoes come late
 import { surge, fall, CAVES } from './clocks.js'
 import { pressure } from './hull.js'
 const PI = Math.PI,
   TAU = 2 * PI,
-  { sin, cos, exp, abs, min, max, sqrt, tanh, hypot } = Math,
+  { sin, cos, exp, abs, min, max, sqrt, tanh, hypot, SQRT2 } = Math,
   clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x),
   go = (x, a, b) => {
     const t = clamp((x - a) / (b - a))
@@ -221,6 +222,7 @@ export function places({ once, loop, dull, low, band, noise, crack, embers, SR }
   )
 }
 // Io's volcano (routes/world0/SOUND.md). Where things are is read from cave.js, so that it is always where one sees it; and so is the lava over its mouth: fall(race time) there says how much is shut, 0..1
+const GROUND = 3000 // m/s of a blow in ice or rock
 const BREATH = 0.36,
   STEP = 0.03 // how fast it has to move (a second) to count as moving
 // The places of a cave: metres of its way, and rounds [x, height, z, radius] on the map. Null where this build has no such hall
@@ -448,6 +450,37 @@ export class Place {
     if (this.tube) this.io(t, p, race, inside)
   }
   // Loudness and side of a point: near is how far off it is half as loud
+  // The ground carries it: 3 km/s in ice, not much more in rock, so it is a tenth of a second late at most. As strong as the way is short (1/distance; full: metres up to which nothing is missing),
+  // and the longer the way the duller, because what is high dies first (clear: hertz times metres that are left). Near by a crack and a blow, far away a rumble
+  // What stands in the middle of the picture is as loud as without the panner, hence SQRT2. Two of them at once are always the same thing at the same place, so one way in is enough
+  through(p, x, z, full, clear) {
+    const c = this.c,
+      R = this.r,
+      t = c.currentTime,
+      q = this.hear(p, x, p.y, z, full),
+      land = R.hull.land
+    if (!this.deep) {
+      this.deep = c.createGain()
+      this.dull = c.createBiquadFilter()
+      this.dull.type = 'lowpass'
+      this.dull.Q.value = 0.3
+      this.from = c.createStereoPanner()
+      this.deep.connect(this.dull)
+      this.dull.connect(this.from)
+    }
+    if (this.into !== land) {
+      this.into = land
+      this.from.disconnect()
+      this.from.connect(land ? R.world : R.s.mix.fx)
+    }
+    q.k = min(1, full / max(1, q.d))
+    q.lag = q.d / GROUND
+    this.deep.gain.setValueAtTime(q.k * SQRT2, t)
+    this.dull.frequency.setValueAtTime(clamp(clear / max(1, q.d), 180, 20000), t)
+    this.from.pan.setValueAtTime(q.pan * 0.6 * clamp(q.d / 60), t)
+    q.node = this.deep
+    return q
+  }
   hear(p, x, y, z, near) {
     const c = this.r.race.course,
       dx = c.dx(x - p.x),

@@ -1165,8 +1165,9 @@ export class Sound {
     if (this.ctx && this.state === 'drive' && this.ctx.state !== 'running') return
     if (this.ctx && !this.muted && this.rush?.fx(name, strength, kart, label)) return
     if (!this.ctx || this.muted || (this.kit ??= new KitSound(this)).fx(name, strength, kart) || kart) return
-    const t = this.ctx.currentTime + 0.004,
-      bus = this.mix.fx,
+    const off = this.off,
+      t = this.ctx.currentTime + 0.004 + (off?.lag || 0),
+      bus = off?.node ?? this.mix.fx,
       key = this.cue.key
     const slide = (tone, a, b, level, len, delay = 0) => {
       this.play(bus, tone, t + delay, pitch(a + key), level, len, pitch(b + key), 0.005, 0.045)

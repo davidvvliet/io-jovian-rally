@@ -12,7 +12,7 @@ While you drive there are no words on the screen: your place, the lap, the time,
 | --- | --- |
 | ![Caldera Run on Io](docs/caldera-run.jpg) | ![Prism Shelf on Europa](docs/prism-shelf.jpg) |
 | ![The five maps](docs/circuits.jpg) | ![The garage](docs/garage.jpg) |
-| ![Juniper Heights, a suburb inside a space station](docs/juniper-heights.jpg) | ![Power-ups on Io](docs/power-ups.jpg) |
+| ![Juniper Heights on the last lap: the steel deck under the turning town, and Jupiter with its Great Red Spot](docs/juniper-heights.jpg) | ![Power-ups on Io](docs/power-ups.jpg) |
 | ![The career](docs/career.jpg) | ![Fault Line on Ganymede](docs/fault-line.jpg) |
 
 ## Play it
@@ -148,6 +148,17 @@ On the last lap the volcano over the start erupts, and lava shuts the mouth and 
 
 **On Callisto, choose your landing.** Approach the third ramp from the left for a high jump through the gate. Start turning right before takeoff, then steer back left at the first chevrons. On the last lap, a meteor strike lifts a second ramp on the right. Take the broken slab for a lower jump and a boost at touchdown.
 
+**In Juniper Heights, look for the round door.** It stands open at the end of the avenue on every lap. An airlock leads out onto a steel deck that hangs under the town, with Jupiter beside you and the streets overhead behind glass. The town makes its own weather: a dry first lap, a shower on the second, and every lamp lit on the last.
+
+| Way | What it is | Who it is for |
+| --- | --- | --- |
+| Elm Street | Behind the shops, and a little quicker than the avenue | Everybody |
+| The hull | Through the airlock and round the outside of the station. A good driver is about as quick out there as in the town | Everybody |
+| The catwalk | Narrow, across the corner of the deck. A net catches whoever drops off it, and that costs up to two seconds | Good drivers |
+| The garage | One family has left it open at both ends. Their car hovers in one of the two bays and changes over now and then. It blinks before it moves | Whoever looks first |
+| The creek | A wooden jetty and a leap to the other bank. Land it and you gain about a second | Good drivers |
+| The roofs | In the hairpin, two flat turquoise roofs with 22 metres of air between them and a pool below. Land both and you gain more than a second | Experts |
+
 **Grand Prix** is the Galilean Cup: Io, Europa, Ganymede, Callisto and Juniper Heights in a row, three laps each. Use up and down to choose one of four levels. There is a trophy for each. Each round awards 10, 7, 5, 3, 2 and 1 points. The lower cumulative time wins a tie. The final results show your total time across all five races. Watch the winning driver raise the trophy on Io or skip the camera after the initial cut.
 
 **Medals** reward your fastest finish on each of the five maps, across all three modes. Course select starts with bronze, silver and gold targets. Earning gold reveals the Iridium target and unlocks the works ghost for that course. A faster run can upgrade a medal. Your medal count tracks how many maps have at least a bronze. Silver on Europa, Io and Juniper Heights brings a helmet each.
@@ -160,7 +171,7 @@ On the last lap the volcano over the start erupts, and lava shuts the mouth and 
 | Europa | Prism Shelf |
 | Ganymede | Fault Line |
 | Callisto | Valhalla Basin |
-| Juniper Heights | Three laps around the inside of a turning space station, from day into night |
+| Juniper Heights | Three laps around the inside of a turning space station and once outside its hull, from day through rain into night |
 
 When a route or its driving rules change, the game can start a fresh set of records and ghosts for that course. Older saves remain in browser storage. Earned medals, cup placements and settings carry over. A save from the time when there were more courses keeps all its paint and helmets, its records, ghosts and medals for the five maps, and its career goes on at a matching stop.
 
@@ -209,7 +220,7 @@ The original engine code uses techniques associated with early 3D racers. Modern
 | motion, metal, arrive | The drawn numbers on the screen, the start and the results |
 | career, voyage, ending | The six stops, the flight between them and the ending |
 | controls, options, learn, how | Keys, gamepad and touch, the Controls screen, the pictures on How to drive |
-| juniper, suburb | The ring station, its light from day to night, its houses and streets |
+| juniper, juniper-*, suburb, tomorrow | The town in the turning cylinder: ground, ways, houses, light and weather by the race clock, the airlock and the deck outside |
 | band, themes, motor, rush | A theme for every map, played with synthesized instruments, a voice for every engine, and the sound of speed |
 | audio | Synthesized samples, pattern sequencing, six player engines, five rival motors, surface contact and stereo tunnel reflections on the Web Audio clock |
 

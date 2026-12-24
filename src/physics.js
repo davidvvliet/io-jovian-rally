@@ -724,7 +724,8 @@ export class Race {
               ? null
               : over.touch(p.x, p.z, clearance, far)
             : c.road.touch(p.s, p.side, clearance, far)
-    const wall = (!over && er?.wall(p, clearance)) || rim
+    const wall =
+      (!over && er?.wall(p, clearance)) || rim || (over && c.data.body?.(over, p, this.time, this.cpu.seed))
     if (wall) {
       const sign = Math.sign(wall.over),
         direction = p.speed < 0 ? -1 : 1

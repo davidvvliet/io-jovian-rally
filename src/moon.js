@@ -7,10 +7,11 @@
 // After the last strike a thin ring of dust stands there and creeps outward (front.js): who drives through it has grains on his kart for a moment
 import { STRIKE, STAND, foot } from './clocks.js'
 const TAU = 2 * Math.PI,
-  { sin, abs, exp, hypot, tanh } = Math,
+  { sin, abs, exp, hypot, tanh, min, max } = Math,
   clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x)
 const ICE = 3800,
-  RINGS = 2.6 // m/s of a wave in cold ice; s for which the ground goes on trembling
+  FULL = 100,
+  RINGS = 2.6 // m/s of a wave in cold ice; metres from the strike up to which the blow has its whole strength, beyond that it falls with the distance; s for which the ground goes on trembling
 export function motor({ loop, dull, noise }) {
   // A linear motor: one coil after the other takes hold of the kart. Hum, the beat of the coils, and a little of the plates
   loop(
@@ -40,6 +41,7 @@ export class Moon {
   }
   clear() {
     this.wave = 0
+    this.loud = 1
     this.deep = false
     this.dust = 0
     this.pull = 0
@@ -81,8 +83,8 @@ export class Moon {
       const left = exp(-(t - this.wave) / RINGS) // who comes down while the ground still trembles feels the rest of it
       if (p.air <= 0.1) {
         const q = this.deep
-        r.shot('cHeavy', (q ? 0.3 : 0.5) * left, { rate: q ? 0.5 : 0.72, rank: 3, bus: r.hits })
-        r.shot('gSwell', (q ? 0.3 : 0.42) * left, {
+        r.shot('cHeavy', (q ? 0.3 : 0.5 * this.loud) * left, { rate: q ? 0.5 : 0.72, rank: 3, bus: r.hits })
+        r.shot('gSwell', (q ? 0.3 : 0.42 * this.loud) * left, {
           fade: q ? 0.42 : 0.95,
           rate: q ? 0.85 : 1.15,
           rank: 2,
@@ -131,6 +133,7 @@ export class Moon {
       d = hypot(c.dx(q.x - p.x), q.z - p.z),
       t = r.ctx.currentTime
     this.deep = false
+    this.loud = min(1, FULL / max(1, d))
     this.wave = t + d / ICE
     this.dust = t + d / STRIKE.speed
     return true

@@ -3,6 +3,7 @@
 // The town is flat here, as if the cylinder had been cut open and unrolled: x runs round it (east, with the turn), z along its axis.
 // x never jumps: after one lap everything stands at x+TURN, which is the same place. Course answers for any x (see Course.turn).
 import { CatmullRomCurve3, Vector3 } from 'three'
+import { body, clear } from './juniper-body.js'
 const { sin, cos, abs, hypot, round, ceil, floor, PI } = Math,
   ease = (x) => {
     x = x < 0 ? 0 : x > 1 ? 1 : x
@@ -257,10 +258,10 @@ export const juniper = {
     veil: [0.12, 0.13, 0.13],
   },
   line: way(corners),
-  // x and z of s are printed by plan.mjs. The first ramp faces west, against the turn: a long float. The second faces east.
-  jumps: [805, 1290],
-  jumpSide: [0, 0],
-  pads: [60, 330, 640, 1180, 1560, 1860],
+  // x and z of s are printed by plan.mjs. The ramp faces east
+  jumps: [1290],
+  jumpSide: [0],
+  pads: [60, 330, 815, 1210, 1390, 1860],
   padSide: [0, 0, 0, 0, 0, 0],
   // Juniper Court: a dead end inside the half circle after the first window. Tight and dusty: a clean run gains a third of a second
   road: {
@@ -270,9 +271,13 @@ export const juniper = {
     ],
     edges: [],
     turns: [],
+    // Masts with canvas and a rope net on the outside of the bend over the window (juniper-sails.js): who comes flying off the roofs across the whole road is stopped there
+    tall: [[1, 955, 1085, 12, 20]],
     fork: { from: 590, to: 765, side: 5, pull: 0.5, lo: 4.5, hi: 5.2, flare: [2, 0], rub: 0.2 },
   },
   shape: (x, z, b) => b + swell(x, z) * ease((shore(x) + 4) / 30),
+  body,
+  clear, // what stands in the way through the garage
   open: [[-9, 1e5]],
   view: 40,
 }

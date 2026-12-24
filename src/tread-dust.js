@@ -53,8 +53,19 @@ export const STREET = {
     [1, 0.95, 0.8],
   ],
 }
+const LIME = [
+    [0.8, 0.79, 0.75],
+    [0.92, 0.91, 0.87],
+    [0.66, 0.65, 0.62],
+  ],
+  RIME = [
+    [1.5, 1.8, 2.1],
+    [2.3, 2.5, 2.7],
+    [0.7, 0.95, 1.2],
+  ]
 const BROWN = { grit: [0x7b6552, 0x5d4c43, 0x9a8068, 0xb29a7c], sheet: [0xc4a684, 0xd9c1a0, 0xa58868] },
-  STONES = { grit: [0xd8d2c4, 0xb9b2a4, 0xece7da, 0x9d968a], sheet: [0xd9d3c6, 0xe8e3d8, 0xc6c0b2] }
+  STONES = { grit: [0xd8d2c4, 0xa59d8f, 0xece7da, 0x857d71], sheet: [0xcdc5b5, 0xdcd5c6, 0xb7ae9d] },
+  RED = { grit: [0x7a4f35, 0x5d3a28, 0x94684a, 0xa97b5c], sheet: [0xb98a68, 0xcba283, 0x9d7152] } // the red earth of the ball field
 // Drops take their light from the lamps over the road (lens in wonders-juniper.js), so they are nearly white here and no brighter: the charge has to stay the brightest thing. While the jets burn they have the light of the jets
 const GLINT = [
     [0.84, 0.91, 0.95],
@@ -256,16 +267,16 @@ export function treads({ KINDS, layer, cloud, wisp, CROWN, STREAK, GRAIN }) {
         trail: 1,
       },
     ],
-    // Loose stones, and hardly any dust between them
+    // Loose stones: many small ones, one in four a big one. No more road hidden than by fewer that are all big
     stones: [
       {
         cell: GRAIN,
         cells: 2,
-        rate: 0.95,
+        rate: 0.75,
         life: [0.4, 0.95],
-        size: [0.085, 0.07],
+        size: [0.062, 0.051],
         pull: [0.55, 0.88],
-        apex: [0.08, 1.1],
+        apex: [0.08, 1.3],
         back: [2, 9],
         side: 1.8,
         jit: 0.12,
@@ -275,16 +286,126 @@ export function treads({ KINDS, layer, cloud, wisp, CROWN, STREAK, GRAIN }) {
         spin: 10,
         trail: 1,
       },
+      {
+        cell: GRAIN,
+        cells: 2,
+        rate: 0.25,
+        life: [0.4, 0.95],
+        size: [0.104, 0.086],
+        pull: [0.55, 0.88],
+        apex: [0.08, 1.1],
+        back: [2, 9],
+        side: 1.6,
+        jit: 0.12,
+        shut: 0.008,
+        bounce: 0.3,
+        color: 'grit',
+        spin: 9,
+        trail: 1,
+      },
+    ],
+    // and what is as fine as flour between them
+    powder: [
       wisp({
-        rate: 0.3,
-        life: [0.16, 0.38],
-        size: [0.3, 1.2],
-        pull: [0.55, 0.8],
-        apex: [0.05, 0.5],
-        back: [1, 6],
-        side: 1.2,
+        rate: 0.15,
+        life: [0.16, 0.4],
+        size: [0.28, 1.1],
+        pull: [0.52, 0.8],
+        rise: [0.05, 0.5],
+        side: 1.1,
+        jit: 0.1,
+        grav: 0,
+        air: 1.2,
         alpha: 0.36,
       }),
+    ],
+    // A white line that is run over: a little puff, white and dry, and it hangs for a moment
+    chalk: [
+      cloud({
+        rate: 0.36,
+        life: [0.3, 0.62],
+        size: [0.2, 0.66],
+        pull: [0.4, 0.74],
+        rise: [0.15, 0.8],
+        side: 0.9,
+        jit: 0.12,
+        grav: 0.02,
+        air: 1.8,
+        alpha: 0.52,
+        fadeIn: 0.05,
+        color: LIME,
+      }),
+      {
+        cell: GRAIN,
+        cells: 2,
+        rate: 1.1,
+        life: [0.25, 0.6],
+        size: [0.045, 0.032],
+        pull: [0.55, 0.88],
+        apex: [0.08, 0.9],
+        back: [1, 7],
+        side: 1.4,
+        jit: 0.08,
+        shut: 0.01,
+        color: LIME,
+        spin: 8,
+        trail: 1,
+      },
+    ],
+    // The floor under a roof: what others have carried in, a few dry crumbs no higher than a hub
+    floor: [
+      {
+        cell: GRAIN,
+        cells: 2,
+        rate: 1.0,
+        life: [0.14, 0.32],
+        size: [0.04, 0.032],
+        pull: [0.6, 0.88],
+        apex: [0.03, 0.3],
+        back: [1, 5],
+        side: 1.2,
+        jit: 0.1,
+        shut: 0.01,
+        color: EARTH,
+        spin: 9,
+        trail: 1,
+      },
+    ],
+    // What a wet tyre still sheds where it is dry. It is gone before it comes to the lens: a drop that flies through there is a whole picture to paint
+    shed: [
+      {
+        cell: DROP,
+        rate: 2.4,
+        life: [0.12, 0.28],
+        size: [0.032, 0.024],
+        pull: [0.65, 0.92],
+        apex: [0.05, 0.6],
+        back: [1, 5],
+        side: 2.2,
+        jit: 0.1,
+        shut: 0.034,
+        color: WATER,
+        trail: 1,
+      },
+    ],
+    // Drops that froze on the way: splinters that turn and flash, and no air that holds them
+    frost: [
+      {
+        cell: GRAIN,
+        cells: 2,
+        rate: 1.3,
+        life: [0.28, 0.62],
+        size: [0.034, 0.028],
+        pull: [0.8, 0.97],
+        apex: [0.06, 1.3],
+        back: [1, 7],
+        side: 1.7,
+        jit: 0.08,
+        shut: 0.012,
+        color: RIME,
+        spin: 14,
+        trail: 1,
+      },
     ],
     // The creek: a sheet of water to either side that comes apart into drops
     splash: [
@@ -432,6 +553,7 @@ export function treads({ KINDS, layer, cloud, wisp, CROWN, STREAK, GRAIN }) {
       ),
     },
     dirt: { kinds: {}, inks: BROWN },
+    clay: { kinds: {}, inks: RED },
     gravel: { kinds: {}, inks: STONES },
   }
 }

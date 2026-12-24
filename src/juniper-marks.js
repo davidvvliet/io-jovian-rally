@@ -5,6 +5,7 @@
 import * as T from 'three'
 import { TURN, over, shore, fence, GLASS, STEEL } from './juniper.js'
 import { matter, HEAD } from './juniper-light.js'
+import { open } from './juniper-ways.js'
 const { sin, cos, abs, atan2, max } = Math
 const bend = (c, s) => {
   const a = c.at(s - 9).a,
@@ -43,6 +44,7 @@ float Retro(vec3 p){
 export function posts(c, u) {
   const at = [],
     put = (s, o, side) => {
+      if (open(c, s, side)) return
       const p = c.at(s, o)
       at.push({
         x: p.x,

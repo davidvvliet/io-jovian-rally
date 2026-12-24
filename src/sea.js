@@ -1,6 +1,7 @@
 // The ocean under Europa's ice. The calmest place of the game: the whole sea, very low; the current, the nearer its middle the clearer; bubbles; and now and then the ice, far above
 //   deep(tools)               the sounds, for the bank
 //   const s=new Sea(rush); s.update(t,p,race,go,v)      s.fx(name,strength)
+// And the ice above it: the crack that opens beside the road as the second lap begins, and the shelf that breaks on the last one. Both come from where they are, through the ice (place.js: through)
 // Everything by the place of the kart: race.shelf (shelf.js) says where the current runs, and .stacks where the black smokers stand ([x, z, height, thickness], metres). The dice for the ice are its own, the race does not know them
 const PI = Math.PI,
   TAU = 2 * PI,
@@ -113,6 +114,78 @@ export function deep({ once, loop, dull, low, band, noise, crack, embers, SR }) 
     },
     1
   )
+  // The crack opens. The ice gives way slowly: it sticks and slips, faster and faster, and the note climbs with it. Then it tears, and what is high in a crack runs ahead in a sheet of ice, so behind the blow a whistle falls
+  once('eOpen', 4.6, () => {
+    let p = 0,
+      q = 0,
+      s = 0
+    const a = dull(0.035),
+      b = band(3),
+      c = band(2.2),
+      tail = low(0.14),
+      E = 3.05
+    return (t) => {
+      const u = min(1, t / E),
+        e = t < E ? 1.45 * min(1, t / 0.6) * (0.52 + 0.48 * u * u) : exp(-60 * (t - E)),
+        f = 58 + 46 * u ** 1.7 + 3 * sin(TAU * 0.9 * t) + 2 * sin(TAU * 2.3 * t + 1)
+      p += (TAU * f) / SR
+      s += (7 + 26 * u * u) / SR
+      const slip = 0.45 + 0.55 * exp(-5.5 * (s % 1))
+      let y =
+        e *
+          slip *
+          (0.62 * sin(p) +
+            0.5 * sin(2 * p + 0.6) +
+            0.42 * sin(3 * p + 2) +
+            0.26 * sin(5 * p + 0.3) +
+            0.16 * sin(7 * p + 1) +
+            1.1 * b(noise(), 260 + 190 * u) +
+            0.5 * c(noise(), 760 + 300 * u) * u) +
+        1.3 * e * a(noise())
+      const w = t - E
+      if (w > 0) {
+        q += (TAU * (150 + 2300 * exp(-6.5 * w))) / SR
+        y +=
+          1.2 * sin(TAU * (47 * w + 1.5 * (1 - exp(-24 * w)))) * exp(-3.6 * w) * min(1, w * 500) +
+          1.5 * crack(w, 70) +
+          0.8 * crack(w - 0.09, 120) +
+          tail(0.55 * sin(q) * exp(-3.2 * w) * min(1, w * 60)) +
+          2.6 * a(noise()) * exp(-2.6 * w)
+      }
+      return tanh(1.05 * y)
+    }
+  })
+  // The shelf breaks: two brittle cracks, then its whole weight goes down, block after block, and it rolls on for a long time
+  once('eCalve', 4.4, () => {
+    const a = dull(0.022),
+      b = dull(0.075),
+      c = band(1.4),
+      B = [
+        [0.2, 1.25, 39],
+        [0.62, 0.8, 47],
+        [1.02, 0.95, 41],
+        [1.6, 0.62, 52],
+        [2.3, 0.45, 44],
+      ]
+    return (t) => {
+      let y = 0.9 * crack(t, 130) + 1.0 * crack(t - 0.125, 80),
+        r = 0
+      for (const [s, v, f] of B) {
+        const u = t - s
+        if (u > 0) {
+          y +=
+            v *
+            (1.1 * sin(TAU * (f * u + 1.7 * (1 - exp(-22 * u)))) * exp(-4.2 * u) +
+              0.5 * sin(TAU * (2.02 * f * u + 1.2 * (1 - exp(-30 * u)))) * exp(-6 * u)) *
+            min(1, u * 300)
+          r += v * exp(-2.4 * u) * min(1, u * 14)
+        }
+      }
+      return (
+        tanh(y + r * (3.4 * a(noise()) + 1.0 * b(noise()) + 0.16 * c(noise(), 540))) * min(1, (4.4 - t) / 0.8)
+      )
+    }
+  })
   // Into the water: a slap, the hole behind him that falls shut, and bubbles
   once(
     'eSplash',
@@ -218,6 +291,11 @@ export function deep({ once, loop, dull, low, band, noise, crack, embers, SR }) 
     1
   )
 }
+// Where the ice breaks: the middle of the crack beside the road (shelf.js, OPENS), the line, the root of the shelf and its lip. [metre of the lap, metres right of the middle, level, metres of full strength, hertz times metres that get through]
+const OPEN = [775, -2, 0.5, 230, 420000],
+  LINE = [0, 0, 1, 120, 200000],
+  BENDS = [767, 0, 1, 220, 200000],
+  LIP = [796, 0, 1.13, 70, 95000]
 export class Sea {
   constructor(rush) {
     this.r = rush
@@ -227,6 +305,7 @@ export class Sea {
     this.next = 0
     this.fresh = 0
     this.hot = -9
+    this.open = undefined
   }
   dice() {
     return (this.seed = (Math.imul(this.seed || 8191, 1664525) + 1013904223) >>> 0) / 4294967296
@@ -237,6 +316,10 @@ export class Sea {
       wet = h.land && go && p.wet ? 1 : 0
     r.set('sea', 'eSea', t, wet * 0.3, 1, undefined, 0.25, r.hits, 2)
     if (!h.land) return
+    // The crack beside the road opens for everybody at once, when nobody looks (Shelf.opened). Heard from the start straight, so one looks for it. A race that begins with it open has missed it
+    const wide = !!race.shelf?.wide
+    if (wide && this.open === false) this.ice('eOpen', OPEN)
+    this.open = wide
     // The current, as in shelf.js: in its middle it carries, beside it the water stands
     let core = 0
     if (wet && race.shelf?.flow) {
@@ -315,11 +398,34 @@ export class Sea {
       this.next = t + 4.5 + 6 * this.dice()
     }
   }
+  // [s, metres right of the middle, level, full, clear]
+  ice(name, [s, x, v, full, clear]) {
+    const r = this.r
+    if (!r.race) {
+      if (name) r.shot(name, 0.4 * v, { rank: 3, bus: r.world })
+      return null
+    } // the sound has only just been switched on and does not know yet where he is
+    const p = r.race.player,
+      b = r.race.course.at(s, x),
+      q = r.place.through(p, b.x, b.z, full, clear)
+    if (name) r.shot(name, v, { at: q.lag, rank: 3, bus: q.node })
+    return q
+  }
   fx(name, strength = 1) {
     const r = this.r,
       t = r.ctx.currentTime
     if (!r.hull.land) return false
     switch (name) {
+      // The last lap: the crack starts at the line, the crust bends where it will break, and then the shelf goes. The first two are the old sounds, only from where they are
+      case 'fracture':
+        r.s.off = this.ice('', LINE)
+        return false
+      case 'strain':
+        r.s.off = this.ice('', BENDS)
+        return false
+      case 'calve':
+        this.ice('eCalve', LIP)
+        return true
       case 'drop':
         r.shot('cLift', 0.26, { rate: 0.6, rank: 2, bus: r.hull.tell })
         return true // over the lip, and then nothing

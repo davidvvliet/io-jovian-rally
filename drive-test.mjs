@@ -926,7 +926,11 @@ for (const c of courses.slice(0, 5)) {
   assert(easy.firstCPU > hard.firstCPU, c.data.name + ' pacing reversed')
 }
 for (const c of courses.filter((c) => c.data.place)) {
-  assert(c.pads.length >= 4 && c.jumps.length >= 2 && c.data.road, c.data.name)
+  if (c.road.routes) {
+    // At least two leaps on every map. Where there are routes, a way with a gap to fly over is a leap too, but one ramp has to be on the main road: the ramp at 805 on Juniper Heights made room for the way over the roofs
+    const leaps = c.jumps.length + c.road.routes.list.filter((r) => r.gaps.length).length
+    assert(c.pads.length >= 4 && c.jumps.length >= 1 && leaps >= 2 && c.data.road, c.data.name)
+  } else assert(c.pads.length >= 4 && c.jumps.length >= 2 && c.data.road, c.data.name)
   for (const p of c.pads)
     assert(
       c.jumps.every((j) => p.s <= j.s - 30 || p.s >= j.s + 70),

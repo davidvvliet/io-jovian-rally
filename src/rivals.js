@@ -1239,7 +1239,7 @@ export class Rivals {
         x = c.side - FLOORS * q.k
       l[0] = FLOORS * q.k - Math.max(0.2, e - (q.wall(u, -1) ? 1.9 : 1.2))
       l[1] = FLOORS * q.k + Math.max(0.2, e - (q.wall(u, 1) ? 1.9 : 1.2))
-      return l
+      return this.course.data.clear?.(l, q, u, this.clock, this.seed) ?? l
     }
     if (c.fly && c.way && this.ways[c.way - 1].off !== undefined) {
       l[0] = -40
@@ -2167,7 +2167,7 @@ export class Rivals {
     const wall = now
       ? aloft(c, now)
         ? null
-        : now.touch(c.x, c.z, clear, reach(c.a - c.road))
+        : now.touch(c.x, c.z, clear, reach(c.a - c.road)) || course.data.body?.(now, c, this.clock, this.seed)
       : (this.er && this.er.wall(c, 0)) ||
         (c.gap && road.routes.leaps(c.gap, c.s, c.side) && !road.tall(c.s, c.side)
           ? null

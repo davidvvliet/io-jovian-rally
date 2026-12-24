@@ -1,13 +1,12 @@
 // Made by lab/next/sound/patch.mjs: the clocks the sound goes by, as far as this build has them
 export { phase, surge, flood } from './tide.js'
-export const day = (t, o = {}) => Object.assign(o, { hour: 0, rain: 0, wet: 0, flood: 0, gloom: 0 })
+export { day } from './juniper-day.js'
 export { SHAPE as CAVES } from './cave.js'
-export const away = () => null,
-  locks = () => null
-export const DOOR = null
+export { away, locks } from './juniper-ways.js'
+export { DOOR } from './juniper-door.js'
 export { CREEK } from './juniper-plan.js'
-export const tread = null
-export const parked = null
+export { tread } from './juniper-floor.js'
+export { parked } from './juniper-body.js'
 export { fall } from './cave.js'
 export const STAND = { until: 0, high: 0 },
   foot = () => 0

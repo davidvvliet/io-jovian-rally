@@ -61,9 +61,9 @@ export function clouds(u) {
       vertexShader: `attribute vec4 at;varying vec4 vAt;varying vec3 vH;${HULL}void main(){vAt=at;vH=position;gl_Position=projectionMatrix*viewMatrix*vec4(inHull(position),1.);}`,
       fragmentShader: `${HEAD}uniform sampler2D uGrain;varying vec4 vAt;varying vec3 vH;void main(){
       vec2 q=vec2(vAt.x*vAt.w*.5,vAt.y*13.);float a=texture2D(uGrain,q*vec2(.0021,.0105)+vAt.z*.37).a,b=texture2D(uGrain,q*vec2(.0095,.031)+vAt.z*.71).a;
-      float body=(1.-vAt.x*vAt.x)*(1.-vAt.y*vAt.y),d=smoothstep(.30,.95,a*.62+b*.38+body*.42-.12)*smoothstep(0.,.35,body);
-      float n=uDusk.w,low=uDusk.z;vec3 c=mix(vec3(.74,.77,.80),vec3(.95,.56,.34),low)*(.80+.35*b);c=mix(c,vec3(.022,.027,.045)+uJoveTone*.20,n);
-      gl_FragColor=vec4(townTone(c),d*mix(.62,.40,n));}`,
+      float body=(1.-vAt.x*vAt.x)*(1.-vAt.y*vAt.y),d=smoothstep(.30-.16*uDusk.y,.95-.34*uDusk.y,a*.62+b*.38+body*.42-.12)*smoothstep(0.,.35,body);
+      float n=uDusk.w,low=uDusk.z;vec3 c=mix(vec3(.74,.77,.80),vec3(.95,.56,.34),low)*(.80+.35*b);c=mix(c,vec3(.085,.105,.135)*(.55+.9*b),min(uDusk.y*1.4,1.));c=mix(c,vec3(.022,.027,.045)+uJoveTone*.20,n);
+      gl_FragColor=vec4(townTone(c),d*mix(.62+.36*uDusk.y,.40,n));}`,
     }),
     'clouds',
     2

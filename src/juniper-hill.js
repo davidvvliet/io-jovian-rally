@@ -64,7 +64,7 @@ const CREEKS = [
 ] // x where water comes down, how much
 export const TITLE = [942, 1] // where the name of the town stands: x, terrace
 const gap = (x, X) => abs(((x - X + TURN * 1.5) % TURN) - TURN / 2)
-export function settle(add, r, { title, houses, trees, pick, wall, roof, trim, scale }) {
+export function settle(add, r, { title, houses, trees, pick, wall, roof, trim, scale, pair }) {
   const letters = (k, x) =>
       title && k === TITLE[1] && gap(x, TITLE[0]) < (title.size[0] * 0.5 * R) / (R - 34) + 5,
     broad = trees.filter((n) => n !== 'fir'),
@@ -87,8 +87,7 @@ export function settle(add, r, { title, houses, trees, pick, wall, roof, trim, s
           wide,
           size: scale,
           A: pick(wall),
-          B: pick(roof),
-          C: pick(trim),
+          ...(pair?.() ?? { B: pick(roof), C: pick(trim) }),
         })
       }
       if (i % 2 && broad.length && !letters(k, x)) {
@@ -224,23 +223,23 @@ export function hillside(u, title) {
     vec2 q=vec2(vP.x*.7,vP.z+vP.y);
     float wide=texture2D(uGrain,q*.0061).a,fine=texture2D(uGrain,q*.17).a,blade=texture2D(uGrain,q*.11).r,near_=exp(-far*.006),w=length(fwidth(vP.xy))*.6+.02;
     if(vAt.y>19.){                                      // bare rock in tall folds, a wood on the crest
-      float layer=texture2D(uGrain,vec2(vP.x*.004,vP.y*.031)).a,crag=texture2D(uGrain,vec2(vP.x*.013,vP.y*.004)).a;c=mix(vec3(.36,.29,.215),vec3(.15,.13,.115),smoothstep(.36,.66,layer*.45+crag*.62))*(.72+.5*fine);
+      float layer=texture2D(uGrain,vec2(vP.x*.004,vP.y*.031)).a,crag=texture2D(uGrain,vec2(vP.x*.013,vP.y*.004)).a;c=mix(vec3(.35,.305,.235),vec3(.21,.19,.16),smoothstep(.36,.66,layer*.45+crag*.62))*(.80+.36*fine);
       c=mix(c,vec3(.035,.068,.020)*(.6+.8*fine),smoothstep(.45,.75,N.y+wide*.2));
     }else if(vAt.x<1.00005){                            // the wall: pale stone with tall blind arches, a cornice, a dark foot of ivy
       float R_=${f(R)}-vP.y,bay=vP.x/${f(TURN / 60)},x_=(fract(bay)-.5)*${f(TURN / 60)},h=vAt.x*12.4;
-      c=mix(vec3(.50,.425,.31),vec3(.42,.37,.285),fine)*(.82+.3*wide);
-      float arch=(h<6.4?abs(x_):length(vec2(x_,h-6.4)))-5.0,low_=step(vAt.y,1.5),in_=smoothstep(w,-w,arch)*low_;
-      c=mix(c,c*.40,in_);c=mix(c,c*1.25,smoothstep(w,-w,abs(arch-.5)-.4)*low_);
-      c*=1.-.28*(1.-low_)*smoothstep(w+.3,.0,abs(abs(x_)-8.6));c*=1.-.45*smoothstep(w+.15,.0,abs(h-11.2)-.15);c=mix(c,vec3(.032,.060,.018)*(.6+.8*fine),smoothstep(.50,.62,wide+.24-h*.05)*.9);
-      if(vAt.y>8.5)c=vec3(.36,.31,.24)*(.7+.5*fine);
+      c=mix(vec3(.31,.27,.195),vec3(.265,.24,.18),fine)*(.86+.24*wide);
+      float arch=(abs(x_)-6.0*sqrt(max(0.,1.-h/10.8)))*.8+max(0.,h-10.8),low_=step(vAt.y,1.5),in_=smoothstep(w,-w,arch)*low_;
+      c=mix(c,vec3(.17,.24,.25),in_);c=mix(c,c*1.25,smoothstep(w,-w,abs(arch-.5)-.4)*low_);
+      c*=1.-.28*(1.-low_)*smoothstep(w+.3,.0,abs(abs(x_)-8.6));c*=1.-.45*smoothstep(w+.15,.0,abs(h-11.2)-.15);
+      if(vAt.y>8.5)c=vec3(.33,.29,.21)*(.88+.2*fine);
     }else if(vAt.x<3.){                                 // the promenade: parapet, paving, a clipped hedge
-      float e=vAt.x-1.;c=vec3(.36,.325,.26)*(.8+.3*fine);if(e<.10)c=vec3(.52,.46,.36);
+      float e=vAt.x-1.;c=vec3(.32,.275,.20)*(.9+.15*fine);if(e<.10)c=vec3(.36,.32,.24);
       if(e>1.){vec3 hedge=vec3(.028,.056,.016)*(.55+.9*fine);c=mix(hedge,vec3(.075,.135,.030)*(.55+.9*blade),smoothstep(.30,.36,e-1.));}
     }else{
       vec4 z_=texture2D(uZones,vec2(vP.x/${f(TURN)},(vAt.y+.5)/${f(STEPS)}));float kind=floor(z_.r*3.19+.5),rim=z_.g*32.;
-      vec3 grass=mix(vec3(.066,.128,.026),vec3(.110,.165,.036),smoothstep(.3,.7,wide))*(.62+.76*mix(.5,blade,near_));
+      vec3 grass=mix(vec3(.066,.130,.030),vec3(.100,.165,.042),smoothstep(.3,.7,wide))*(.62+.76*mix(.5,blade,near_));
       c=grass;
-      if(kind>2.5){float rows=.5+.5*sin(vP.z*2.1);c=mix(vec3(.38,.27,.085),vec3(.27,.185,.055),mix(.5,rows,near_))*(.7+.6*mix(.5,fine,near_));}
+      if(kind>2.5){float rows=.5+.5*sin(vP.z*2.1);c=mix(vec3(.17,.25,.07),vec3(.42,.34,.12),mix(.5,rows,near_))*(.7+.6*mix(.5,fine,near_));}
       else if(kind>1.5)c=vec3(.028,.052,.017)*(.6+.8*fine);
       else if(kind>.5)c=mix(c,vec3(.17,.155,.125),smoothstep(.03+w*.02,.0,abs(vAt.x-3.18)-.05)*.8);
       c=mix(vec3(.026,.050,.015)*(.6+.8*fine),c,smoothstep(.9,1.5,rim));                                          // hedges between them
@@ -326,7 +325,7 @@ function hub(u) {
       body: `
     float a=vP.x/${f(R)},g=texture2D(uGrain,vec2(a*3.,vAt.y*.03)).a;c=vec3(.17,.18,.17)*(.6+.7*g);
     if(vAt.x>3.&&vAt.x<4.){float v=fract((a+uTime*.02)*${f(18 / TAU, 5)});c=mix(vec3(.025,.03,.032),vec3(.20,.21,.20),smoothstep(.0,.62,v)*step(v,.8));}
-    float k=fract(a*${f(36 / TAU, 5)})-.5,lamp=smoothstep(.30,.16,length(vec2(k*4.4,(vAt.x-1.5)*3.)));glow+=vec3(1.,.76,.46)*lamp*(.9+2.2*smoothstep(.1,.5,night_));`,
+    float k=fract(a*${f(36 / TAU, 5)})-.5,lamp=smoothstep(.30,.16,length(vec2(k*4.4,(vAt.x-1.5)*3.)));glow+=vec3(1.,.76,.46)*lamp*(.9+2.2*smoothstep(.1,.5,Eve(vP.x)));`,
     })
   )
 }

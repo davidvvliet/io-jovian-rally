@@ -218,6 +218,7 @@ export function objects({ once, loop, dull, low, band, noise, crack, embers, bel
       )
   })
 }
+const VOLCANO = [-29, -258, 260, 5.2e6] // where Io blows (blast.js, VENT): x, z, metres up to which nothing is missing, hertz times metres that get through
 export class Cues {
   constructor(rush) {
     this.r = rush
@@ -284,6 +285,9 @@ export class Cues {
         if (h?.spin > 2) hit('rChirp', 0.26, { at: 0.06, rate: 0.8 })
         return true
       }
+      case 'erupt':
+        if (r.race?.course.id === 0) r.s.off = r.place.through(r.race.player, ...VOLCANO)
+        return false // the old sound, from the volcano ahead of the grid. Who starts his last lap is 260 m away and has all of it
       case 'bomb':
         hit('cStone', 0.6, { rate: 0.8, rank: 3 })
         hit('rBoom', 0.4, { rate: 0.8, rank: 3 })

@@ -81,6 +81,11 @@ export const FACTS = {
     'Amalthea is a flying pile of rubble. More than half of it may be gaps.',
     'The moon Adrastea laps Jupiter in 7 hours. Jupiter itself needs almost 10 to turn.',
     "Adrastea's orbit is slowly shrinking. One day it will fall into Jupiter.",
+    "Nine storms sit at Jupiter's north pole: one in the middle and eight around it.",
+    "Each storm in the ring at Jupiter's north pole is wider than our Moon.",
+    "Jupiter's aurora never stops. It has hundreds of times the energy of Earth's.",
+    'Let go of a spinning town and you do not fall. You sail off in a straight line.',
+    'Under the town you weigh more than in its streets. You are further from the middle.',
   ],
 }
 export const JUPITER = [
@@ -106,6 +111,11 @@ export const HONEST = [
   { on: [4], line: 'The real ice is kilometres thick. We took a shortcut.' },
   { on: [0, 5], line: 'Real lava tubes have no racing line. Somebody had to put one in.' },
   { on: [6], line: 'The real ring is so thin you could hardly see it. We gave it more dust and big rocks.' },
+  { on: [118], line: "The ring lies over Jupiter's equator. We tilted the view and moved closer." },
+  {
+    on: [118],
+    line: 'A curtain of hot plasma can hold back air. In the lab it works, across a hole 3 millimetres wide.',
+  },
   { on: [118], line: 'Race fast enough against the spin and you would float. We hold you down a little.' },
   {
     on: [0, 1, 2, 3, 4, 5],

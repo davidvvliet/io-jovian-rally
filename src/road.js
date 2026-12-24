@@ -168,10 +168,18 @@ function roadObjects(scene, c, b) {
     if (ramp) b.mark(c.id === 0 && j === c.jumps.at(-1), () => jumpRamp(b, pt))
     else boostPad(b, pt)
   }
+  if (c.turn)
+    for (const r of c.road.routes?.list ?? [])
+      for (const p of r.pads)
+        boostPad(b, (x, z, h = 0) => {
+          const q = r.point(p.u + z - 2.6, p.q + x, {})
+          return [q.x, q.y + 0.4 + h, q.z]
+        })
   const start = c.at(0)
-  b.at([start.x, start.y - 0.5, start.z], [0, -start.a, 0], () =>
-    arch(b, c.id === 6 ? 'Jupiter ring' : c.data.name)
-  )
+  if (!c.turn)
+    b.at([start.x, start.y - 0.5, start.z], [0, -start.a, 0], () =>
+      arch(b, c.id === 6 ? 'Jupiter ring' : c.data.name)
+    )
   const lights = group(scene, start.x, start.y - 0.5, start.z)
   lights.rotation.y = -start.a
   const lamps = []
@@ -581,7 +589,7 @@ export function* layTrack(scene, c) {
       const p = c.at(s, x)
       b.at([p.x, p.y, p.z], [0, -p.a + a, 0], () => laneSign(b))
     }
-  scene.userData.routes = yield* routesLook(scene, c, b)
+  scene.userData.routes = c.turn ? null : yield* routesLook(scene, c, b)
   yield
   const tick = roadObjects(scene, c, b)
   scene.userData.rail = b.finish(scene)

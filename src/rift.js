@@ -441,7 +441,7 @@ export class Rift {
       r.set('above', 'fRoar', t, 0.55 * min(1, sum), 0.36, side * 0.5, 0.1, r.world, 1)
     this.fault(t, p, c, race)
   }
-  // It slips when the first kart passes metre `seen` of the lap; while the player is near it (from, to) it waits for him. When a race begins, or nobody has listened for a while, nothing slips
+  // Ice never slips back: a leader who is knocked over the line backwards and comes again changes nothing. It slips when the first kart passes metre `seen` of the lap; while the player is near it (from, to) it waits for him. Who drives in one of the grooves has his own one, and for him the ice holds still until he is out. When a race begins, or nobody has listened for a while, nothing slips
   fault(t, p, c, race) {
     if (!SLIP) return
     const r = this.r,
@@ -451,11 +451,12 @@ export class Rift {
     let lead = p.s
     for (const k of race.cars ?? []) lead = max(lead, k.s)
     const me = ((p.s % l) + l) % l,
-      want = clamp(floor((lead - (me > S.from && me < S.to ? 0 : S.seen)) / l), 0, 2)
+      own = /^groove(\d)/.exec(r.place.here?.r.id),
+      want = own ? +own[1] : clamp(floor((lead - (me > S.from && me < S.to ? 0 : S.seen)) / l), 0, 2)
     if (this.time === undefined || now < this.time || now - this.time > 0.5) {
       this.lap = want
       this.at = null
-    } else if (want !== this.lap) {
+    } else if (want > this.lap) {
       this.lap = want
       this.at = now
       this.heard = false

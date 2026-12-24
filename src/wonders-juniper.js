@@ -8,23 +8,39 @@ import { raceLine } from './surface.js'
 import { R, TURN, END, LAND, shore, near } from './juniper.js'
 import { light, matter, PLACE, HEAD, WORLD } from './juniper-light.js'
 import { planning, dice, CREEK } from './juniper-plan.js'
-import { bake, townMap, land, street, floors, creek } from './juniper-ground.js'
+import { domes } from './juniper-dome.js'
+import { film } from './juniper-film.js'
+import { barrier } from './juniper-barrier.js'
+import { creek } from './juniper-water.js'
+import { bake, townMap, land, street, floors, PIECES } from './juniper-ground.js'
 import { pictures } from './juniper-paint.js'
 import { hull, bridges, glassRoad, crossingLamps } from './juniper-steel.js'
 import { hillside, titled } from './juniper-hill.js'
-import { wetness, nearest, shower, spray } from './juniper-rain.js'
+import { wetness, roofs, nearest, shower, spray, motes } from './juniper-rain.js'
+import { wading } from './juniper-roofs.js'
+import { day } from './juniper-day.js'
 import { posts } from './juniper-marks.js'
 import { mirrors } from './juniper-glass.js'
 import { clouds, shafts } from './juniper-air.js'
+import './tomorrow.js'
+import { railway } from './juniper-rail.js'
+import { life } from './juniper-life.js'
+import { lanes } from './juniper-ways.js'
+import './juniper-floor.js'
+import { glow as doorglow, iris, DOOR } from './juniper-door.js'
+import { outside } from './juniper-outside.js'
+import { cut, see } from './juniper-cut.js'
+import { giant, GAZE, TOWARDS, SUN } from './juniper-jove.js'
 import { solidLetters, suburbSlices, suburbTextures, suburbMaterial, SunMap, Crowd } from './suburb.js'
 const { sin, cos, abs, max, min, hypot, round, ceil, sqrt, PI } = Math,
   TAU = PI * 2,
   lerp = (a, b, k) => a + (b - a) * k,
   f = (x, n = 4) => x.toFixed(n)
 // Where Jupiter stands when the grid lines up: how far round from straight down at the start line, how far off the axis, and its half
-// width. The station turns once in two laps: Jupiter lies under the glass road on the first lap and again in the dark of the last.
-const JOVE = [186, 55, 48].map((a) => (a * PI) / 180),
-  SPIN = TAU / 109
+// width. One turn in 27.25 s: at 180 m from the
+// axis that presses as hard as the karts feel it (2.6 x 3.5 m/s2, within 5 %), and the fountains lean by the same number. About two turns a lap
+const JOVE = [140, 48, 50.5].map((a) => (a * PI) / 180),
+  SPIN = TAU / 27.25
 
 // ---- The bend, for everything the game itself brings along
 const FLAT = `
@@ -40,7 +56,9 @@ vec3 inTown(vec3 c,float add,float own){
   vec3 l=pow(max(c,0.),vec3(2.2));
   if(add<.5){
     float n=Night(vFlat.x),s=townSun(vFlat+vec3(0.,.35,0.));
-    vec3 day=mix(vec3(.40,.45,.55),vec3(1.),s)*mix(vec3(1.),vec3(.92,.62,.42),uDusk.z),dark=min(vec3(.135,.165,.235)+Lamps(vFlat)*1.7+Jove(vFlat,vec3(0.,1.,0.))*1.1+Beams(vFlat,vec3(0.,.3,0.))*.6,vec3(1.15));
+    vec3 day=mix(vec3(.40,.45,.55),vec3(1.),s)*mix(vec3(1.),vec3(.92,.62,.42),uDusk.z),dark=day,lamp=n>0.||uDusk.y>0.?Lamps(vFlat):vec3(0.),beam=uBeams>0?Beams(vFlat,vec3(0.,.3,0.)):vec3(0.);
+    if(n>0.)dark=min(vec3(.135,.165,.235)+lamp*1.7+Jove(vFlat,vec3(0.,1.,0.))*1.1+beam*.6,vec3(1.15));
+    if(uDusk.y>0.)day=mix(day,vec3(.27,.32,.40)+lamp*1.1+beam*.4,uDusk.y);
     l*=mix(mix(day,dark,smoothstep(0.,.75,n)),vec3(1.),own);
   }
   return pow(Air(l,vSeen,add),vec3(.4545));
@@ -76,7 +94,7 @@ function lens(scene, u) {
       s.uniforms.uDusk = u.uDusk
       s.fragmentShader =
         (o.userData.raw ? 'uniform vec4 uDusk;' : '') +
-        s.fragmentShader.replace('float a=dark*fade;', 'float a=dark*fade*(1.-.75*uDusk.w);')
+        s.fragmentShader.replace('float a=dark*fade;', 'float a=dark*fade*(1.-.75*max(uDusk.w,uDusk.y*.9));')
     } // no sun, no hard shadow
     if (o.userData.raw) return
     Object.assign(s.uniforms, u)
@@ -123,97 +141,6 @@ function lens(scene, u) {
 
 // ---- Space, seen through the windows, with the haze of the town before it. A full screen behind everything: the ray is turned from the
 // driver's own upright into the frame of the station, and from there into the frame of the stars.
-const BELTS = [
-  [-1, 0x766554],
-  [-0.92, 0x8d7a61],
-  [-0.86, 0xa99778],
-  [-0.83, 0x887665],
-  [-0.72, 0xab946e],
-  [-0.7, 0xdbc79c],
-  [-0.66, 0xbeab8a],
-  [-0.58, 0x947454],
-  [-0.53, 0x806454],
-  [-0.51, 0xc29265],
-  [-0.46, 0xe7d5ad],
-  [-0.375, 0xf3e5c9],
-  [-0.34, 0xe4c498],
-  [-0.31, 0x995737],
-  [-0.24, 0xa0603a],
-  [-0.21, 0xd8925f],
-  [-0.17, 0xe5c494],
-  [-0.14, 0xffefcd],
-  [-0.03, 0xe5c99d],
-  [0.003, 0xf9e6bf],
-  [0.066, 0xf2d6ac],
-  [0.115, 0xd9ac79],
-  [0.15, 0xbb7753],
-  [0.17, 0x9a5739],
-  [0.26, 0xb7734f],
-  [0.29, 0xaa7050],
-  [0.36, 0xdcb580],
-  [0.385, 0xf8e2b9],
-  [0.43, 0xf1e2c9],
-  [0.46, 0xc2a279],
-  [0.525, 0xe0cca8],
-  [0.54, 0xb69970],
-  [0.65, 0xab8663],
-  [0.69, 0x907255],
-  [0.76, 0xb69b7e],
-  [0.81, 0x9a856f],
-  [0.84, 0x776656],
-  [0.95, 0x695a50],
-  [1.1, 0x605449],
-]
-let globe
-function planet(run) {
-  // longitude and latitude of the whole planet, painted once by the graphics card
-  if (globe) return globe
-  const strip = new Uint8Array(1024 * 4)
-  for (let i = 0, k = 0; i < 1024; i++) {
-    const y = i / 512 - 1
-    while (k < BELTS.length - 2 && y >= BELTS[k + 1][0]) k++
-    let t = (y - BELTS[k][0]) / (BELTS[k + 1][0] - BELTS[k][0])
-    t = t * t * (3 - 2 * t)
-    ;[16, 8, 0].forEach(
-      (s, q) => (strip[i * 4 + q] = lerp((BELTS[k][1] >> s) & 255, (BELTS[k + 1][1] >> s) & 255, t))
-    )
-    strip[i * 4 + 3] = 255
-  }
-  const map = new T.DataTexture(strip, 1024, 1)
-  map.minFilter = map.magFilter = T.LinearFilter
-  map.needsUpdate = true
-  const t = new T.WebGLRenderTarget(4096, 2048, {
-    depthBuffer: false,
-    generateMipmaps: true,
-    minFilter: T.LinearMipmapLinearFilter,
-    wrapS: T.RepeatWrapping,
-    anisotropy: 8,
-  })
-  run(
-    t,
-    `uniform sampler2D belt;
-  float n2(vec2 p,float x){return F(p,x)*2.-1.;}
-  void main(){
-    float lon=u.x*64.,lat=u.y*2.-1.;                      // 64 cells round: every octave closes on itself
-    float jet=sin(lat*23.)*.5;vec2 w=vec2(n2(vec2(lon*.5,lat*9.),32.),n2(vec2(lon,lat*16.)+7.,64.));
-    float eddy=n2(vec2(lon*2.+w.x*2.2+jet*3.,lat*34.+w.y*2.4),128.),curl=n2(vec2(lon*4.+eddy*3.+w.x*4.,lat*70.+eddy*2.),256.);
-    vec2 d=vec2((fract(u.x-.30+.5)-.5)*6.2832/.17,(lat-.318)/.085);float spot=length(d),turn=spot+.06*eddy;
-    float line=lat+.016*w.x+.013*eddy+.006*curl-.085*d.y*pow(clamp((2.3-spot)*.8,0.,1.),2.);
-    vec3 c=texture2D(belt,vec2(line*.5+.5,.5)).rgb;
-    float streak=n2(vec2(lon*1.5+w.y*3.,line*150.),96.)*.16+n2(vec2(lon*4.+eddy*2.,line*330.),256.)*.11;
-    float festoon=smoothstep(.35,.75,n2(vec2(lon+lat*60.,lat*14.),64.))*exp(-pow((lat-.05)/.05,2.));c=mix(c,vec3(.50,.52,.58),festoon*.35);
-    c*=1.+streak+.10*curl;
-    float a=atan(d.y,d.x)+turn*13.;vec3 storm=mix(vec3(.72,.30,.15),vec3(.80,.46,.28),.5+.5*sin(a+eddy*3.));storm=mix(storm,vec3(.96,.88,.72),smoothstep(.86,1.05,turn));storm=mix(storm,vec3(.70,.52,.38),smoothstep(1.12,1.35,turn));
-    c=mix(c,storm*(1.+streak*.7),smoothstep(1.5,1.12,turn));
-    for(int i=0;i<9;i++){float q=float(i);vec2 o=vec2((fract(u.x-q*.111-.03*sin(q*7.)+.5)-.5)*6.2832/.05,(lat-.545)/.024);float r=length(o)+.12*eddy;c=mix(c,vec3(.95,.91,.82)*(1.+.12*sin(atan(o.y,o.x)+r*9.)),smoothstep(1.1,.7,r)*.8);}
-    gl_FragColor=vec4(clamp(c,0.,1.),1.);
-  }`,
-    { belt: { value: map } }
-  )
-  map.dispose()
-  globe = t.texture
-  return globe
-}
 function space(u, sky) {
   const m = new T.Mesh(
     new T.PlaneGeometry(2, 2),
@@ -222,7 +149,7 @@ function space(u, sky) {
       depthWrite: false,
       uniforms: { ...u, ...sky },
       vertexShader: `varying vec3 vRay;void main(){vRay=transpose(mat3(viewMatrix))*vec3((position.x+projectionMatrix[2][0])/projectionMatrix[0][0],(position.y+projectionMatrix[2][1])/projectionMatrix[1][1],-1.);gl_Position=vec4(position.xy,.99999,1.);}`,
-      fragmentShader: `${HEAD}uniform sampler2D stars,globe;uniform vec3 jove,axis,starSun;uniform float wide,uTurn,spinning;varying vec3 vRay;
+      fragmentShader: `${HEAD}uniform float uOut;uniform sampler2D stars,uGrain;uniform vec3 jove,starSun;uniform float wide,uTurn;${GAZE}varying vec3 vRay;
       void main(){
         vec3 v=normalize(vRay);float a=cameraPosition.x/${f(R)},ca=cos(a),sa=sin(a),b=uTurn,cb=cos(b),sb=sin(b);
         vec3 r=vec3(ca*v.x-sa*v.y,sa*v.x+ca*v.y,v.z);r=vec3(cb*r.x-sb*r.y,sb*r.x+cb*r.y,r.z);
@@ -230,22 +157,21 @@ function space(u, sky) {
         float oy=cameraPosition.y-${f(R)},A=max(dot(v.xy,v.xy),1e-5),B=oy*v.y,k=(-B+sqrt(max(B*B-A*(oy*oy-${f(R * R)}),0.)))/A;if(v.z<0.)k=min(k,(${f(-END)}-cameraPosition.z)/v.z);
         vec3 w3=abs(r);vec2 on=w3.x>w3.y&&w3.x>w3.z?r.yz/w3.x+vec2(0.,step(0.,r.x)*3.1):w3.y>w3.z?r.zx/w3.y+vec2(5.,step(0.,r.y)*2.7):r.xy/w3.z+vec2(9.,step(0.,r.z)*3.7);on*=vec2(.125,.62);on.y=1.-abs(mod(on.y,2.)-1.);float fine=max(length(dFdx(r)),length(dFdy(r)));   // the map repeats sideways only: up and down it is folded
         vec3 s=textureGrad(stars,on,vec2(fine*.125,0.),vec2(0.,fine*.62)).rgb;
-        float n=uDusk.w;vec3 c=(s.r*vec3(.32,.35,.45)*.30+vec3(.9,.94,1.)*s.g+vec3(1.,.86,.7)*s.b);c=c*c*mix(1.5,2.6,n);
+        float n=uDusk.w;vec3 c=(s.r*vec3(.32,.35,.45)*.30+vec3(.9,.94,1.)*s.g+vec3(1.,.86,.7)*s.b);c=c*c*mix(1.5,2.6,max(n,uOut));
         // Jupiter as a ball: from so near one sees only the cap that faces us
         float D=1./wide,h=dot(r,jove),q=h*h-1.+wide*wide;
         if(h>0.&&q>-.012){
           float away=sqrt(max(1.-h*h,0.))/wide;
-          if(q>0.){float t=(h-sqrt(q))*D;vec3 p=r*t-jove*D,e=normalize(cross(axis,jove)),g=cross(e,axis);
-            float lat=dot(p,axis),lon=atan(dot(p,e),dot(p,g));vec2 at=vec2(lon*.1591549+.30+spinning,lat*.5+.5);
-            vec3 t2=textureGrad(globe,at,vec2(dFdx(lat),0.)*.3,vec2(0.,dFdy(lat))*.5).rgb;t2*=t2;
-            float mu=max(dot(p,starSun),0.),rim=max(dot(p,-r),0.),day=smoothstep(-.04,.30,dot(p,starSun));
-            t2=mix(vec3(dot(t2,vec3(.3,.6,.1))),t2,1.35);c=max(t2,0.)*(.10+1.9*pow(mu,.72))*day*mix(.55,1.,pow(rim,.45))+vec3(.0016,.002,.004);
+          if(q>0.){float t=(h-sqrt(q))*D;vec3 p=r*t-jove*D,t2=Jove(p);
+            float mu=dot(p,starSun),rim=max(dot(p,-r),0.),day=smoothstep(-.09,.05,mu);
+            t2=mix(vec3(dot(t2,vec3(.3,.6,.1))),t2,1.10);c=max(t2,0.)*1.55*pow(clamp((mu+.09)/1.09,0.,1.),.80)*day*mix(.30,1.,pow(rim,.55))+vec3(.0016,.002,.004);
           }
-          c+=vec3(1.,.78,.52)*exp(-abs(away-1.)*150.)*.10*smoothstep(-.2,.6,dot(normalize(r-jove*h),starSun));
+          c+=vec3(1.,.78,.52)*exp(-abs(away-1.)*150.)*.10*smoothstep(-.05,.55,dot(normalize(r-jove*h),starSun));
         }
         // Old panes: a breath of green, the sky of the town in them where one looks along the glass
-        c=c*vec3(.94,.98,.96);
-        c=mix(c,Air(c,v*k,0.),mix(.34,1.,n));
+        c=c*mix(vec3(.94,.98,.96),vec3(1.),uOut);
+        float side_=v.z<0.&&(${f(-END)}-cameraPosition.z)/v.z<k+.01?0.:1.-uOut,g_=max(dot(v,castSun),0.);c=c*mix(1.,.45,side_*(1.-n))+side_*(uAir*vec3(.62,.80,.98)*(.50+.34*v.y)+uSunset*(pow(g_,6.)*.55+g_*.10))*(1.-n)*.76;
+        if(uOut<1.)c=mix(c,Air(c,v*k,0.),mix(.34,1.,n)*(1.-uOut));
         gl_FragColor=vec4(townTone(c),1.);}`,
     })
   )
@@ -325,7 +251,7 @@ function sparks(bulbs, u) {
       blending: T.AdditiveBlending,
       uniforms: u,
       vertexShader: `attribute vec3 tone;attribute vec2 size;uniform float uTall;varying vec3 c;${HEAD}
-      void main(){vec3 p=position;float n=step(size.y,Night(p.x)-.0001);mat3 q;townRoll(p,q);vec4 mvPosition=viewMatrix*vec4(p,1.);float d=length(mvPosition.xyz);mvPosition.xyz*=1.-.4/max(d,1.);gl_Position=projectionMatrix*mvPosition;
+      void main(){vec3 p=position;float n=step(size.y,Eve(p.x)-.0001);mat3 q;townRoll(p,q);vec4 mvPosition=viewMatrix*vec4(p,1.);float d=length(mvPosition.xyz);mvPosition.xyz*=1.-.4/max(d,1.);gl_Position=projectionMatrix*mvPosition;
         float px=size.x*uTall*1.055*projectionMatrix[1][1]/max(gl_Position.w,.1),least=uTall*.0044,soft=clamp(px/least,0.,1.);gl_PointSize=clamp(px,least,uTall*.264);c=tone*n*mix(1.,Clear(d),.6)*mix(1.5*soft+.25,.42,smoothstep(3.,40.,px));if(n<.5)gl_Position=vec4(2.,2.,2.,1.);}`,
       fragmentShader:
         'varying vec3 c;void main(){float r=length(gl_PointCoord*2.-1.),a=max(0.,1.-r);gl_FragColor=vec4(pow(c*(a*a*a+.6*exp(-r*r*40.)),vec3(.4545)),1.);}',
@@ -343,6 +269,7 @@ function sparks(bulbs, u) {
 export function town(scene, c) {
   let ms = 0,
     put = '',
+    alive,
     beams,
     bulbs,
     copies,
@@ -352,7 +279,11 @@ export function town(scene, c) {
     mist,
     pick,
     pics,
-    card = null
+    card = null,
+    beyond = null,
+    show = null,
+    dust = null,
+    leaves = null
   const L = light()
   scene.fog.near = 9000
   scene.fog.far = 9900 // the haze is ours
@@ -397,39 +328,39 @@ export function town(scene, c) {
     own[k] = u[k]
   const sky = {
     stars: { value: null },
-    globe: { value: null },
-    jove: vec([sin(JOVE[0]) * sin(JOVE[1]), -cos(JOVE[0]) * sin(JOVE[1]), -cos(JOVE[1])]),
-    axis: vec([0.16, 0.42, -0.893]),
-    starSun: vec([0, 1, 0]),
+    flow: { value: null },
+    marks: { value: null },
+    belt: { value: null },
+    jove: vec(TOWARDS),
+    starSun: vec(SUN),
     wide: { value: sin(JOVE[2]) },
     uTurn: { value: 0 },
-    spinning: { value: 0 },
   }
-  sky.axis.value.normalize()
-  {
-    const j = sky.jove.value
-    sky.starSun.value.set(-j.x * 0.62 + 0.55, -j.y * 0.62 + 0.25, -j.z * 0.62 + 0.35).normalize()
-  } // so that the side we see is mostly lit
+  const all = [],
+    cuts = []
   const mesh = (m, order = 4) => {
     m.frustumCulled = false
     m.userData.far = true
     m.renderOrder ||= order
     scene.add(m)
+    all.push(m)
     return m
   } // near things first, so the dear pixels are drawn once
   const paint = (gl) => {
     if (u.uGrain.value) return
     const b = bake(gl)
     u.uGrain.value = b.grain
-    sky.globe.value = planet(b.run)
+    const J = giant(b.run)
+    for (const k in J) sky[k].value = J[k]
   }
   function* raise() {
     yield // the frame of the click has enough to do
     const kit = { ...(yield* suburbSlices()) }
-    kit.title = solidLetters('JUNIPER HEIGHTS', { high: 11, deep: 0.9 })
+    kit.title = solidLetters('JUNIPER HEIGHTS', { high: 11, deep: 0.9, color: 0xa89a78 })
     yield
     pics = yield* suburbTextures()
     const P = yield* planning(c, kit)
+    u.uDry.value = roofs(P, kit)
     yield
     u.uMap.value = townMap(P)
     yield
@@ -443,16 +374,26 @@ export function town(scene, c) {
     mesh(yield* street(c, P, u, raceLine), 3).name = 'street'
     yield
     mesh(floors(P, u))
-    mesh(creek(CREEK, c, u))
+    lanes(c, P, u, PIECES).forEach((m) => mesh(m, 3))
+    yield
+    mesh(creek(CREEK, c, P, u), 5)
     yield
     for (const part of [() => hull(c, u), () => bridges(c, u), () => hillside(u, titled(kit.title))]) {
       part().forEach((m) => mesh(m))
       yield
     }
     mesh(glassRoad(c, u, raceLine)).renderOrder = 1
+    mesh(barrier(P, u))
+    if (P.rail) mesh(railway(P, u)).name = 'railway'
     beams = shafts(u)
-    scene.add(clouds(u), beams)
-    const material = suburbMaterial(pics, { ...u, wet: u.uWet }, WORLD)
+    scene.add(clouds(u), beams, doorglow(u))
+    leaves = mesh(iris(u))
+    yield
+    beyond = outside(c, u)
+    beyond?.list.forEach((m) => mesh(m))
+    scene.add((dust = motes(u)))
+    yield
+    const material = suburbMaterial(pics, { ...u, wet: u.uWet }, '#define TOWN_IN\n' + WORLD)
     copies = []
     bulbs = crossingLamps(c)
     let n0 = 0
@@ -482,6 +423,14 @@ export function town(scene, c) {
       b.lin = b.c.map((v) => (v / 255) ** 2.2)
       b.power ??= 1
     }
+    alive = life(P, copies, c, u, R)
+    alive.water.forEach((m) => mesh(m, 5))
+    {
+      const m = domes(P, u)
+      if (m) mesh(m, 6)
+    }
+    show = film(P, u)
+    if (show) mesh(show)
     yield
     u.uGlow.value = yield* pools(bulbs)
     mesh(sparks(bulbs, u))
@@ -490,10 +439,28 @@ export function town(scene, c) {
     rain = shower(u)
     mist = spray(u)
     pick = nearest(u, bulbs)
+    for (const m of all) {
+      if (beyond?.list.includes(m) || m === leaves) continue
+      const q = cut(m)
+      if (q) {
+        cuts.push(q)
+        yield
+      }
+    }
     scene.add(rain, mist)
     glass = mirrors(scene, c)
+    for (const m of [...all, ...copies.flatMap((k) => k.levels.map((l) => l?.m))])
+      if (m && !alive.water.includes(m)) {
+        m.updateMatrixWorld(true)
+        m.matrixAutoUpdate = false
+      }
     casts = copies
-      .filter((k) => !/^(flowers|kite|wires|banner|rainsign|birdbath)$/.test(k.name))
+      .filter(
+        (k) =>
+          !/^(flowers|kite|wires|banner|rainsign|birdbath|needletop|railcar|railnose|mower|robodog|waterer|stones|bed)$/.test(
+            k.name
+          )
+      )
       .map((k) => k.cast((t) => t.z <= END + 4))
       .filter(Boolean)
     put = Object.entries(P.put)
@@ -523,6 +490,7 @@ export function town(scene, c) {
   let clock = 0
   const far6 = new Float64Array(6),
     fwd = new T.Vector3()
+  const now = day(0)
   let race = null,
     fresh = true,
     zero = 0,
@@ -532,6 +500,10 @@ export function town(scene, c) {
   const finish = () => {
     if (!up) tick.build(1e9)
   }
+  const jove = (t) => {
+    const j = JOVE[0] - t * SPIN
+    u.uJove.value.set(sin(j) * sin(JOVE[1]), -cos(j) * sin(JOVE[1]), -cos(JOVE[1]))
+  } // where he stands after t seconds, seen from the turning town
   const tick = (t) => {
     finish()
     if (fresh) {
@@ -545,26 +517,32 @@ export function town(scene, c) {
     }
     age = t - zero
     u.uTime.value = age
-    // The sun goes down from the moment the last lap began, whoever looks and however late: a replay or a film has the same evening
-    const laps = c.data.laps ?? 3
-    done = race?.times
-    if (!race || race.player.lap < laps) last = -1
-    else if (done.length < laps - 1) {
-      if (last < 0) last = race.time
-    } else {
-      last = 0
-      for (let i = 0; i < laps - 1; i++) last += done[i]
+    alive.step(age)
+    // The race clock says what time it is, for everybody the same: a replay or a film has the same evening. hour alone (ending, stills) means: after the shower
+    const o = scene.userData
+    day(o.clock ?? race?.time ?? 0, now, race?.laps)
+    alive.park(o.clock ?? race?.time ?? 0, race?.cpu?.seed ?? 0)
+    beyond?.step(race, age)
+    if (o.hour !== undefined) {
+      now.hour = o.hour
+      now.rain = now.gloom = o.rain ?? 0
+      now.wet = o.hour > 0.3 ? 1 : 0
+      now.flood = now.wet
+      now.flow = now.flood * age
     }
-    const h = scene.userData.hour ?? (last >= 0 ? min(1, max(0, (race.time - last) / 34)) : 0)
-    if (h !== L.hour) L.set(h)
+    if (now.hour !== L.hour || now.rain !== L.rain || now.wet !== L.wet || now.gloom !== L.gloom)
+      L.set(now.hour, now.rain, now.wet, now.gloom)
+    u.uFlood.value = now.flood
+    u.uFlow.value = now.flow
+    u.uIris.value = beyond ? now.door : 0
+    show?.step(now.hour)
     u.uWet.value = scene.userData.dry ? 0 : L.wet
     u.uRain.value = L.rain
     u.uPane.value
       .set(0.66, 0.49, 0.26)
       .multiplyScalar(1 - L.dark)
       .add(u.uJoveTone.value)
-    const j = JOVE[0] - age * SPIN
-    u.uJove.value.set(sin(j) * sin(JOVE[1]), -cos(j) * sin(JOVE[1]), -cos(JOVE[1]))
+    jove(age)
     u.uDusk.value.w = L.dark
     u.uDusk.value.z = min(1, L.hour * 2) * (1 - L.dark)
   }
@@ -591,39 +569,116 @@ export function town(scene, c) {
     seen = 0
     if (r) tick.busy = null
   }
+  // The menu's pictures of this course, 9.5 s each with a dark half second between them. First the deck outside: over its rail to Jupiter with his red spot, which keeps to the part that the menu leaves free.
+  // The town turns once in 27.25 s, so he moves; the lens goes along with him on a path of eight places. Then the court in the big bend by day, under the far end of the town
+  const under = c.road.routes?.list.find((r) => r.id === 'hull'),
+    here = {},
+    SHOT = [
+      [170, -1, 2.6, -30, 10],
+      [173, -1, 2.6, -22, 9],
+      [177, -1.5, 3.2, -19, 6],
+      [180, -2, 4.6, -22, -5],
+      [182, -2, 5.8, -35, -11],
+      [180, -1.8, 5.6, -50, -9],
+      [176, -1.5, 4.2, -56, 0],
+      [172, -1.2, 2.9, -47, 8],
+    ], // metres along, right of the middle, height, degrees to the right, degrees up
+    COURT = [
+      [941, 10, 8, -66, 5],
+      [961, 11, 9.2, -88, 2],
+    ],
+    PART = 9.5,
+    FIRST = 15.4
+  let veil = null
+  const lay = (cam, p, h, a, e) => {
+    const w = p.a + (a * PI) / 180,
+      g = (e * PI) / 180
+    cam.position.set(p.x, p.y + h, p.z)
+    cam.fov = 66
+    cam.lookAt(p.x + sin(w) * cos(g), p.y + h + sin(g), p.z - cos(w) * cos(g))
+    cam.updateProjectionMatrix()
+  }
+  const postcard = (cam, t) => {
+    // -> how far the town has turned, seconds
+    t = (((t + 0.35) % (2 * PART)) + 2 * PART) % (2 * PART)
+    const inside = t > PART,
+      f = t % PART,
+      dark = max(0, 1 - min(f, PART - f) / 0.35)
+    if (!veil) {
+      veil = new T.Mesh(
+        new T.PlaneGeometry(2, 2),
+        new T.ShaderMaterial({
+          uniforms: { dark: { value: 0 } },
+          vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+          fragmentShader: 'uniform float dark;void main(){gl_FragColor=vec4(.002,.004,.010,dark);}',
+          transparent: true,
+          depthTest: false,
+          depthWrite: false,
+        })
+      )
+      veil.name = 'veil'
+      veil.frustumCulled = false
+      veil.renderOrder = 1e6
+      scene.add(veil)
+    } else veil.visible = dark > 0
+    veil.material.uniforms.dark.value = dark * dark * (3 - 2 * dark)
+    if (inside) {
+      const [A, B] = COURT,
+        x = f / PART,
+        [s, q, h, a, e] = A.map((v, n) => v + (B[n] - v) * x)
+      lay(cam, c.at(s, q), h, a, e)
+    } else {
+      const k = ((((f + FIRST + 1) * SPIN) / TAU) % 1) * 8,
+        i = Math.floor(k),
+        g = k - i,
+        [s, q, h, a, e] = SHOT[0].map((_, n) => {
+          const [A, B, C, D] = [7, 0, 1, 2].map((d) => SHOT[(i + d) % 8][n])
+          return B + (g * (C - A + g * (2 * A - 5 * B + 4 * C - D + g * (3 * (B - C) + D - A)))) / 2
+        })
+      under.point(s, q, here)
+      lay(cam, here, h, a, e)
+    }
+    return f + FIRST - 5
+  }
   tick.before = (view) => {
     finish()
     const { gl, cam } = view
     u.uTall.value = gl.domElement.height
+    let turned = age
+    if (view.preview && !view.shot && under) {
+      turned = postcard(cam, view.panTime)
+      jove(turned)
+    } else if (veil) veil.visible = false
     paint(gl)
     cast.follow(gl, casts, u.sun.value, pics.skin)
     sky.stars.value = view.sky.dome.material.uniforms.stars.value
-    sky.uTurn.value = age * SPIN
+    sky.uTurn.value = turned * SPIN
     // Headlamps, and a light from outside: scene.userData.flash={x,y,z,r,g,b}
-    if (L.dark > 0 || L.hour > 0.5)
+    if (L.dark > 0 || L.hour > 0.5 || L.gloom > 0)
       for (let i = 0; i < 6; i++) {
         const k = view.cars[i],
           b = u.uBeam.value[i]
         b.w = 0
         if (!k?.root.visible) continue
-        fwd.set(0, -0.1, -1).applyQuaternion(k.root.quaternion).normalize()
+        fwd.set(0, -0.1, 1).applyQuaternion(k.root.quaternion).normalize()
         const q = k.root.position
         b.set(q.x + fwd.x * 1.6, q.y + 0.75, q.z + fwd.z * 1.6, i ? 3 : 4.4)
         u.uAim.value[i].set(fwd.x, fwd.y, fwd.z, 0)
       }
     {
       let n = 0,
-        near = 0,
+        last = 0,
         next = 0
       const B = u.uBeam.value,
         A = u.uAim.value,
         q = cam.position
-      for (let i = 0; i < 6; i++) far6[i] = B[i].w > 0 ? (i ? hypot(B[i].x - q.x, B[i].z - q.z) : 0) : 1e9
+      for (let i = 0; i < 6; i++)
+        far6[i] = B[i].w > 0 ? (i ? hypot(near(B[i].x - q.x, TURN), B[i].z - q.z) : 0) : 1e9
       for (; n < 4; n++) {
         let k = 0
         for (let i = 1; i < 6; i++) if (far6[i] < far6[k]) k = i
         if (far6[k] > 130) break
-        near = far6[k]
+        last = far6[k]
         far6[k] = 1e9
         const l = hypot(A[k].x, A[k].z) || 1
         u.uLit.value[n].copy(B[k])
@@ -631,9 +686,9 @@ export function town(scene, c) {
       }
       if (n === 4) {
         next = min(...far6)
-        u.uLit.value[3].w *= min(1, max(0, (next - near) / 8))
+        u.uLit.value[3].w *= min(1, max(0, (next - last) / 8))
       } // the last one fades before another takes its place
-      u.uBeams.value = L.dark > 0 ? n : 0
+      u.uBeams.value = L.dark > 0 || L.gloom > 0 ? n : 0
     }
     {
       const l = scene.userData.flash,
@@ -650,10 +705,23 @@ export function town(scene, c) {
     u.uAhead.value.copy(ahead)
     const dt = min(0.1, max(0.001, age - clock))
     clock = age
-    rain.visible = L.rain > 0
-    mist.visible = L.wet > 0
+    const out = beyond ? beyond.look(cam) : 0
+    u.uOut.value = out
+    u.uThick.value = L.thick * (1 - 0.9 * out) // no air out there: razor sharp, black, and dry
+    if (dust) dust.visible = out > 0.3
+    rain.visible = L.rain > 0 && out < 0.5
+    let wade = 0
+    if (race)
+      for (let i = 0; i < 6; i++) {
+        const k = i ? race.cars[i - 1] : race.player,
+          w = u.uWay.value[i]
+        if (k) w.y += (wading(c, k) - w.y) * min(1, dt * 14)
+        if (w.y < 0.01) w.y = 0
+        wade += w.y
+      }
+    mist.visible = (L.wet > 0 || wade > 0) && out < 0.5
     beams.visible = L.dark < 0.99 // no sun, no shafts of it
-    if (L.wet > 0) {
+    if (L.wet > 0 || wade > 0) {
       u.uRush.value.copy(cam.position).sub(wasCam).divideScalar(dt)
       if (u.uRush.value.length() > 150) u.uRush.value.set(0, 0, 0)
       for (let i = 0; i < 6; i++) {
@@ -672,15 +740,15 @@ export function town(scene, c) {
           v = hypot(q.x - wasKart[i].x, q.z - wasKart[i].z) / dt
         if (v < 150) speed[i] += (v - speed[i]) * 0.2
         wasKart[i].copy(q)
-        fwd.set(0, 0, -1).applyQuaternion(k.root.quaternion)
+        fwd.set(0, 0, 1).applyQuaternion(k.root.quaternion)
         const l = hypot(fwd.x, fwd.z) || 1
-        way.set(fwd.x / l, 0, fwd.z / l, q.y - k.shade.position.y > 0.7 ? 0 : speed[i])
+        way.set(fwd.x / l, way.y, fwd.z / l, q.y - k.shade.position.y > 0.7 ? 0 : speed[i])
         tail.set(q.x - fwd.x * 2.5, q.y + 0.8, q.z - fwd.z * 2.5, 1)
         const b = k.uniforms?.burn?.value
         if (b) u.uFire.value[i].set(b.x, b.y, b.z).multiplyScalar(1.4)
         u.uFire.value[i].x += 0.35
       }
-      pick(cam.position, ahead, L.u.uDusk.value.x)
+      if (L.wet > 0) pick(cam.position, ahead, L.u.uDusk.value.x, L.u.uDusk.value.y)
     }
     wasCam.copy(cam.position)
     glass.draw(view.cars, race)
@@ -690,6 +758,14 @@ export function town(scene, c) {
       ty = 1 / p[5],
       tx = (1 + abs(p[8])) / p[0]
     for (const k of copies) k.pick(cam.position, e, tx, ty)
+    for (const q of cuts) see(q, cam.position, e, tx, ty)
+    beyond?.see(cam, out, e, tx, ty)
+    {
+      const a = (DOOR.x - cam.position.x) / R,
+        r = R - DOOR.y,
+        d = -(e[2] * (cam.position.x + r * Math.sin(a)) + e[6] * (R - r * Math.cos(a)) + e[10] * -END + e[14])
+      leaves.visible = d > -DOOR.r
+    } // the great door, unless it is behind us
   }
   tick.before.dispose = () => {}
   tick.dispose = () => {

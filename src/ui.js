@@ -47,9 +47,18 @@ export const format = (t) => {
   return num(ms / 60000) + ':' + num((ms / 1000) % 60) + '.' + String(ms % 1000).padStart(3, '0')
 }
 export const place = (n) => n + (['th', 'st', 'nd', 'rd'][n] || 'th')
+const waysOn = (c) =>
+  (c.road.routes?.list ?? [])
+    .filter((r) => r.kind !== 'catch')
+    .map((r) => ({
+      r,
+      at: Array.from({ length: Math.ceil(r.long / 6) + 1 }, (_, i) =>
+        r.point(Math.min(r.long, i * 6), 0, {})
+      ),
+    }))
 const coords = (c) => {
   const flat = c.turn ? chart : (n) => n,
-    nodes = c.nodes.map(flat),
+    nodes = [...c.nodes, ...(c.turn ? waysOn(c).flatMap((w) => w.at) : [])].map(flat),
     xx = nodes.map((n) => n.x),
     zz = nodes.map((n) => n.z)
   const a = Math.min(...xx),
