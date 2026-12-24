@@ -229,7 +229,7 @@ export const ROADS = {
     edges: [
       [-1, 292, 440, 'apron', 7.4, 60],
       [-1, 672, 756, 'apron', 7.4, 30],
-      [1, 734, 910, 'apron', 11, 50],
+      [1, 734, 910, 'apron', 5.5, 30],
       [-1, 1180, 1260, 'apron', 7, 34],
       [1, 1236, 1340, 'apron', 10, 46],
       [-1, 1318, 1470, 'apron', 7.4, 60],
@@ -464,7 +464,9 @@ export class Road {
       }
     }
     if (!w.over) return null
-    w.guide = over > 0 && air > TOP[this.kind(s, q)]
+    w.guide =
+      over > 0 &&
+      (air > TOP[this.kind(s, q)] || (q > 0 && air !== 0 && this.c.wall?.full(wrap(s, this.c.len)) > 0.1))
     if (w.guide && this.tall(s, q) > air) w.guide = false // something stands there that high
     w.turn = 0
     w.back = this.data ? side - w.over - 0.17 * Math.sign(w.over) : q * (HALF + ROOM - 0.17) // where to put the kart

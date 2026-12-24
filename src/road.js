@@ -5,6 +5,10 @@ import * as T from 'three'
 import { finishBuild, Batch, PI, TAU, random, clamp, lerp, part, makeCanvas, shadow, group } from './mesh.js'
 import { angle, HALF } from './course.js'
 import { surfaceMaterial } from './surface.js'
+import { land } from './callisto.js'
+import { trails } from './trails.js'
+import { flank, sets, breach } from './great.js'
+import { lanesOn } from './lanes.js'
 import { trackside } from './edges.js'
 import { stripes } from './iceways.js'
 import { mouths, lowered, crossed, routesLook } from './routes-look.js'
@@ -340,7 +344,11 @@ export function* layTrack(scene, c) {
   const accent = c.data.accent ?? accents[id],
     center = c.center,
     rocks = new Batch(),
-    sites = [...landmarkSites(c).filter((q) => !q.late), ...(c.id < 4 ? [{ ...c.at(-12, 22), r: 17 }] : [])]
+    sites = [
+      ...landmarkSites(c).filter((q) => !q.late),
+      ...(c.id < 4 ? [{ ...c.at(-12, 22), r: 17 }] : []),
+      ...(c.id === 3 ? [{ x: -39, z: 88, r: 28 }] : []),
+    ]
   const point = (s, x, y = 0) => {
     const p = c.at(s, x)
     return [p.x, p.y + y, p.z]
@@ -358,7 +366,16 @@ export function* layTrack(scene, c) {
   if (c.id === 1 && road.routes) stripes(c, b)
   if (road.fork && !c.id) forkSign(b, c)
   const hole = c.id === 0 ? dip(c) : null // room for the launch site
-  if (c.data.floor !== false)
+  if (c.id === 3)
+    (yield* land(
+      scene,
+      c,
+      { sink: (x, z) => Math.max(edge.sink(x, z), low(x, z)), own: lowered(c, true) },
+      landmarkSites(c),
+      surfaceMaterial
+    ),
+      trails(scene, c, landmarkSites(c)))
+  if (c.id !== 3 && c.data.floor !== false)
     yield* carve(
       groundSheet(
         scene,
@@ -589,10 +606,20 @@ export function* layTrack(scene, c) {
       const p = c.at(s, x)
       b.at([p.x, p.y, p.z], [0, -p.a + a, 0], () => laneSign(b))
     }
-  scene.userData.routes = c.turn ? null : yield* routesLook(scene, c, b)
+  scene.userData.routes = c.turn
+    ? null
+    : c.id === 3
+      ? yield* lanesOn(scene, c)
+      : yield* routesLook(scene, c, b)
+  if (c.id === 3) {
+    sets(scene).after.push((yield* lanesOn(scene, c, true)).ground)
+    yield
+    flank(scene, c)
+  }
   yield
   const tick = roadObjects(scene, c, b)
   scene.userData.rail = b.finish(scene)
+  if (c.id === 3) breach(scene, c)
   scene.userData.rail.userData.marked = b.marked
   return tick
 }

@@ -8,9 +8,8 @@ export { CREEK } from './juniper-plan.js'
 export { tread } from './juniper-floor.js'
 export { parked } from './juniper-body.js'
 export { fall } from './cave.js'
-export const STAND = { until: 0, high: 0 },
-  foot = () => 0
-export const STRIKE = null
+export { STAND, foot } from './front.js'
+export { STRIKE } from './dust.js'
 export const CURTAIN = null,
   curtain = () => 0,
   inside = () => 0,

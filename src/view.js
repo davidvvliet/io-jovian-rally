@@ -15,8 +15,10 @@ import { buildTrack, glow, titleTrack } from './road.js'
 import { launcher } from './launch.js'
 import { Effects } from './effects.js'
 import { Tread } from './tread.js'
+import { iced, ink, tail } from './callisto-floor.js'
 import { ground_juniper_v1_is_here } from './tread.js'
-import { scroll } from './surface.js'
+import { tiles } from './tiles.js'
+import { scroll, dusty } from './surface.js'
 import { bonusWorld } from './bonus.js'
 import { wonder, warm } from './wonders.js'
 
@@ -72,6 +74,11 @@ function haze(scene, c) {
     c.surface === 4 ? 19 : 94,
     c.surface === 4 ? 167 : 474
   )
+  if (c.id === 3) {
+    scene.fog.color.set(0x0c0a09)
+    scene.fog.near = 420
+    scene.fog.far = 2600
+  } // no air: you see to the horizon
 }
 const sin = Math.sin,
   cos = Math.cos
@@ -285,6 +292,7 @@ export class View {
     const id = c.id,
       s = c.surface
     if (!scene.fog) haze(scene, c) // built ahead it has its own already, and some materials hold on to that
+    this.cam.far = id === 3 ? 2000 : 690
     this.noSky = !!stage?.scenery || id === 4 || c.data.sky === 'own'
     if (this.noSky) scene.background = scene.fog.color
     this.sky.planet.position.set(title ? 0.211 : 0.344, title ? 0.147 : 0.136, -1)
@@ -338,6 +346,7 @@ export class View {
     }
     this.track = buildTrack(scene, c)
     if (id < 4) this.landmarks = new Landmarks(scene, c)
+    if (id === 3) tiles(scene, (o, g, i) => (g.attributes.bone?.getX(i) > 0.5 ? Infinity : 0.5))
     if (preview) {
       if (c.data.place) warm(this.gl, scene, this.cam, this.scenery)
       return
@@ -431,7 +440,7 @@ export class View {
     yield
     this.effects = new Effects(scene)
     yield
-    this.effects.moon = s
+    this.effects.moon = c.id === 3 ? 'Swept' : s
     this.effects.gravityScale = 3.5
     this.effects.gravity = c.gravity
     this.tread = new Tread(this, c, race)
@@ -511,6 +520,7 @@ export class View {
       const on = this.c.tide?.share(this.c.tide.split(p.s) ?? 0, p.s, true) ?? 0
       this.shock = Math.max(this.shock, 0.08 + 0.12 * on)
     }
+    if (type === 'quake') this.shock = Math.max(this.shock, motion.matches ? 0.05 : 0.3)
     if (type === 'tone') this.wheels(16, strength + 1)
     if (type === 'snap') {
       this.ignition = 0.2
@@ -616,6 +626,7 @@ export class View {
       p = race.player
     this.push = Math.max(0, (this.push || 0) - 1.6 * STEP)
     fx.step(STEP)
+    if (this.c.id === 3) this.landmarks?.watch(p, race.cars)
     this.ignition = Math.max(0, (this.ignition || 0) - STEP)
     const c = this.c
     if (this.jolt) {
@@ -651,10 +662,15 @@ export class View {
             : 1
       const ground = car.air < 0.1
       const dust = ground && c.road.edge(car.s, car.side) > -0.3 && c.road.kind(car.s, car.side) !== 'apron'
-      const skid = ground && speed > 8 && !!car.drift
-      const front = ground && speed > 8 && car.wash > 0.2 ? car.wash : 0,
+      const skid = ground && speed > 8 && !!car.drift,
+        deep =
+          c.id === 3 && ground && speed > 8 && car.side > 500
+            ? Math.min(1, (speed * c.road.feel(car.s, car.side, race.time, speed).drag) / 12)
+            : 0
+      const front = Math.max(deep * 0.9, ground && speed > 8 && car.wash > 0.2 ? car.wash : 0),
         back = ground && speed > 8 && !skid ? Math.max(Math.abs(car.twist), car.loose) : 0
       const tread = this.tread.under(car)
+      if (front && race.dust) fx.colors = ink(fx, c, car.side, !iced(c, car.s, car.side))
       for (const i of front ? [-1, 1] : []) {
         const wx = x + 1.16 * i * cos(a) + 1.25 * sin(a),
           wz = z + 1.16 * i * sin(a) - 1.25 * cos(a),
@@ -679,13 +695,18 @@ export class View {
         const wheelX = x + 1.29 * i * cos(a) - 1.33 * sin(a),
           wheelZ = z + 1.29 * i * sin(a) + 1.33 * cos(a)
         const h = this.effects.terrain(wheelX, wheelZ, y) + 0.047
+        fx.skids.dry =
+          !!race.dust &&
+          (deep > 0 ||
+            (car.side > 500 ? !iced(c, car.s, car.side) : race.dust.under(car.s, car.side + 1.29 * i) > 0.57))
+        fx.colors = race.dust ? ink(fx, c, car.side, fx.skids.dry) : fx.soil
         fx.skid(
           n * 2 + (i + 1) / 2,
           wheelX,
           h,
           wheelZ,
           a,
-          tread ? tread.mark(skid || back > 0.2) : skid || back > 0.2
+          tread ? tread.mark(skid || back > 0.2) : skid || back > 0.2 || deep > 0.12
         )
         if (skid)
           fx.emit(
@@ -730,6 +751,8 @@ export class View {
             a
           )
         if (tread) tread.rear(car, n, i, wheelX, h, wheelZ, a, skid, back)
+        else if (race.dust && skid && speed > 12 && deep <= 0.1)
+          tail(fx, car, n, i, wheelX, h, wheelZ, a, chip)
         else if (ground && speed > 12)
           fx.emit(
             'dust',
@@ -739,11 +762,12 @@ export class View {
             vx,
             0,
             vz,
-            (dust ? 1.73 : skid ? 1.08 : back > 0.2 ? 1.6 : 0.21) * (n ? 0.35 : 1) * chip,
-            dust || skid || back > 0.2 ? 2 : 1,
+            ((dust ? 1.73 : skid ? 1.08 : back > 0.2 ? 1.6 : 0.21) + 4.5 * deep) * (n ? 0.35 : 1) * chip,
+            dust || skid || back > 0.2 || deep > 0.1 ? 2 : 1,
             h,
             a - 0.6 * i
           )
+        fx.colors = fx.soil
       }
       const push = car.boost > 0 ? 1 : !n && car.surge > 0.08 ? Math.min(1, car.surge) : 0
       if (push && !(car.burn > 0)) {
@@ -882,6 +906,7 @@ export class View {
     this.looks.begin()
     gl.clear()
     scroll(dt)
+    if (this.c?.id === 3) dusty(this.preview ? null : this.race?.dust)
     this.tide?.tick(race && this.c.clock !== null ? race.time : null, this.sky, this.effects?.skids)
     this.scenery(t)
     this.kit?.reflect()
@@ -989,7 +1014,7 @@ export class View {
         gl.domElement.height
       )
       this.aurora?.draw(cam, p)
-      this.shower?.draw(gl.domElement.height)
+      this.shower?.draw(gl.domElement.height, race?.count || 0)
       this.fracture?.draw(gl.domElement.height)
       this.ocean?.draw(t)
       this.blast?.draw(cam, this.cars, [p, ...race.cars])

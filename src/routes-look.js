@@ -39,6 +39,7 @@ function gates(c) {
     for (let d = -2; d <= 2; d++) G[q < 0 ? 0 : 1][wrap(Math.round(s) + d, L)] = 1
   }
   for (const r of list(c)) {
+    if (r.d.own) continue // rail and kerb stand there until the strike
     for (const m of r.mouths) for (let s = m.s0; s <= m.s1; s++) mark(s, m.side)
     for (let u = 0; u <= long(r); u += 1) {
       const p = r.point(u, 0, o),
@@ -57,6 +58,20 @@ function gates(c) {
         Math.abs(m.side) + off > c.road.half(m.s)
       )
         mark(m.s, q)
+      if (c.id === 3 && r.apron(u, -q) > 0.3 && !r.hole(u))
+        for (let x = r.half(u); ; x += 1.5) {
+          const y = Math.min(x, to),
+            e = r.point(u, -q * y, {}),
+            n = c.project(e.x, e.z, r.s(u))
+          if (
+            Math.abs(r.top(u, -q * y) - c.ground(e.x, e.z)) < 1.5 &&
+            n.side * q > 0 &&
+            Math.abs(n.side) < c.road.routes.rim(n.s, q) + 2.2 &&
+            Math.abs(n.side) > c.road.half(n.s)
+          )
+            mark(n.s, q)
+          if (y === to) break
+        }
     }
   }
   SETS.set(c, G)
@@ -90,13 +105,25 @@ const PLAIN = new WeakMap(),
     if (!r) PLAIN.set(c, (r = new Road(c)))
     return r
   }
+const scrap = (c, s, q) => {
+  const m = (d) => atMouth(c, s + d, q) || moved(c, s + d, q)
+  let a = 0,
+    b = 0
+  while (a < 18 && !m(-a - 1)) a++
+  while (b < 18 && !m(b + 1)) b++
+  return a + b < 18
+}
 export const mouths = (c) =>
   c.road.routes
     ? Object.create(c.road, {
         kind: {
           value: (s, q) => {
             const k = plain(c).kind(s, q)
-            return k === 'bridge' ? k : atMouth(c, s, q) || moved(c, s, q) ? 'mouth' : k
+            return k === 'bridge'
+              ? k
+              : atMouth(c, s, q) || moved(c, s, q) || (c.id === 3 && scrap(c, s, q))
+                ? 'mouth'
+                : k
           },
         },
         near: { value: (s, q) => Math.min(c.road.limit(s, q), c.road.routes.rim(s, q)) },
@@ -132,14 +159,23 @@ const around = (c, x, z, m, f) => {
     if (u > -m && u < r.long + m) f(r, u, q)
   }
 }
-export function lowered(c) {
+export function lowered(c, own = false) {
   if (!c.road.routes) return () => 0
   return (x, z) => {
     let k = 0
     const y = c.ground(x, z)
     around(c, x, z, 12, (r, u, q) => {
+      if (r.d.wild || !r.d.own === own) return
       const e = Math.abs(q) - wide(r, clamp(u, 0, r.long), q || 1)
-      if (e > 7 || u < -4 || u > r.long + 4 || r.roofed(u) || r.hole(u)) return
+      if (
+        (c.id === 3 && (u > r.long || e > 7 - 4.8 * clamp((u - r.long + 10) / 8))) ||
+        e > 7 ||
+        u < -4 ||
+        u > r.long + 4 ||
+        r.roofed(u) ||
+        r.hole(u)
+      )
+        return
       const h = r.top(clamp(u, 0, r.long), 0) - y
       if (h > 2.5) return
       k = Math.max(k, 1.3 - Math.min(0, h) * 1.15)

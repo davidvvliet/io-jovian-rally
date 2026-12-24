@@ -14,6 +14,7 @@ While you drive there are no words on the screen: your place, the lap, the time,
 | ![The five maps](docs/circuits.jpg) | ![The garage](docs/garage.jpg) |
 | ![Juniper Heights on the last lap: the steel deck under the turning town, and Jupiter with its Great Red Spot](docs/juniper-heights.jpg) | ![Power-ups on Io](docs/power-ups.jpg) |
 | ![The career](docs/career.jpg) | ![Fault Line on Ganymede](docs/fault-line.jpg) |
+| ![Thrown over the crater rings of Valhalla on Callisto](docs/valhalla-basin.jpg) | ![The great one strikes on lap one](docs/callisto-strike.jpg) |
 
 ## Play it
 
@@ -146,7 +147,18 @@ On the last lap the volcano over the start erupts, and lava shuts the mouth and 
 
 **On Ganymede, ride the aurora.** Use the striped pavement outside the bends to keep charging a drift. On lap three, watch for the green arc to the right of the cells before the canyon. Hold it for 39 metres to earn a magnetic launch. The arc bends back toward the centre of the jump and the fourth slip gate.
 
-**On Callisto, choose your landing.** Approach the third ramp from the left for a high jump through the gate. Start turning right before takeoff, then steer back left at the first chevrons. On the last lap, a meteor strike lifts a second ramp on the right. Take the broken slab for a lower jump and a boost at touchdown.
+**On Callisto, choose your landing.** Straight on where the road bends, an old launch rail takes hold of the kart and throws it over the crater rings. The flight lasts about six seconds. There is no air to steer with, only small jets on the kart: left and right move it across, gas and brake move the place where it comes down. Three landing places wait: the field, wide, safe and slow; the runway, quicker; and far out the last piece of the rail, narrow and quickest of all. Who comes down in the deep dust loses speed, and one can see where it lies.
+
+On lap one a swarm of rocks falls, and a great one strikes beside the start. On lap two its crater is a road: hold your speed and ride up its wall. On the last lap a front of dust stands over the low ground, and who flies sees over it.
+
+| Way | What it is | Who it is for |
+| --- | --- | --- |
+| The terrace | Along the first ring, between the legs of the dishes | Everybody |
+| The great dish | On at the same bend as the catapult, but on the ground: down and through under the dish | Everybody |
+| The catapult | The rail, the flight and the three landing places | The brave |
+| The new crater | From lap two, through the bowl and out over its rim | Whoever holds his speed |
+| The knobs | Between the spires of ice. One swept lane, deep dust beside it. A clean run gains up to a second | Good drivers |
+| The rims | Two leaps from crater rim to crater rim. Land both and you gain almost two seconds, miss one and you lose about one | Experts |
 
 **In Juniper Heights, look for the round door.** It stands open at the end of the avenue on every lap. An airlock leads out onto a steel deck that hangs under the town, with Jupiter beside you and the streets overhead behind glass. The town makes its own weather: a dry first lap, a shower on the second, and every lamp lit on the last.
 
@@ -207,7 +219,9 @@ The original engine code uses techniques associated with early 3D racers. Modern
 | europa-book, salt, iceways, icework, lamps | Europa’s ways on the ice: where they run, the lane of salt, broken blocks and lamps |
 | ocean, deep, shaft, cleft, seaways | What one sees of Europa below the ice |
 | field, aurora | Ganymede’s magnetic launch and storm lighting |
-| meteor, shower | Callisto’s meteor strike, raised slab and landing boost |
+| meteor, great, dust, front | Callisto’s swarm, the great strike of lap one, its curtain of dust and the front of the last lap |
+| launch-base, flight | Callisto’s rail and its three landing places, and how a kart flies and is steered there |
+| lanes, spires, wall | Callisto’s ways, its ice and the crater wall one can ride |
 | wonders, wonders-runs, moonkit | The scenery of Juniper Heights, and of three roads that are not in the menus |
 | globes, saves | Pictures of the worlds for the menus, saves from older versions |
 | physics, rivals, ghost, works | Velocity and chassis yaw, cornering, flight, collision, rival lines and decision timing, 10 Hz packed time-trial samples |

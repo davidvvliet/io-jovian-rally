@@ -91,16 +91,19 @@ const noise = (seed) => () => {
   seed ^= seed + Math.imul(seed ^ (seed >>> 7), 61 | seed)
   return ((seed ^ (seed >>> 14)) >>> 0) / 4294967296 - 0.5
 }
+OWN[3] = { line: 0.4, top: 0.96, nerve: 0.3 }
 export function drive(c, s, tune = {}, mode = 'trial', level = 1, watch) {
   // A works run shares baked geometry with the live trial, but must never
   // leave its finished eruption on the player's road.
-  const { deck, leap, clock } = c
+  const { deck, leap, clock } = c,
+    skin = c.road.skin
   try {
     return simulate(c, s, tune, mode, level, watch)
   } finally {
     c.deck = deck
     c.leap = leap
     c.clock = clock
+    c.road.skin = skin
   }
 }
 const simulate = (...a) => finishBuild(steps(...a))
@@ -227,17 +230,6 @@ function* steps(c, s, tune, mode, level, watch) {
 export const NEWS = {
   // 1, Europa: none any more, the shelf has broken there
   2: { from: 1790, there: 1846, until: 1908, gone: 1945, at: (d) => arc(d) - 0.5, fix: 0.4, slide: 0 },
-  3: {
-    from: 605,
-    there: 634,
-    until: 655,
-    gone: 690,
-    at: () => 3.6,
-    fix: 0.7,
-    slide: 1,
-    air: 0.5,
-    ease: [760, 800, 44],
-  },
 }
 // The hands of a driver who knows the skill moves. Changes the input of this tick, returns 1 when it starts a slide of its own, -1 when it lets go of one
 export function skilled(s, r, c) {

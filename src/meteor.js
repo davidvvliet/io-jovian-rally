@@ -1,58 +1,52 @@
-// Callisto. A strike beyond the outer rail throws up a second, shallow lip
-// alongside the big jump. Trade the left-hand ring for a faster touchdown.
-// slope: nearly as steep as the ramps (.15). hold: how much more grip there is during the landing boost
+// Callisto's sky falls twice. In the first lap a shower of small ones comes down along the course and the great one strikes beside the start straight, before
+// everybody's eyes: its crater is a road from the second lap on. In the last lap another great one strikes in the low ground and throws up the dust front.
+// All of it runs on the race's own clock and on the kart that leads, so everybody in a race sees the same at the same time.
+// wedge.hold: how much more grip there is while a kart that has just landed boosts
+import { GREAT } from './callisto-book.js'
 export const wedge = { x: 4.8, half: 2.65, run: 10, slope: 0.13, hold: 1.5 },
   strike = 565
+export const WAVE = 260 // m/s: the jolt runs outwards through the ground and reaches each kart by its distance. (Ice carries it at 3.5 km/s: nobody could tell that from the flash)
 export class Meteor {
   constructor(c) {
     this.base = 2 * c.len
     this.lip = c.jumps[2].s
-    this.t = -1
+    this.t = 0
     this.at = null
     this.approach = null
+    this.last = false // t: race time. at: when the last one struck
   }
-  step(dt, p) {
-    if (p.lap < 3) return
-    if (this.t < 0) {
-      this.t = 0
+  // far: metres of the kart that leads
+  // p: the kart of whoever plays here, only for the moment in which he feels it
+  step(time, far, p) {
+    const was = this.t
+    this.t = time
+    if (was < GREAT.t && time >= GREAT.t) return 'great'
+    if (!this.felt && p && (time - GREAT.t) * WAVE >= Math.hypot(p.x - GREAT.x, p.z - GREAT.z)) {
+      this.felt = true
+      return 'quake'
+    }
+    if (far < this.base) return
+    if (!this.last) {
+      this.last = true
       return 'shower'
     }
-    this.t += dt
-    // A short fixed flight. Even with a boost, the road is up in time.
-    if (this.approach === null && p.s >= this.base + strike) this.approach = this.t
-    if (this.at === null && this.approach !== null && this.t - this.approach >= 0.88) {
-      this.at = this.t
+    // It strikes .88 s after the first kart has taken off over the low ground, or passes there on the road
+    if (this.approach === null && far >= this.base + strike) this.approach = time
+    if (this.at === null && this.approach !== null && time - this.approach >= 0.88) {
+      this.at = time
       return 'impact'
     }
   }
-  // Like the fixed ramp on the other side, the lip is always there on
-  // lap three, even for a rival who reached the basin before the player.
-  rise(k) {
-    if (k.lap !== 3 || Math.abs(k.side - wedge.x) > wedge.half) return 0
-    const d = k.s - this.base - this.lip
-    return d <= 0 && d >= -wedge.run ? (d + wedge.run) * wedge.slope : 0
+  // The broken slab beside the big jump is gone: it lay 2 s before the way into the crater wall and 3 s behind the one under the dish.
+  // The engine still asks for it (physics.js, rivals.js); these four lines go when those calls do
+  rise() {
+    return 0
   }
-  take(k, s, v) {
-    const end = this.base + this.lip
-    if (k.lap !== 3 || k.s < end || s >= end || v < 8 || Math.abs(k.side - wedge.x) > wedge.half) return false
-    if (!k.usedLip) {
-      k.usedLip = true
-      k.impactFlight = true
-    }
-    return true
+  take() {
+    return false
   }
-  land(k) {
-    if (!k.impactFlight) return 0
-    k.impactFlight = false
-    return 1.35 + (k.trick ? 0.28 : 0)
+  land() {
+    return 0
   }
-  aim(k, s, o) {
-    const d = s - this.base - this.lip
-    if (d < -79 || d > 65) return
-    const target = k.id % 2 ? -3 : wedge.x
-    const r = Math.min(1, (d + 79) / 65, (65 - d) / 54),
-      a = r * r * (3 - 2 * r)
-    o.m = o.m * (1 - a) + (target - o.d) * 6 * r * (1 - r) * (d < 0 ? 1 / 65 : -1 / 54)
-    o.d += (target - o.d) * a
-  }
+  aim() {}
 }

@@ -1,6 +1,7 @@
 // One simulation tick is always 1/60 s. Control samples contain held axes,
 // with one-shot commands latched until a physics step actually consumes them.
 import { Field } from './field.js'
+import { strew, chill } from './dust.js'
 import { Meteor, wedge } from './meteor.js'
 import { fly, aloft } from './flight.js'
 import { Shelf } from './shelf.js'
@@ -64,6 +65,13 @@ export class Race {
     this.event = event
     course.clock = 0
     this.laps = laps
+    const fresh = course.id === 3 ? strew(course) : null,
+      ways = course.id === 3 ? course.road.routes : null
+    if (ways) {
+      ways.tick(0, 0)
+      ways.was = 0
+      ways.since = -1e9
+    }
     this.cpu = new Rivals(course, seed, {
       count,
       drivers,
@@ -158,6 +166,12 @@ export class Race {
     this.wave = null
     this.tail = 0
     p.ride = new Ride()
+    // Callisto's dust belongs to the race, not to the course. Player first, then rivals by number, so that the same race gives the same road
+    if (fresh) {
+      p.cold = 1
+      this.dust = this.cpu.dust = fresh
+      this.sweepers = [p, ...this.cars]
+    }
     for (const r of this.cars) r.bulk = KARTS[kartOf(r.id)]?.tune.shove ?? 1 // weight of the kart he drives
     p.travel = p.heading = p.a
     this.time = 0
@@ -322,6 +336,7 @@ export class Race {
       impact = Math.max(impact, hits.impact)
       scrape = Math.max(scrape, hits.scrape)
       if (hits.impact) r.hit = Math.max(r.hit, hits.impact)
+      if (this.course.wall && !r.fly && r.side < 500) r.y = Math.max(r.y, this.course.ground(r.x, r.z) + 0.32)
     }
     p.scrape = lerp(p.scrape, scrape, scrape ? 0.36 : 0.15)
     if (impact > 0 && !p.hit) this.event('bump', undefined, impact)
@@ -351,8 +366,9 @@ export class Race {
     const lapCue =
       this.shelf?.step(dt, p, this.cpu.pack, this.time, this.laps) ||
       this.field?.step(dt, p) ||
-      this.meteor?.step(dt, p)
+      this.meteor?.step(this.time, lead, p)
     if (lapCue) this.event(lapCue)
+    this.dust?.step(dt, this.sweepers, this.meteor.at === null ? null : this.meteor.t - this.meteor.at)
     const leap = p.leap,
       sky = leap?.fly
     const tune = this.tune
@@ -406,6 +422,11 @@ export class Race {
     if (flying || leap || wet) {
       front = rear = pace = 1
       sand = icy = carry = 0
+    }
+    if (this.dust) {
+      const k = chill(p, input, icy, dt)
+      front += k
+      rear += k
     }
     this.moves.step(input, dt)
     if (start && input.launch && input.gas && !input.brake) {
@@ -561,11 +582,14 @@ export class Race {
     let gone = 0,
       side = rate
     if (!flying && !leap && !wet) {
+      // On a slope the wheels only do what lies along it, the ground does the rest
+      const lean = c.wall ? c.road.feel(p.s, p.side, this.time).bank || 0 : 0,
+        flat = Math.cos(lean)
       const t = corner(
         p,
         dt,
-        rate * v,
-        own * v,
+        rate * v * flat,
+        own * v * flat,
         hold,
         front,
         rear,
@@ -576,7 +600,7 @@ export class Race {
       )
       gone = t.scrub
       p.ay = t.side
-      side = Math.abs(v) > 1 ? t.side / v : 0
+      side = Math.abs(v) > 1 ? (t.side / flat + 15 * Math.sin(lean)) / v : 0
     } else p.ay = p.wash = p.loose = 0
     const loose = sway(p, dt, (grip * (front + rear)) / 2, input.steer, gas || p.boost ? 1 : 0, v, flying)
     // Over the lake the jets hold the line to the landing. Steering still picks the side to come down on.
@@ -588,6 +612,7 @@ export class Race {
             angle(road + clamp(0.17 * p.steer, -0.09 * (5.2 + leap.q), 0.09 * (5.2 - leap.q)) - p.travel)
       )
     else p.travel = angle(p.travel + dt * (side * loose.hold + loose.turn))
+    if (c.wall && !flying && !leap) p.travel -= c.wall.lead(p.s, p.side, p.travel, dt)
     // The rail redirects momentum immediately. It takes the chassis
     // twelve simulation ticks to swing back onto its new trajectory.
     if (p.recover > 0) {
@@ -732,8 +757,14 @@ export class Race {
       p.side = wall === rim ? rim.back - sign * rim.far : wall.back
       const q = wall.at || c.at(p.s, p.side),
         line = q.a + wall.turn
-      p.x = q.x
-      p.z = q.z
+      if (c.id === 3 && !wall.at && wall === rim && !over && Math.abs(rim.over) <= 1.5) {
+        const d = rim.back - sign * rim.far - track.side
+        p.x += d * Math.cos(q.a)
+        p.z += d * Math.sin(q.a)
+      } else {
+        p.x = q.x
+        p.z = q.z
+      }
       if (wall.soft) {
         // A bank of loose ground turns him along it and takes a little of his speed
         const into = Math.sin(angle(p.travel - line)) * sign * direction
@@ -999,7 +1030,7 @@ export class Race {
       p.burnTime = current
     }
     // (no vents in the road: what rises in the ocean carries, see Shelf.water)
-    if (!flying)
+    if (!flying || p.air < (c.data.reach ?? 0))
       for (const pad of c.pads) {
         const d = near(p.s - pad.s, L)
         if (Math.abs(p.side - pad.x) < 2.1 && d >= -2.6 && d + 2.6 < p.s - lastS)

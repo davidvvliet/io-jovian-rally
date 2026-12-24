@@ -15,6 +15,7 @@
 import * as T from 'three'
 import { weld } from './weld.js'
 import { kartShade } from './shade.js'
+import { struck, hop } from './front.js'
 import { PI, TAU, group, makeCanvas, random, clamp, lerp, finishBuild } from './mesh.js'
 import { sides, sin, cos, abs, X, V, cells, occlusion, settle, worn, lowest } from './kartforge.js'
 import { kits, build, HUBS } from './kartbodies.js'
@@ -1006,7 +1007,7 @@ export function makeKart(
   const own = {
     bones: { value: bones },
     travel: { value: new T.Vector4() },
-    beam: { value: BEAM },
+    beam: { value: BEAM.clone() },
     ground: { value: ground },
     sky: { value: picture },
     head: { value: new T.Vector4(...man.head, kit.seat.head) },
@@ -1098,6 +1099,7 @@ export function makeKart(
   mask.renderOrder = 0.4
   let warm = 3
   body.add(mesh, sunShadow, jet, mask)
+  own.noon = BEAM
   const shade = kartShade(parent, id, cast, own)
   const at = own.at.value,
     up = own.up.value,
@@ -1143,6 +1145,10 @@ export function makeKart(
       const shade = iceLight.cover(x, root.position.y + 1, z)
       own.key.value.set(...lit.key).multiplyScalar(1 - 0.76 * shade)
       own.dark.value *= 1 - 0.64 * shade
+    }
+    if (course.id === 3) {
+      struck(own, root.position, lit)
+      root.position.y += hop(root.position.x, root.position.z)
     }
     if (course.id !== 5) return
     tube(s, L, flow)

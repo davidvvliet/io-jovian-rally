@@ -40,6 +40,7 @@ import * as T from 'three'
 import { TAU, clamp, random } from './mesh.js'
 import { puffs, octagon, PUFFS, CUT } from './puffs.js'
 import { treads, blades, STREET } from './tread-dust.js'
+import { regolith } from './regolith.js'
 
 const DT = 1 / 60,
   CELL = 128,
@@ -153,6 +154,13 @@ const MOONS = {
 }
 const IDS = Object.keys(MOONS)
 MOONS.Juniper = STREET // Juniper Heights
+MOONS.Swept = {
+  arcs: 1,
+  ...MOONS.Callisto,
+  sheet: [0x8d7f70, 0xa99b8a, 0x6f6255],
+  skid: 0x8c9ea6,
+  rut: 0xe6eeef,
+}
 // Pieces of the road itself. On Europa they are ice
 const ROCK = [
     [0.055, 0.042, 0.04],
@@ -1589,6 +1597,7 @@ const DRY = compile(KINDS),
   ICY = compile(FROZEN),
   WATER = compile(WET)
 for (const k in GROUNDS) GROUNDS[k].kinds = compile(GROUNDS[k].kinds)
+const BARREN = { ...DRY, ...compile(regolith({ wisp, GRAIN })) } // no air: arcs instead of clouds
 
 // Emission draws a fixed number of values per particle, and at that stride a plain
 // LCG may show up as lumps in the fans. The typed array keeps the state unboxed.
@@ -2434,9 +2443,9 @@ class Skids {
           float e=1.-smoothstep(.72,1.,abs(v.x));
           float g=.84+.16*sin(v.x*17.);                          // tread grooves
           float n=.86+.14*sin(v.y*3.1+sin(v.y*1.3)*2.);          // uneven grip
-          float a=e*g*n*v.z*min(1.,v.w*1.7)*.97*(1.-fog);
+          float a=e*g*n*(v.z<0.?-.6*v.z:v.z)*min(1.,v.w*1.7)*.97*(1.-fog);
           if(a<.01)discard;
-          gl_FragColor=vec4(mix(color,edge,smoothstep(.4,.7,abs(v.x))),1.);
+          gl_FragColor=vec4(v.z<0.?vec3(.014,.011,.009):mix(color,edge,smoothstep(.4,.7,abs(v.x))),1.);
           #include <colorspace_fragment>
           gl_FragColor=vec4(gl_FragColor.rgb*a,a);
         }`,
@@ -2481,7 +2490,7 @@ class Skids {
           t: 0,
         })
       )
-    const power = clamp(+on)
+    const power = clamp(+on) * (this.dry ? -1 : 1)
     if (!power) {
       if (w.on && w.seg >= 0) {
         // taper the last segment to nothing
@@ -2631,10 +2640,26 @@ export class Effects {
       ember: e.ember,
       rock: e.thick > 1 ? FLOE : ROCK,
     }
+    this.soil = this.colors
+    this.shaved = {
+      ...this.soil,
+      sheet: linear([0xdfeaf0, 0xf4f8fa, 0xb9cdd8]),
+      grit: linear([0xf2f8fb, 0xc9dbe6]),
+    }
+    this.umber = {
+      ...this.soil,
+      sheet: linear([0x5a4431, 0x7a5f48, 0x3e2f23]),
+      grit: linear([0xc7aa8a, 0x9a8067, 0x5a4737]),
+    }
+    this.stony = {
+      ...this.soil,
+      sheet: linear([0x8a8782, 0xa5a29c, 0x696662]),
+      grit: linear([0x99958f, 0xb5b1aa, 0x6b6864]),
+    } // Callisto: its dust as the wheels throw it up, and gravel
     this.gravity = e.gravity
     this.drag = e.water ?? 0
     this.embers = e.embers ?? 1
-    this.kinds = e.water ? WATER : e.thick > 1 ? ICY : DRY
+    this.kinds = e.water ? WATER : e.thick > 1 ? ICY : e.arcs ? BARREN : DRY
     this.light.shade.value.set(...(e.shade ?? MOONS.Callisto.shade))
     this.light.thick.value = e.thick ?? 1
     GLARE.value = e.glare ?? 1

@@ -127,6 +127,16 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
 
   // ---- basalt cutting: two tiers of cooled columns, higher in the middle
   const column = (s, q, o, r, y0, y1, col) => {
+    if (c.id === 3) {
+      const k = 0.75 + 0.5 * R(0, 1)
+      rocks.rock(
+        [0x8f7f6c, 0x7d6d5c, 0xa39482][Math.floor(R(0, 2.99))],
+        P(s + R(-0.5, 0.5), q * (o + 0.35), Math.max(0, y1) * 0.2 - 0.35),
+        [r * 1.25 * k, Math.max(0.45, y1 * 0.5 * k), r * 1.15 * k],
+        [R(-0.4, 0.4), R(0, 3), R(-0.4, 0.4)]
+      )
+      return
+    }
     const a0 = R(0, 1),
       m = P(s, q * o),
       n = 6,
@@ -198,7 +208,7 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
       sheet(
         1,
         j1 - j0,
-        3,
+        c.wall && q > 0 && S(0) < 800 && S(j1 - j0) > 800 ? 12 : 3,
         j1 - j0,
         (u, _, i, j) => {
           const s = S(j),
@@ -212,7 +222,11 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
             p.z,
             o / 8.7,
             s / 8.7,
-            ...(c.id === 2 ? [l * (1 - 0.24 * B), l * (0.96 + 0.26 * B), l * 1.4] : [l * 1.06, l, l * 0.93]),
+            ...(c.wall && q > 0
+              ? c.wall.light(s, o)
+              : c.id === 2
+                ? [l * (1 - 0.24 * B), l * (0.96 + 0.26 * B), l * 1.4]
+                : [l * 1.06, l, l * 0.93]),
           ]
         },
         'road'
@@ -222,7 +236,7 @@ export function trackside(scene, c, { sheet, rocks, b, accent }) {
       for (let s = S(0) + 6, i = 0; s < S(j1 - j0) - 5; s += 2.9, i++) {
         const o = (s) => road.half(s) + 1.35,
           w = road.limit(s, q) + 0.35 - o(s)
-        if (w < 1.7) continue
+        if (w < 1.7 || (c.wall && q > 0 && s > 700 && s < 920)) continue
         const k = w * 0.62,
           n = 5,
           F = (t, x) => P(t, q * x, 0.09),

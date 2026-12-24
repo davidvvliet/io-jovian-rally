@@ -232,6 +232,118 @@ export function road(p, seed) {
   return b
 }
 
+// A road of trodden dust, 17.4 x 34.8 m: soft swells, old ruts running along it, a little grit in drifts, nothing laid or poured.
+// p: {base hi lo pale stone}
+export function track(p, seed) {
+  const W = 17.4,
+    H = 34.8,
+    b = new Brush(W, H, 1024, 1024, p.base, seed),
+    d = b.drift(seed % 41, 2, 3),
+    e = b.drift(seed % 37, 1, 2)
+  b.sun = UP
+  for (let i = 0; i < 16; i++)
+    b.mist(b.r() * W, b.r() * H, b.span(2.2, 5), i & 1 ? p.hi : p.lo, 0.42, 0.5, PI / 2)
+  wash(b, [p.base, p.hi, p.lo], {
+    n: 300,
+    len: [2.5, 8],
+    wide: [0.3, 1],
+    a: PI / 2,
+    turn: 0.34,
+    alpha: [0.2, 0.42],
+    bend: 0.4,
+    k: seed % 43,
+    fx: 2,
+    fy: 3,
+  })
+  b.soften(4, 0.85)
+  b.each(130, (x, y) => {
+    const l = b.span(3, 8),
+      w = b.span(0.12, 0.3),
+      a = PI / 2 + (b.r() - 0.5) * 0.12,
+      q = (b.r() - 0.5) * 0.5
+    b.stroke(x + w * 0.5, y, l, w * 0.8, a, p.lo, 0.5, q).stroke(
+      x - w * 0.4,
+      y,
+      l,
+      w * 0.45,
+      a,
+      p.hi,
+      0.34,
+      q
+    )
+  }) // ruts: dark bed, one lit side
+  b.soften(3, 0.6)
+  b.each(520, (x, y) =>
+    b.stroke(
+      x,
+      y,
+      b.span(0.5, 2.2),
+      b.span(0.03, 0.1),
+      PI / 2 + (b.r() - 0.5) * 0.3,
+      b.r() > 0.5 ? p.hi : p.lo,
+      b.span(0.15, 0.35)
+    )
+  )
+  b.each(760, (x, y) => {
+    if (d(x, y) + b.r() * 0.7 > 0.35) b.pebble(x, y, b.span(0.018, 0.05), p.stone)
+  })
+  b.each(120, (x, y) => {
+    if (e(x, y) > 0.1) b.pebble(x, y, b.span(0.05, 0.1), p.stone)
+  })
+  b.each(26, (x, y) => {
+    const r = b.span(0.12, 0.34)
+    b.mist(x - r * 0.2, y + r * 0.4, r * 1.5, p.hi, 0.3, 0.7).mist(x, y, r, p.lo, 0.6, 0.7)
+  }) // small pits
+  return b
+}
+
+// Bare ice under the dust of Callisto, 17.4 x 34.8 m: old, hard, scraped along the road, full of fine cracks, dark grit frozen in.
+// p: {base hi lo deep grit}
+export function bare(p, seed) {
+  const W = 17.4,
+    H = 34.8,
+    b = new Brush(W, H, 1024, 1024, p.base, seed),
+    d = b.drift(seed % 53, 2, 3)
+  b.sun = UP
+  for (let i = 0; i < 14; i++)
+    b.mist(b.r() * W, b.r() * H, b.span(2, 4.5), i % 3 ? p.lo : p.hi, 0.5, 0.6, PI / 2 + (b.r() - 0.5))
+  wash(b, [p.base, p.hi, p.lo], {
+    n: 260,
+    len: [3, 9],
+    wide: [0.25, 0.9],
+    a: PI / 2,
+    turn: 0.22,
+    alpha: [0.2, 0.45],
+    bend: 0.3,
+    k: seed % 61,
+    fx: 2,
+    fy: 2,
+  })
+  b.soften(4, 0.8)
+  for (let k = 0; k < 9; k++)
+    b.line(b.walk(b.r() * W, b.r() * H, b.r() * 6.3, 1.1, 9, 1), b.span(0.06, 0.14), p.deep, 0.6, p.hi, 0.8) // cracks: dark, one lip in the sun
+  b.each(46, (x, y) => b.line(b.walk(x, y, b.r() * 6.3, 0.32, 5, 1.3), 0.035, p.deep, 0.5, p.hi, 0.6))
+  b.each(900, (x, y) =>
+    b.stroke(
+      x,
+      y,
+      b.span(0.8, 3.6),
+      b.span(0.02, 0.07),
+      PI / 2 + (b.r() - 0.5) * 0.1,
+      b.r() > 0.42 ? p.hi : p.lo,
+      b.span(0.25, 0.6)
+    )
+  ) // scratches of the runners
+  b.each(60, (x, y) => {
+    if (d(x, y) > -0.2)
+      b.stroke(x, y, b.span(1, 3), b.span(0.1, 0.3), PI / 2 + (b.r() - 0.5) * 0.12, p.hi, b.span(0.35, 0.7))
+  }) // polished
+  b.each(700, (x, y) => {
+    if (d(y, x) + b.r() * 0.6 > 0.1) b.mist(x, y, b.span(0.03, 0.09), p.grit, 0.7, 0.7, b.r() * 3)
+  })
+  return b
+}
+
 // How readily dirt and rubber take hold, one picture for all roads: long dry streaks, white where they do
 let hold
 export function streaks() {
@@ -455,6 +567,7 @@ export function regolith(p, seed) {
   const b = field(p, seed),
     d = b.drift(seed % 67),
     dir = p.dir ?? 0.9
+  if (p.sun) b.sun = p.sun
   for (let i = 0; i < 9; i++)
     b.mist(b.r() * 20, b.r() * 20, b.span(3, 5.5), i % 3 ? p.lo : p.hi, 0.45, 0.6, dir)
   wash(b, [p.base, p.hi, p.lo], {
@@ -510,6 +623,107 @@ export function regolith(p, seed) {
     ],
     { many: 6, reach: 2.4 }
   )
+}
+// Deep dust that has gathered in the low places, 40 m: paler than the ground round it and softly swelling, but as sharp: pocked by countless small strikes, with stones that rolled down into it
+// and lie half sunk. The sun stands low, so every one of them throws a long shadow. p: {base hi lo pale stone sun}
+export function silt(p, seed) {
+  const W = 40,
+    b = new Brush(W, W, 1024, 1024, p.base, seed),
+    d = b.drift(seed % 61, 2, 2),
+    e = b.drift(seed % 47, 3, 3),
+    [X, Y] = (b.sun = p.sun),
+    to = Math.atan2(-Y, -X)
+  for (let i = 0; i < 16; i++)
+    b.mist(b.r() * W, b.r() * W, b.span(3.5, 7), i & 1 ? p.hi : p.lo, 0.34, 0.6, to + PI / 2)
+  wash(b, [p.base, p.hi, p.lo], {
+    n: 620,
+    len: [1.4, 4.2],
+    wide: [0.3, 0.9],
+    a: to + PI / 2,
+    turn: 0.8,
+    alpha: [0.12, 0.28],
+    bend: 0.3,
+    k: seed % 53,
+  })
+  b.soften(4, 0.8)
+  // Hollows: the wall towards the sun in shadow, the far one bright, the crest a thin light line. Old ones flat and soft, a few fresh and deep
+  const pock = (x, y, r, k) => {
+    if (k > 0.6) b.mist(x, y, r * 2.4, p.pale, 0.34 * k, 0.9, b.r() * 3)
+    b.mist(x, y, r * 1.32, p.hi, 0.42 + 0.3 * k)
+      .mist(x - X * r * 0.28, y - Y * r * 0.28, r * 1.02, blend(p.hi, p.pale, 0.5 * k), 0.5 + 0.35 * k)
+      .mist(x + X * r * 0.34, y + Y * r * 0.34, r * 0.86, p.lo, 0.55 + 0.3 * k)
+    b.poly(
+      Array.from({ length: 12 }, (_, i) => {
+        const t = i / 11,
+          a = to + PI - 1.35 + 2.7 * t,
+          q = t * (1 - t) * 4
+        return [x + cos(a) * r * (0.98 - 0.0 * q), y + sin(a) * r * 0.98]
+      }).concat(
+        Array.from({ length: 12 }, (_, i) => {
+          const t = 1 - i / 11,
+            a = to + PI - 1.35 + 2.7 * t,
+            q = t * (1 - t) * 4
+          return [
+            x + cos(a) * r * (0.98 - (0.34 + 0.34 * k) * q),
+            y + sin(a) * r * (0.98 - (0.34 + 0.34 * k) * q),
+          ]
+        })
+      ),
+      blend(p.lo, p.stone.dark, 0.35 + 0.5 * k),
+      0.45 + 0.4 * k
+    )
+    b.poly(
+      Array.from({ length: 10 }, (_, i) => {
+        const t = i / 9,
+          a = to - 1.2 + 2.4 * t
+        return [x + cos(a) * r * 1.04, y + sin(a) * r * 1.04]
+      }).concat(
+        Array.from({ length: 10 }, (_, i) => {
+          const t = 1 - i / 9,
+            a = to - 1.2 + 2.4 * t,
+            q = t * (1 - t) * 4
+          return [x + cos(a) * r * (1.04 - 0.26 * q), y + sin(a) * r * (1.04 - 0.26 * q)]
+        })
+      ),
+      blend(p.hi, p.pale, 0.4 + 0.5 * k),
+      0.4 + 0.4 * k
+    )
+  }
+  for (const [r, n, f] of [
+    [1.75, 4, 0.7],
+    [1.0, 12, 0.6],
+    [0.55, 44, 0.5],
+    [0.3, 130, 0.45],
+    [0.16, 340, 0.35],
+  ])
+    b.each(n, (x, y) => {
+      if (r < 0.3 && d(x, y) < b.r() * 1.2 - 0.95) return
+      pock(x, y, r * b.span(0.75, 1.3), b.r() < f ? b.span(0.55, 1) : b.span(0.1, 0.35))
+    })
+  // A stone: its long shadow first, then the lit side of the drift it lies in
+  const rock = (x, y, r) => {
+    const l = r * b.span(3.2, 5)
+    b.stroke(x - X * l * 0.5, y - Y * l * 0.5, l, r * 1.55, to, blend(p.lo, p.stone.dark, 0.75), 0.72)
+    b.mist(x + X * r * 1.1, y + Y * r * 1.1, r * 1.5, p.pale, 0.4)
+    b.pebble(x, y, r, p.stone)
+  }
+  const lie = (n, fn) =>
+    b.each(n, (x, y) => {
+      if (e(x, y) + b.r() * 0.8 > 0.15) fn(x, y)
+    })
+  b.each(900, (x, y) => {
+    if (d(y, x) + b.r() * 0.9 > 0.2) rock(x, y, b.span(0.03, 0.075))
+  })
+  lie(150, (x, y) => rock(x, y, b.span(0.08, 0.17)))
+  lie(18, (x, y) => {
+    for (let i = 0; i < 7; i++) {
+      const a = b.r() * 6.3,
+        k = b.span(0.6, 2.4)
+      rock(x + cos(a) * k, y + sin(a) * k, b.span(0.05, 0.16))
+    }
+    rock(x, y, b.span(0.24, 0.46))
+  })
+  return b
 }
 // Broken sheets lying over each other. p: {base hi lo dark pale stone, rows, dents: thumb marks as on iron, rust}
 export function slabs(p, seed) {
@@ -1031,7 +1245,7 @@ export function* flows(p, seed) {
   ) // blisters
   return b
 }
-// The wall of a captured rock (Ring Run), 32 m: craters of three sizes, faint beds between them, pale dust in the hollows. p: as regolith, and dust
+// The flank of a small moon, 32 m: craters of three sizes, faint beds between them, pale dust in the hollows. p: as regolith, and dust
 export function flank(p, seed) {
   const W = 32,
     b = new Brush(W, W, 1024, 1024, p.base, seed),

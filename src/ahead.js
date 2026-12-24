@@ -22,6 +22,7 @@ import { surfaceMaterial, paintSurface, raceLine } from './surface.js'
 import { crust } from './deep.js'
 import { melting } from './fault.js'
 import { finishBuild } from './mesh.js'
+import { tilesOf } from './tiles.js'
 import { TideView, teach } from './tide-view.js'
 import { makeKart, models } from './kart.js'
 import { player, kartOf } from './karts.js'
@@ -61,12 +62,14 @@ function* world(job) {
     job.landmarks = new Landmarks(scene, c, true)
     yield* job.landmarks.build()
   }
+  if (c.id === 3) yield* tilesOf(scene, (o, g, i) => (g.attributes.bone?.getX(i) > 0.5 ? Infinity : 0.5)) // as in view.load()
   if (job.away) while (job.scenery.build?.(6, job.view.gl)) yield // a town of its own; on show it goes up under the last picture, see warm() in wonders.js
   streak(scene) // show() teaches a scene before its first picture, and then this one was still empty
   if (c.id > 3) return
   raceLine(c.id)
   yield
   if (c.id === 1) crust()
+  if (c.id === 3) yield* paintSurface(3, 'bare')
   yield // what the shaders of a road ask for: 40 to 110 ms
   yield* first(job)
 }

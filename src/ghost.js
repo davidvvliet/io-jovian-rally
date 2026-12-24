@@ -10,17 +10,20 @@ import { BOOK } from './routebook.js'
 export const recordVersion = (id) => ([8, 8, 8, 8, 7][id] ?? 6) + (BOOK[id] ? 1 : 0) // a map that gets routes starts its records and ghosts again
 export const recordId = (c) => 'io-trace-' + recordVersion(c.id) + '-' + c.id
 // A route in the sixteen bits of side, in cm: the main road up to 50 m either way. Above that 34 m to each side of eight routes in steps of 2 cm, below it the same for eight more
-const pack = (side) => {
+const WIDE = [3200, 63.96, 25],
+  SLIM = [3400, 33.9, 50],
+  cell = (c) => (c.id === 3 ? WIDE : SLIM) // cm for a way, metres to each side, steps in a metre. Callisto's landing field is 60 m wide
+const pack = (side, [W, M, P] = SLIM) => {
   const k = laneOf(side)
   if (!k) return side * 100
   const j = (k - 1) % 8
-  return (k < 9 ? 1 : -1) * (5000 + 3400 * j + 1700 + clamp(across(side), -33.9, 33.9) * 50)
+  return (k < 9 ? 1 : -1) * (5000 + W * j + W / 2 + clamp(across(side), -M, M) * P)
 }
-const unpack = (v) => {
+const unpack = (v, [W, , P] = SLIM) => {
   const m = Math.abs(v)
   if (m < 5000) return v / 100
-  const j = Math.min(7, Math.floor((m - 5000) / 3400))
-  return LANE * (j + (v < 0 ? 9 : 1)) + (m - 5000 - 3400 * j - 1700) / 50
+  const j = Math.min(7, Math.floor((m - 5000) / W))
+  return LANE * (j + (v < 0 ? 9 : 1)) + (m - 5000 - W * j - W / 2) / P
 }
 const cache = new Map()
 export class Tape {
@@ -41,7 +44,7 @@ export class Tape {
       this.best = []
       for (let i = 0; i < bytes.length; i += STRIDE) {
         const s = v.getUint16(i) / 8 - 32,
-          side = course.road.routes ? unpack(v.getInt16(i + 2)) : v.getInt16(i + 2) / 100
+          side = course.road.routes ? unpack(v.getInt16(i + 2), cell(course)) : v.getInt16(i + 2) / 100
         const p =
           (!(side > 500) && course.leap?.replay(s, side, v.getInt16(i + 4) / 100)) || course.at(s, side)
         this.best.push({ s, side, x: p.x, y: v.getInt16(i + 4) / 100, z: p.z, a: v.getInt16(i + 6) / 10000 })
@@ -58,7 +61,7 @@ export class Tape {
     this.frames.forEach(([s, side, y, a], i) => {
       const j = i * STRIDE
       data.setUint16(j, Math.round(clamp(s + 32, 0, 8191) * 8))
-      data.setInt16(j + 2, Math.round(this.course.road.routes ? pack(side) : side * 100))
+      data.setInt16(j + 2, Math.round(this.course.road.routes ? pack(side, cell(this.course)) : side * 100))
       data.setInt16(j + 4, Math.round(y * 100))
       data.setInt16(j + 6, Math.round(a * 10000))
     })

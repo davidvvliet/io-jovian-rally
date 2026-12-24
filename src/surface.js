@@ -23,15 +23,25 @@ import { Course } from './course.js'
 import * as by from './painters.js'
 
 export const KINDS = ['road', 'shoulder', 'ground', 'cliff', 'hot']
-export const METRES = { road: 8.7, shoulder: 5, ground: 14, cliff: 16, hot: 9 }
-const TILE = { road: [17.4, 34.8], shoulder: [7, 7], ground: [20, 20], cliff: [16, 16], hot: [9, 9] } // metres one picture covers
+export const METRES = { road: 8.7, bare: 8.7, silt: 14, shoulder: 5, ground: 14, cliff: 16, hot: 9 }
+const TILE = {
+  road: [17.4, 34.8],
+  bare: [17.4, 34.8],
+  silt: [40, 40],
+  shoulder: [7, 7],
+  ground: [20, 20],
+  cliff: [16, 16],
+  hot: [9, 9],
+} // metres one picture covers
 const tile = (id, kind) => (kind === 'cliff' && (id === 5 || id === 6) ? [32, 32] : TILE[kind]) // these two walls are long and seen as a whole
 const MEAN = {
   // columns: ids 0-6
-  road: [0.052, 0.13, 0.12, 0.034, 0.062, 0.03, 0.2],
+  road: [0.052, 0.13, 0.12, 0.04, 0.062, 0.03, 0.2],
   shoulder: [0.15, 0.4, 0.11, 0.055, 0.115, 0.04, 0.08],
   ground: [0.36, 0.6, 0.11, 0.062, 0.08, 0.035, 0.095],
   cliff: [0.07, 0.26, 0.1, 0.052, 0.07, 0.035, 0.08],
+  bare: { 3: 0.34 },
+  silt: { 3: 0.112 },
   hot: [0.13, 0.14, 0.2, 0.17, 0.12, 0.17, 0.13],
 }
 export const mean = (id, kind) => MEAN[kind][id]
@@ -50,8 +60,8 @@ const TINT = [
     [1.2, 1.25, 1.3],
   ],
   [
-    [0.74, 0.72, 0.86],
-    [1.2, 1.3, 1.5],
+    [0.8, 0.76, 0.74],
+    [1.22, 1.22, 1.24],
   ],
   [
     [0.68, 0.95, 1.05],
@@ -71,7 +81,7 @@ const SHADE = [
   [0.92, 0.82, 1.3],
   [0.8, 0.98, 1.22],
   [0.82, 0.95, 1.25],
-  [0.85, 0.92, 1.3],
+  [0.94, 0.97, 1.12],
   [0.75, 1.05, 1.2],
   [0.9, 0.95, 1.14],
   [0.9, 0.95, 1.12],
@@ -226,7 +236,7 @@ const paint = {
     (s) => by.road(tar(0x54799a, 0x7ba3bd, 0x3b5b7c, 0x24405c, 0xb9deed, { patch: 0x3f6184, scuffs: 10 }), s),
     (s) =>
       by.road(tar(0x86857f, 0xaaaaa2, 0x65635f, 0x383638, 0xd2d6d0, { patch: 0x62605c, glow: 0x7fe6dc }), s),
-    (s) => by.road(tar(0x35333a, 0x4b4950, 0x242228, 0x131217, 0x868890, { patch: 0x222026 }), s),
+    (s) => by.track({ ...CAL, base: 0x453e39, hi: 0x675d54, lo: 0x2a2624 }, s),
     (s) => by.road(tar(0x3d6266, 0x5c8480, 0x284850, 0x15303a, 0x8fb3a4, { patch: 0x2a4850 }), s),
     (s) => by.road(tar(0x3a3434, 0x50463f, 0x2a2527, 0x161214, 0x836450), s),
     (s) =>
@@ -239,6 +249,16 @@ const paint = {
         s
       ),
   ],
+  bare: {
+    3: (s) => by.bare({ base: 0xaeb8ba, hi: 0xe6ecec, lo: 0x7c898f, deep: 0x47545c, grit: 0x3a3634 }, s),
+  }, // what lies under Callisto's dust
+  silt: {
+    3: (s) =>
+      by.silt(
+        { ...CAL, base: 0x6d6155, hi: 0x887a6b, lo: 0x574c42, pale: 0xb3a594, sun: [-0.308, -0.951] },
+        s
+      ),
+  }, // and that dust itself, where it has gathered deep
   shoulder: [
     (s) =>
       by.verge(
@@ -287,11 +307,16 @@ const paint = {
       by.regolith(
         {
           ...CAL,
-          fresh: 1,
+          base: 0x453e39,
+          hi: 0x675d54,
+          lo: 0x2a2624,
+          sun: [-0.308, -0.951],
+          fresh: 0.55,
           craters: [
-            [1.7, 3],
-            [0.8, 9],
-            [0.36, 26],
+            [1.3, 2],
+            [0.7, 8],
+            [0.36, 24],
+            [0.2, 40],
           ],
         },
         s
@@ -540,18 +565,55 @@ function steel() {
   map.needsUpdate = true
   return map
 }
+// Callisto's dust, see dust.js: how much lies where, 60 across x one row per 2.5 m. Call dusty(race.dust) once per frame; without a race the road is untouched
+const lying = { value: null },
+  ROW = { value: 1 },
+  WIDTH = 22.5
+// The light of a meteor as it strikes: where it burns, and how strongly. In y: 1 for the great one, whose shadows are worked out when the land is built (callisto.js, `seen`), .25 while it is still on its way (fall.js)
+export const flash = { value: new T.Vector4(0, 0, 0, 0), high: 0 }
+// Where the great one struck and which way it flew (sin, cos): from then on rays of ice lie over the dust. Far away: none yet (great.js, show)
+export const rays = { value: new T.Vector4(1e6, 1e6, 0, 1) }
+export function flare(x, y, z, w, great = false) {
+  flash.value.set(x, +great, z, w)
+  flash.high = y + 6
+}
+export function dusty(d) {
+  if (!d) {
+    d = dusty.still ??= { pic: new Uint8Array([160, 128, 160, 128]), n: 1, fresh: true }
+    d.fresh = d !== dusty.last
+  }
+  if (d !== dusty.last) {
+    lying.value?.dispose()
+    const m = (lying.value = new T.DataTexture(
+      d.pic,
+      d.pic.length / d.n / 2,
+      d.n,
+      T.RGFormat,
+      T.UnsignedByteType
+    ))
+    m.wrapT = T.RepeatWrapping
+    m.magFilter = m.minFilter = T.LinearFilter
+    m.unpackAlignment = 1
+    dusty.last = d
+    d.fresh = true
+  }
+  if (d.fresh) {
+    d.fresh = false
+    lying.value.needsUpdate = true
+  }
+}
 export function surfaceMaterial(id, kind) {
   const key = kind + id
   if (!mats.has(key)) {
     const deck = kind === 'deck',
-      map = deck ? steel() : surface(id, kind),
+      map = deck ? steel() : surface(id, kind === 'lane' ? 'ground' : kind),
       hot = kind === 'hot',
       m = new T.MeshBasicMaterial({ map, vertexColors: true, name: key })
     const road = deck || kind === 'road',
       growth = deck ? [0x7a4a22, 0.22] : EDGE[id]
     m.color.setScalar(deck ? 0.48 : (GAIN[key] ?? 1))
     const [low, high] = TINT[id],
-      amount = { road: 0.3, shoulder: 0.4, ground: 1, cliff: 0.4, hot: 0, deck: 0.2 }[kind],
+      amount = { road: 0.3, shoulder: 0.4, ground: 1, lane: 1, cliff: 0.4, hot: 0, deck: 0.2 }[kind],
       soft = (v) => v3(v.map((x) => 1 + (x - 1) * amount))
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, {
@@ -562,6 +624,8 @@ export function surfaceMaterial(id, kind) {
         uShade: v3(SHADE[id]),
       })
       if (road) return roadShader(s, id, map, growth, deck)
+      if (id === 3 && (kind === 'ground' || kind === 'lane')) return dustLand(s, kind === 'lane')
+      if (id === 3 && kind === 'shoulder') return dustVerge(s)
       s.fragmentShader =
         'uniform sampler2D uMacro;uniform vec3 uLow,uHigh,uShade;uniform float uTime;\n' +
         s.fragmentShader.replace(
@@ -577,10 +641,15 @@ export function surfaceMaterial(id, kind) {
     }
     m.customProgramCacheKey = () =>
       road
-        ? 'road' + (growth ? 'growth' : '') + (id === 4 ? 'web' : '') + (id === 1 && !deck ? 'salt' : '')
+        ? 'road' +
+          (id === 3 ? 'dust' : growth ? 'growth' : '') +
+          (id === 4 ? 'web' : '') +
+          (id === 1 && !deck ? 'salt' : '')
         : hot
           ? 'hot'
-          : 'surface'
+          : id === 3 && (kind === 'ground' || kind === 'lane' || kind === 'shoulder')
+            ? 'dustland' + kind
+            : 'surface'
     mats.set(key, m)
   }
   return mats.get(key)
@@ -596,6 +665,7 @@ const saltMap = () => {
   return salts
 }
 function roadShader(s, id, map, growth, deck) {
+  if (id === 3) return dustRoad(s, id, map)
   const { map: line, turns } = raceLine(id)
   map.repeat.y = Math.max(1, Math.round(turns / 4)) / turns
   map.offset.x = 0.5
@@ -673,6 +743,198 @@ function roadShader(s, id, map, growth, deck) {
     diffuseColor.rgb+=bare*gloss*(vec3(.26,.55,.72)*vSheen.x+vec3(.9,.97,1.)*vSheen.y);`
         : ''
     }`
+    )
+}
+// Callisto: two pictures, ice and the dust on it, and the map of what the karts have swept. The painted streaks decide where the
+// dust holds longest, so its edge is ragged like the strokes. What was thrown aside lies in low ridges that catch the sun.
+function dustRoad(s, id, map) {
+  const { map: line, turns } = raceLine(id),
+    k = Math.max(1, Math.round(turns / 4)) / turns
+  map.repeat.y = k
+  map.offset.x = 0.5
+  map.updateMatrix()
+  if (!lying.value) dusty()
+  Object.assign(s.uniforms, {
+    uTurns: { value: turns },
+    uIce: { value: surface(3, 'bare') },
+    uDust: lying,
+    uSun: v3([-0.305, 0.13, -0.943]),
+    uFlash: flash,
+    uRays: rays,
+  })
+  s.vertexShader =
+    'uniform float uTurns;uniform vec4 uFlash;varying vec3 vRace,vEye;\n' +
+    s.vertexShader.replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>
+    {vec3 at=(modelMatrix*vec4(position,1.)).xyz;vec2 d=at.xz-uFlash.xz;vEye=at-cameraPosition;vRace=vec3(uv.x*8.7/${WIDTH.toFixed(1)}+.5,uv.y/uTurns,uFlash.w*(uFlash.y>.5?.72/(1.+dot(d,d)*.00025):.5*exp(-dot(d,d)*.0009)));}`
+    )
+  s.fragmentShader =
+    `uniform sampler2D uMacro,uIce,uDust;uniform vec4 uRays;uniform vec3 uLow,uHigh,uShade,uSun;varying vec3 vRace,vEye;
+    float chance(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+    float along(float x){float i=floor(x),f=x-i;return mix(chance(vec2(i,3.)),chance(vec2(i+1.,3.)),f*f*(3.-2.*f));}
+    ` +
+    s.fragmentShader.replace(
+      '#include <color_fragment>',
+      `
+    vec2 wide=texture2D(uMacro,mat2(.16,.12,-.24,.32)*vMapUv).rg*2.-1.,lies=texture2D(uDust,vRace.xy).rg;${LIT}lit+=vRace.z*vec3(1.,.90,.74);
+    float hold=diffuseColor.a-.5,much=lies.r*1.594,slope=lies.g*1.992-1.;
+    float cover=smoothstep(-.075,.075,much-.57+hold*.34+wide.y*.03);                      // .57: half ice, half dust for the tyres
+    vec3 dust=diffuseColor.rgb*mix(vec3(1.),wide.y<0.?uLow:uHigh,smoothstep(.05,.7,abs(wide.y))*.6)*(1.+wide.x*.16);
+    dust*=1.+clamp(much-1.,0.,.35)*1.1+clamp(slope*1.5,-.45,.9);                          // loose ridges: lit on the side of the sun, dark behind
+    vec3 A=dFdx(vEye),B=dFdy(vEye);vec2 ax=dFdx(vMapUv),ay=dFdy(vMapUv);diffuseColor.rgb=dust*lit;
+    if(cover<1.){                                                                          // most of the road is dust: there nobody asks for the ice
+    vec3 ice=textureGrad(uIce,vMapUv,ax,ay).rgb;
+    // The sun stands so low that every crack and bump throws a shadow: look a hand's breadth towards it along the ground, is it higher there?
+    vec3 g=vec3(dot(A,A),dot(A,B),dot(B,B));vec2 f=vec2(dot(A,uSun),dot(B,uSun));
+    f=vec2(g.z*f.x-g.y*f.y,g.x*f.y-g.y*f.x)/max(g.x*g.z-g.y*g.y,1e-12);vec2 to=(ax*f.x+ay*f.y)*.28;
+    float rise=textureGrad(uIce,vMapUv+clamp(to,-.09,.09),ax,ay).g-ice.g;
+    ice*=(1.+wide.x*.18)*(1.-clamp(rise*3.4,-.55,.72)/(1.+dot(vEye,vEye)*.0004));
+    float film=1.-smoothstep(.10,.62,much);ice*=mix(vec3(.80,.80,.80),vec3(1.16,1.22,1.28),film);    // the cleaner it is swept, the colder it shines
+    // Polished ice throws the low sun back at whoever drives towards it, broken up by its scratches
+    vec3 look=normalize(vEye);look.y=-look.y;look.x+=(ice.g-.36)*.22;float glare=pow(max(0.,dot(normalize(look),uSun)),26.);
+    ice+=vec3(1.,.86,.66)*glare*(.15+.6*film)*(ice.g*2.2-.35);
+    // Frost crystals: one flashes up here, one there, as you drive past
+    vec2 cell=vMapUv*vec2(120.,480.),dot2=fract(cell)-.5;cell=floor(cell);float dice=fract(sin(dot(cell,vec2(12.9898,78.233)))*43758.5453);
+    float spark=smoothstep(.93,1.,sin(dice*630.+dot(vEye,vec3(.9,1.7,1.1))*1.3))*step(.93,dice)*film*smoothstep(30.,8.,length(vEye))*smoothstep(.42,.12,length(dot2));
+    diffuseColor.rgb=mix(ice,dust,cover)*lit+vec3(1.,.97,.9)*spark*.9*(1.-cover);}
+    // Beside the new crater the ice it threw out lies over the edge of the road: splinters that point away from its middle, and single grains between them, fewer with every step
+    vec2 ground=vEye.xz+cameraPosition.xz,off=ground-uRays.xy;float far=dot(off,off),in_=8.7-abs(vRace.x*22.5-11.25);
+    if(far<1500.&&in_<3.4){far=sqrt(far);
+      vec2 out_=off/far;float th=atan(off.x,-off.y)*22.,much_=smoothstep(38.,27.,far),px=fwidth(in_)+.01;
+      // The thrown sheet itself runs out within a foot or two, ragged as the strokes of the picture
+      float lies=smoothstep(-.10-px,.10+px,much_*(.10+.75*along(th*.55)*along(th*1.9+31.)+.55*pow(along(th*5.3+7.),3.))-in_+(hold-.05)*.55),shade=0.;
+      // Beyond it lie splinters, long ones and small ones, each turned a little its own way, with its shadow
+      for(int k=0;k<2;k++){
+        float g=k==0?1.35:3.4;vec2 cell=ground*g+vec2(float(k)*17.3,0.),n=floor(cell);float luck=chance(n),turn=(chance(n+3.)-.5)*1.7,seen=1.-smoothstep(.10,.32,px*g);
+        if(luck<much_*(k==0?.55:.75)*exp(-in_*(k==0?.75:1.05))){
+          vec2 d=cell-n-.5-(vec2(chance(n+5.),chance(n+9.))-.5)*.42,ax_=vec2(out_.x*cos(turn)-out_.y*sin(turn),out_.x*sin(turn)+out_.y*cos(turn));
+          float l=.10+.20*chance(n+11.),w=l*(.12+.26*chance(n+13.));vec2 e=vec2(dot(d,ax_),dot(d,vec2(-ax_.y,ax_.x)));e.x+=.9*abs(e.y);e.y+=.25*e.x;
+          float in1=1.-abs(e.x)/l-abs(e.y)/w,soft=px*g/w*.9+.02;d-=vec2(.30,.95)*.075;vec2 b=vec2(dot(d,ax_),dot(d,vec2(-ax_.y,ax_.x)));float in2=1.-abs(b.x)/l-abs(b.y)/w;
+          lies=max(lies,smoothstep(-soft,soft,in1)*seen);shade=max(shade,smoothstep(-soft,soft+.2,in2)*seen);}}
+      diffuseColor.rgb*=1.-.6*shade*(1.-lies);
+      if(lies>.01){vec2 a=ground*.045;vec3 ice=textureGrad(uIce,a,dFdx(a),dFdy(a)).rgb;diffuseColor.rgb=mix(diffuseColor.rgb,ice*mix(vec3(1.0,1.02,1.08),vec3(1.95,1.74,1.42),along(th*1.7+9.))*lit,lies);}
+    }`
+    )
+}
+// Open ground of Callisto: the same dust and the same ice. `frost` of callisto.js says where the slopes have shed their dust; the strokes break its edge.
+// lane: the ways round (ways.js). track: metres beside the middle, metres along, half its width, how squarely the sun comes from the right. Where the wheels
+// run they have pressed the dust down to the ice; what they threw aside lies in low ridges, bright towards the sun and dark behind
+function dustLand(s, lane) {
+  if (lane) s.uniforms.uTrail = { value: surface(3, 'road') }
+  Object.assign(s.uniforms, {
+    uIce: { value: surface(3, 'bare') },
+    uSilt: { value: surface(3, 'silt') },
+    uSun: v3([-0.305, 0.13, -0.943]),
+    uFlash: flash,
+    uRays: rays,
+  })
+  // To the fragments go: frost, how straight you look through it towards the sun, and the light of a meteor. All of it changes slowly over the ground
+  s.vertexShader =
+    'uniform vec3 uSun;uniform vec4 uFlash;attribute vec2 frost;varying vec3 vLand;\n' +
+    (lane ? 'attribute vec4 track;varying vec4 vTrack;varying vec3 vEye;\n' : '') +
+    s.vertexShader.replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>
+    {vec3 at=(modelMatrix*vec4(position,1.)).xyz;vec2 d=at.xz-uFlash.xz;float into=max(0.,dot(normalize(at-cameraPosition),uSun));into*=into;vLand=vec3(frost.x,into*into*into,uFlash.w*(uFlash.y>.5?frost.y:.5*exp(-dot(d,d)*.0009)));${lane ? 'vTrack=track;vEye=at-cameraPosition;' : ''}}`
+    )
+  s.fragmentShader =
+    'uniform sampler2D uMacro,uIce,uSilt;uniform vec4 uRays;uniform vec3 uLow,uHigh,uShade;varying vec3 vLand;\n' +
+    (lane
+      ? `uniform sampler2D uTrail;uniform vec3 uSun;varying vec4 vTrack;varying vec3 vEye;
+    float hill(float x,float w){x/=w;return exp(-x*x);}
+    float lump(float x){float i=floor(x),f=x-i;f*=f*(3.-2.*f);return mix(fract(sin(i*127.1)*437.5453),fract(sin((i+1.)*127.1)*437.5453),f);}
+    `
+      : '') +
+    s.fragmentShader.replace(
+      '#include <color_fragment>',
+      `
+    vec2 wide=texture2D(uMacro,mat2(.11,.08,-.08,.11)*vMapUv).rg*2.-1.;${LIT}lit+=vLand.z*vec3(1.,.90,.74);
+    ${
+      lane
+        ? `// Where karts drive nothing is left of the craters: the same streaks as on the road, and they run out ragged towards the edge
+    float hold=.5;if(vTrack.z>0.){vec4 trail=texture2D(uTrail,vec2(vTrack.x/8.7+.5,vTrack.y/34.8));hold=trail.a;diffuseColor.rgb=mix(diffuseColor.rgb,trail.rgb*1.8,smoothstep(-.2,.9,vTrack.z-1.1-abs(vTrack.x)+(hold-.5)*2.6));}`
+        : ''
+    }
+    // A pond of deep dust (its own picture, painters.js, silt). No line round it: the dust lies in the hollows of the ground first, in ever larger patches, and a thin film of it reaches further out
+    float pond=0.;
+    if(vLand.x<0.){float at=-vLand.x,high=texture2D(map,vMapUv*.37+.21).g-diffuseColor.g*.6;float d=at-.52+1.1*smoothstep(.6,1.,at)+clamp(high-.02,-.10,.12)*4.2*(1.-smoothstep(.75,1.,at))+wide.x*.30+wide.y*.22,soft=max(.05,fwidth(d));pond=smoothstep(-soft,.10+soft,d);
+      vec3 silt=texture2D(uSilt,vMapUv*.5).rgb;
+      diffuseColor.rgb=mix(diffuseColor.rgb*mix(vec3(1.),vec3(1.55,1.48,1.38),.75*smoothstep(.02,.6,at+wide.x*.15)),silt,pond);wide*=1.-.4*pond;lit+=.05*pond*vec3(1.,1.02,1.12);}
+    vec3 dust=diffuseColor.rgb*(1.+wide.x*.34)*mix(vec3(1.),wide.y<0.?uLow:uHigh,smoothstep(.08,.6,abs(wide.y))*.5);
+    // Rays of ice that the great one threw out. It came in low: they lie to both sides and ahead, none where it came from, as after every slanting impact
+    float ray=0.,pit=0.,gush=.5;vec2 off=vMapUv*20.-uRays.xy;float far=dot(off,off);
+    if(far<44000.){far=sqrt(far);vec2 n=off/max(far,1.);float along=dot(n,vec2(uRays.z,-uRays.w)),th=atan(n.x,-n.y);
+      float lobe=pow(.5+.5*sin(th*9.+1.6*sin(th*4.+1.)),5.)+.7*pow(.5+.5*sin(th*23.+2.2*sin(th*6.)),7.);      // broad ones and thin ones between them, no two alike
+      ${
+        lane
+          ? `// In its own bowl the ice was thrown outwards from the middle: long streaks, clear and dark ones, and dust that fell back between them
+      if(far<40.){float flat_=smoothstep(.72,.94,abs(normalize(cross(dFdx(vEye),dFdy(vEye))).y));pit=smoothstep(38.,24.,far)*smoothstep(1.5,9.,far)*flat_;       // none on what stands steep: there it is broken, not swept
+        gush=textureGrad(uTrail,vec2(th*1.59155,far/46.),dFdx(vMapUv)*1.4,dFdy(vMapUv)*1.4).a;}`
+          : ''
+      }
+      ray=min(1.,lobe*1.15)*smoothstep(12.,24.,far)*mix(.80,.16,smoothstep(30.,205.,far))*smoothstep(-.55,-.05,along)*(1.-pond);}
+    float peak=step(5.,vLand.x),bare=smoothstep(.40,.58,max(ray,min(vLand.x-10.*peak,1.))+(diffuseColor.g-.075)*2.4+wide.x*.16);${
+      lane
+        ? `
+    float shine=0.;
+    if(vTrack.z>0.){
+      // Two ways the wheels went, one old and faint, each with its own wander
+      float q=vTrack.x,u=vTrack.y,near=1.-smoothstep(18.,70.,length(vEye)),px=fwidth(q),e=smoothstep(.0,1.1,vTrack.z-abs(q));
+      float a=q-.55*sin(u*.061)-.34*sin(u*.143+1.3),b=q+.8*sin(u*.047+2.)-.5*sin(u*.117);a=abs(a)-1.22;b=abs(b)-1.22;
+      float w=.33+px*.6,new=hill(a,w)*(.62+.38*lump(u*.21+step(0.,q)*9.)),old=hill(b,w*1.15)*.5*lump(u*.13+4.);
+      float run=max(new,old)*e,side=(-a*new*2.4/w-b*old*2.4/w)*e*.36*sign(q)*vTrack.w;                   // slope of the rut, seen by the sun
+      float rib=mix(1.,.62+.76*smoothstep(.25,.75,abs(fract(u*2.2+abs(a)*.6)*2.-1.)),near*new*(1.-smoothstep(.05,.22,fwidth(u))));      // the tread, close by only
+      dust*=(1.-(.34+.24*pond)*run)*rib*(1.+clamp(side*(1.+.8*pond),-.5,1.1));
+      float open=run*1.2-(hold-.5)*1.1+wide.x*.22-.16*lump(u*.37);
+      bare=max(bare,smoothstep(.62,.80,open)*(1.-pond));       // in deep dust no wheel ever reaches the ice
+shine=max(run,vLand.x)*bare;
+    }`
+        : ''
+    }
+    // Frost: a cold glimmer in the shade, and it flares up when you look through it towards the sun
+    vec2 at=vMapUv*.9${lane ? '+vec2(.31,.83)*(vEye.y+cameraPosition.y)*.045' : ''},ax=dFdx(at),ay=dFdy(at);diffuseColor.rgb=dust*lit;                // the ice is only looked up where there is some
+    if(bare>0.){vec3 ice=textureGrad(uIce,at,ax,ay).rgb;${
+      lane
+        ? `
+      ice*=mix(vec3(1.),mix(vec3(.34,.44,.60),vec3(1.22,1.16,1.06),smoothstep(.22,.72,gush+wide.x*.3)),pit);bare*=1.-.85*pit*smoothstep(.62,.80,gush+wide.y*.4);
+      // Polished ice throws the low sun back at whoever drives towards it, broken up by its scratches
+      if(shine>0.){vec3 look=normalize(vEye);look.y=-look.y;look.x+=(ice.g-.36)*.22;ice+=vec3(1.,.86,.66)*pow(max(0.,dot(normalize(look),uSun)),26.)*.6*shine*max(0.,ice.g*2.2-.35);}`
+        : ''
+    }
+      // Ice that stands up into the light (spires.js): blue and dark where it is thick, and where it is thin the sun behind it comes through
+      float up=peak,thin=clamp(vLand.x-11.,0.,1.);
+      diffuseColor.rgb=mix(diffuseColor.rgb,ice*(max(lit,mix(vec3(.20,.235,.30),vec3(.125,.165,.235)+.09*thin,up))+mix(vec3(1.5,1.28,1.),mix(vec3(.15,.235,.35),vec3(2.0,1.78,1.42),thin*thin*(3.-2.*thin)),up)*vLand.y),bare);}`
+    )
+}
+// The rubble beside the road of Callisto. What the great one threw out fell on it as well: thick beside the new crater, further off only in patches between the stones
+function dustVerge(s) {
+  Object.assign(s.uniforms, {
+    uIce: { value: surface(3, 'bare') },
+    uTrail: { value: surface(3, 'road') },
+    uRays: rays,
+  })
+  s.vertexShader =
+    'varying vec2 vLies;\n' +
+    s.vertexShader.replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>
+    vLies=(modelMatrix*vec4(position,1.)).xz;`
+    )
+  s.fragmentShader =
+    'uniform sampler2D uMacro,uIce,uTrail;uniform vec4 uRays;uniform vec3 uLow,uHigh,uShade;varying vec2 vLies;\n' +
+    s.fragmentShader.replace(
+      '#include <color_fragment>',
+      `
+    vec2 wide=texture2D(uMacro,mat2(.11,.08,-.08,.11)*vMapUv).rg*2.-1.;${LIT}
+    float hold=diffuseColor.g;vec3 stone=diffuseColor.rgb*(1.+wide.x*.3)*mix(vec3(1.),wide.y<0.?uLow:uHigh,smoothstep(.08,.6,abs(wide.y)));
+    vec2 off=vLies-uRays.xy,at=vLies*.045,ax=dFdx(at),ay=dFdy(at);float far=dot(off,off);
+    if(far<3600.){far=sqrt(far);
+      float lies=smoothstep(.0,.16,1.15-far*.030+wide.x*.22+wide.y*.14-hold*1.6);
+      if(lies>0.){vec3 ice=textureGrad(uIce,at,ax,ay).rgb;
+        float gush=textureGrad(uTrail,vec2(atan(off.x,-off.y)*1.59155,far/46.),ax*1.6,ay*1.6).a;                 // the same streaks as in the bowl, outwards from its middle
+        ice*=mix(vec3(.62,.68,.80),vec3(1.95,1.74,1.42),smoothstep(.22,.72,gush+wide.x*.3));stone=mix(stone,ice,lies*(1.-.8*smoothstep(.62,.80,gush+wide.y*.4)));}}
+    diffuseColor.rgb=stone*lit;`
     )
 }
 // Lava creeps, everything hot breathes. Call once per frame.

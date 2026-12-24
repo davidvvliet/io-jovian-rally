@@ -25,6 +25,8 @@ import { pad, deckAt, OFF, LOW } from './launchpad.js'
 import * as foundry from './foundry.js'
 import * as shipyard from './shipyard.js'
 import * as dam from './dam.js'
+import { catapult, landing } from './launch-base.js'
+import { flash } from './surface.js'
 
 const { sin, cos, abs, min, max, hypot, floor, round, ceil } = Math
 export const CLEAR = HALF + 3,
@@ -1411,6 +1413,12 @@ const feed = (k, o, a, b, P) => {
   }
 }
 const build = {
+  catapult(k, o, P) {
+    catapult(k, o, P, LAYERS)
+  },
+  landing(k, o, P) {
+    landing(k, o, P, LAYERS)
+  },
   // --- shared
   rack(k, o, P) {
     WAYS[PAL.indexOf(P)].rack(k, o, P, LAYERS)
@@ -2559,7 +2567,7 @@ const build = {
     for (let i = 0; i < 8; i++)
       if (!up || i % 4) k.stub(sin((i * TAU) / 8) * R * 0.9, cos((i * TAU) / 8) * R * 0.9, up ? 2 : 4)
     for (let i = 0; i < 3; i++) {
-      const a = (i * TAU) / 3 + PI / 2,
+      const a = (i * TAU) / 3 + PI / 2 + (o.turn ?? 0),
         b = a + TAU / 3,
         [x, , z] = rim(a, 0, R + 7)
       k.foot(x, z, 6, 1.2)
@@ -2753,19 +2761,21 @@ const PLAN = [
     ['dam', 0.49, -20, 46],
   ],
   [
-    ['span', 0.085, 0, 24],
+    ['span', 0.8065, 0, 24],
     ['dome', 0.14, -29, 22],
     ['scope', 0.185, 26, 16, { seed: 1, on: ['step', 84], gate: 1 }],
     ['scope', 0.22, 26, 16, { seed: 2 }],
     ['scope', 0.25, 26, 16, { seed: 3 }],
     ['yard', 0.345, -20, 34, { seed: 1 }],
-    ['bowl', 0.42, -52, 52, { on: ['dish', 140], gate: 1 }],
+    ['bowl', 0.42, -52, 52, { on: ['dish', 160], gate: 1, turn: PI * 0.2778 }],
     ['span', 0.6, 0, 24],
-    ['crane', 0.65, 0, 22],
-    ['antenna', 0.72, -20, 17, { h: 40 }],
+    ['crane', 0.6325, 0, 22],
+    ['antenna', 0.755, -34, 17, { h: 40 }],
     ['domes', 0.78, -19.6, 28, { R: 10 }],
     ['scope', 0.89, -27, 18, { seed: 4, R: 16 }],
-    ['yard', 0.97, 20, 34, { seed: 2 }],
+    ['yard', 0.996, 29, 34, { seed: 2 }],
+    ['catapult', 0.33, 0, 1, { on: ['base', 125], gate: 1 }],
+    ['landing', 0.66, 0, 1, { on: ['base', 506], gate: 1 }],
   ],
 ]
 // Monorails: [lap fraction, offset, height] control points.
@@ -2970,6 +2980,7 @@ export class Landmarks {
       k,
       {
         ...opt,
+        course,
         f: side,
         lift: (x, z) => course.ground(X(x, z), Z(x, z)) - y,
         road: (x, z) => this.road(X(x, z), Z(x, z)),
@@ -3055,6 +3066,8 @@ export class Landmarks {
     ][id]
     const uniforms = {
       ...this.fogs,
+      fly: (this.fly ??= { value: -1 }),
+      flash,
       skins: { value: skin },
       joints: { value: this.palette },
       lampP: { value: this.lampP },
@@ -3071,7 +3084,7 @@ export class Landmarks {
         fog: true,
         vertexShader: `attribute vec4 tint;attribute vec3 skin;attribute float bone;
       uniform mat4 joints[${JOINTS}];uniform vec4 lampP[${LIGHTS}];uniform vec3 lampC[${LIGHTS}];
-      varying vec4 vTint;varying vec3 vSkin,vN,vP,vLamp;
+      uniform vec4 flash;varying vec4 vTint;varying vec3 vSkin,vN,vP,vLamp;
       #include <fog_pars_vertex>
       void main(){
         mat4 J=joints[int(bone+.5)];vec4 w=J*vec4(position,1.);vN=mat3(J)*normal;vP=w.xyz;vTint=tint;vSkin=skin;
@@ -3080,6 +3093,7 @@ export class Landmarks {
           vec3 d=lampP[i].xyz-w.xyz;float r=length(d),f=max(0.,1.-r/lampP[i].w);
           vLamp+=lampC[i]*f*f*max(0.,dot(vN,d)/max(r,.01)*.7+.3);
         }
+        if(flash.w>0.){vec3 d=vec3(flash.x,flash.y>.5?w.y+4.:w.y+2.,flash.z)-w.xyz;float r=dot(d,d);vLamp+=vec3(2.2,1.95,1.6)*flash.w*max(0.,dot(vN,d)/sqrt(r+.01))/(1.+r*(flash.y>.5?.00016:.003));}
         vec4 mvPosition=viewMatrix*w;gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
       }`,
@@ -3164,12 +3178,13 @@ export class Landmarks {
         transparent: true,
         depthWrite: false,
         blending: T.AdditiveBlending,
-        vertexShader: `attribute vec3 corner,hue;attribute vec2 pulse;attribute float bone;uniform mat4 joints[${JOINTS}];uniform float clock,fogNear,fogFar;
+        vertexShader: `attribute vec3 corner,hue;attribute vec2 pulse;attribute float bone;uniform mat4 joints[${JOINTS}];uniform float clock,fogNear,fogFar,fly;
       varying vec2 q;varying vec3 c;
       void main(){
         vec4 p=viewMatrix*joints[int(bone+.5)]*vec4(position,1.);float z=-p.z;
         float f=fract(clock*pulse.x+pulse.y),on=pulse.x>0.?smoothstep(0.,.05,f)*smoothstep(.42,.16,f):1.;
-        float s=max(corner.z*.85,z*.0042);
+        if(pulse.x<0.){float w=fract((fly-pulse.y)/1.3);on=smoothstep(0.,.12,fly-pulse.y)*(1.+.7*smoothstep(0.,.03,w)*smoothstep(.22,.05,w));}
+        float s=pulse.x<0.?max(corner.z*.52,z*.0088):max(corner.z*.85,z*.0042);
         p.xyz+=normalize(-p.xyz)*min(.5,z*.3);p.xy+=corner.xy*s*(.6+.4*on);q=corner.xy;
         c=hue*on*mix(1.,.35,smoothstep(fogNear,fogFar*1.6,z))*smoothstep(1.,5.,z);
         gl_Position=projectionMatrix*p;
@@ -3230,6 +3245,13 @@ export class Landmarks {
   drape(rects, step) {
     const { course } = this,
       deck = course.id === 0 ? deckAt(course) : () => undefined,
+      strip = course.id === 3 ? course.road.routes?.list.find((r) => r.id === 'base') : null,
+      slab = (x, z) => {
+        if (!strip || !strip.inbox(x, z)) return
+        strip.find(x, z)
+        if (strip.u > 486 && strip.u < 544 && abs(strip.q) < strip.half(strip.u) + 3.5)
+          return strip.top(strip.u, strip.q) - 0.3
+      },
       pos = [],
       uv = [],
       hue = [],
@@ -3262,7 +3284,11 @@ export class Landmarks {
         for (let j = 0; j <= nz; j++) {
           const x = lerp(x0, x1, i / nx),
             z = lerp(z0, z1, j / nz)
-          pos.push(x, max(course.ground(x, z) + (this.road(x, z) < 15 ? 0.37 : 0), deck(x, z) ?? -1e9), z)
+          pos.push(
+            x,
+            slab(x, z) ?? max(course.ground(x, z) + (this.road(x, z) < 15 ? 0.37 : 0), deck(x, z) ?? -1e9),
+            z
+          )
           uv.push(lerp(u0, u1, i / nx), lerp(v0, v1, j / nz))
           hue.push(...col)
           if (i < nx && j < nz && (!hit || hit[i * nz + j])) {
@@ -3454,6 +3480,17 @@ export class Landmarks {
       j.fn(t, local)
       palette[i].multiplyMatrices(palette[j.parent], j.rest).multiply(local)
     }
+  }
+  // Once a tick: is anybody in the air? Then the lamps of the landing places come on, and a little after the last one is down they go out
+  watch(p, cars) {
+    if (!this.fly) return
+    let up = p.thrown > 0
+    for (let i = 0; i < cars.length; i++) if (cars[i].thrown > 0) up = true
+    if (up) {
+      this.fly.value = Math.max(0, this.fly.value) + 1 / 60
+      this.rest = 1.5
+    } else if ((this.rest = (this.rest ?? 0) - 1 / 60) < 0) this.fly.value = -1
+    else this.fly.value += 1 / 60
   }
   update(t, camera) {
     if (!this.kit) return

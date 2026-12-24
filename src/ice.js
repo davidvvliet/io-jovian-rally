@@ -116,10 +116,10 @@ class Strata {
         const k = e * (0.7 + cap * 0.52),
           glint = beam * beam * cap
         this.rgb.push(
-          col.r * k * (0.25 + shine * 0.21 + beam * 3.42) + glint * 0.18,
-          col.g * k * (0.55 + shine * 0.35 + beam * 1.69) + glint * 0.054,
-          col.b * k * (1.43 + shine * 0.47 + beam * 0.55) + cap * 0.06
-        )
+          col.r * k * (0.3 + shine * 0.1 + beam * 2.5) + glint * 0.05,
+          col.g * k * (0.31 + shine * 0.1 + beam * 2.38) + glint * 0.046,
+          col.b * k * (0.35 + shine * 0.1 + beam * 2.2) + glint * 0.04
+        ) // hard neutral sun, a little cold in the shade
       } else if (this.auroral) {
         // Broad curtains cast teal and violet bands across exposed ice.
         const band = 0.5 + 0.5 * sin(p[0] * 0.046 + p[2] * 0.024)
@@ -750,6 +750,7 @@ function* landscape(env) {
     yield* ganymedeOf(env, taken)
     return
   }
+  if (course.id === 3) return // callisto.js
   // Distant skyline. Large groups give the faster sections a long view.
   if (id === 3) horizon(env)
   {
@@ -833,7 +834,7 @@ export function* icing(scene, course, title = false) {
   if (title) titleLandscape(env)
   else yield* landscape(env)
   yield
-  if (id === 3 && !title) basin(env, outcrop)
+  if (id === 3 && !title && course.id !== 3) basin(env, outcrop)
   if (!title) rockGates(env)
   if (id === 2) aurora(env)
   // the seabed of course 4: wonders-runs.js

@@ -280,11 +280,11 @@ function makeDome() {
     vertexShader: `
       varying vec2 vUv;
       varying vec3 vSky;
-      varying float fade;
+      varying float fade;uniform float dawn;
       void main(){
         vUv=uv;
         vSky=color;
-        fade=smoothstep(.01,.11,position.y)*(1.-smoothstep(.55,.74,position.y));
+        fade=mix(smoothstep(.01,.11,position.y),1.,dawn)*(1.-smoothstep(.55,.74,position.y));
         vec4 screen=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
         gl_Position=screen.xyww;
       }`,
@@ -303,8 +303,8 @@ function makeDome() {
         if(dawn>.5){
           vec2 d=(vUv-vec2(.452,.475))*vec2(5.333,1.);
           float r=length(d);
-          sky+=fade*field.r*dust*.61+vec3(1.,.47,.18)*(.018/(.018+r*r*15.));
-          sky+=vec3(1.,.82,.41)*(1.-smoothstep(.008,.010,r));
+          sky=vec3(.0022,.0024,.0032)+fade*field.r*vec3(.15,.145,.15)+fade*(field.g*tint+vec3(1.,.9,.8)*field.b)*.9+vec3(1.,.95,.86)*(.0016/(.0016+r*r*15.));   // no air: black, and a small white sun
+          sky+=vec3(1.4,1.3,1.15)*(1.-smoothstep(.007,.010,r));
         }
         gl_FragColor=vec4(sky,1.);
       }`,

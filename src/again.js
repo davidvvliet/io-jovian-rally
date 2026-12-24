@@ -189,6 +189,7 @@ export function stand(scene, cars) {
       for (const [u, [v, was]] of uniforms) u.value = v !== null && typeof v === 'object' ? put(v, was) : was
       for (const k in scene.userData) if (!(k in data)) delete scene.userData[k]
       Object.assign(scene.userData, data)
+      if (scene.userData.strike) scene.userData.strike.now = null // Callisto, great.js: which side of the strike is on show. Asked for anew, or a Restart before the strike shows the crater
       return gone
     },
   }

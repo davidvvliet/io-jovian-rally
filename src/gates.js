@@ -7,7 +7,7 @@ const { sin, cos, PI, abs } = Math,
     return x - Math.floor(x)
   }
 // Beds of the arch by height, every 2.6 m another one
-const BEDS = [0x6d6570, 0x8d8178, 0x5c5662, 0xa89a88, 0x77706f, 0x958c88, 0xc9bda8]
+const BEDS = [0x574a3e, 0x7a6955, 0x483e35, 0x94846e, 0x62564a, 0x80715d, 0xb9ac98]
 // A natural arch over lane r at metre u: W metres from the middle to the middle of each foot, H high, a thick foot and a thin crown
 function arch(env, r, u, { W = 13, H = 21, foot = 5.4, crown = 2.9, turn = 0, seed = 1 }) {
   const o = {},
@@ -87,12 +87,7 @@ export function rockGates(env) {
   if (env.id === 3) {
     const dish = R('dish'),
       knobs = R('knobs')
-    if (dish) arch(env, dish, 268, { W: 14.5, H: 23, foot: 5.8, crown: 3.3, seed: 3 })
-    if (knobs) {
-      for (const g of [-1, 1])
-        knob(env, knobs, 47, g * 9.6, { R: 4.2, H: g < 0 ? 23 : 20, lean: -g * 5.6, seed: g + 3 })
-      knob(env, knobs, 61, 8.6, { R: 3.4, H: 13, lean: -1.5, seed: 6 })
-      knob(env, knobs, 72, -8.6, { R: 3.6, H: 15, lean: 1.5, seed: 8 })
-    }
+    // dish: none
+    // knobs: spires.js
   }
 }

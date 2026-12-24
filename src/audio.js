@@ -514,6 +514,17 @@ function bank(ctx, queue) {
       Math.min(1, t * 90, (1 - t) * 90)
     )
   })
+  // Bare ice under steel wheels: two thin voices that beat against each other, and a breath of scraping
+  sample('sing', 1, (t) => {
+    const a = 0.5 + 0.5 * sin(tau * 3 * t),
+      b = 0.5 + 0.5 * sin(tau * 5 * t + 1.1)
+    return (
+      0.3 * a * sin(tau * 1244 * t + 1.6 * sin(tau * 4 * t)) +
+      0.21 * b * sin(tau * 1866 * t + 1.2 * sin(tau * 7 * t)) +
+      0.09 * sin(tau * 2794 * t + 0.8 * sin(tau * 11 * t)) * a * b +
+      0.13 * hiss()
+    )
+  })
   sample('ribs', 0.5, (t) => {
     const u = t % 0.125
     const hit = (x) =>
@@ -806,6 +817,7 @@ export class Sound {
     this.grit = this.loop('grit', bus)
     this.rail = this.loop('rail', bus)
     this.frost = this.loop('frost', bus)
+    this.sing = this.loop('sing', bus)
     this.ribs = this.loop('ribs', bus)
     // Helmet mix. Two short wall returns, no feedback and no echoes on
     // the score, wind or UI. Share the same nodes across every course.
@@ -970,8 +982,11 @@ export class Sound {
       this.rail.rate.setTargetAtTime(0.52 + 0.86 * v, t, 0.04)
       this.rail.volume.setTargetAtTime(drive ? 0.33 * (p?.grind || 0) : 0, t, 0.024)
     }
+    // Callisto: grit rattles under the wheels, bare ice sings, louder the harder it is leant on
+    const lies = roll && race.dust ? race.dust.under(p.s, p.side) : 1,
+      bare = 1 - Math.min(1, lies)
     this.grit.volume.setTargetAtTime(
-      scrape +
+      (scrape +
         roll *
           (type === 6
             ? 0
@@ -979,10 +994,13 @@ export class Sound {
               ? icy === null
                 ? 0.055 * shoulder
                 : 0.105 * (1 - icy) + 0.03 * shoulder
-              : 0.034 + 0.16 * shoulder + 0.033 * scrub),
+              : 0.034 + 0.16 * shoulder + 0.033 * scrub)) *
+        (race?.dust ? (1.5 + 2 * Math.max(0, lies - 1)) * (1 - 0.85 * bare) : 1),
       t,
       0.022
     )
+    this.sing.rate.setTargetAtTime(0.62 + 0.42 * v + 0.06 * scrub, t, 0.06)
+    this.sing.volume.setTargetAtTime(roll * bare * bare * (0.05 + 0.11 * scrub), t, 0.03)
     this.frost.rate.setTargetAtTime(0.5 + 0.64 * v, t, 0.049)
     this.frost.volume.setTargetAtTime(
       ice ? roll * ((icy === null ? 0.019 : 0.01 + 0.06 * icy) + 0.14 * scrub + 0.11 * shoulder) : 0,

@@ -7,6 +7,8 @@ import { juniper, Around, banks, project, weight, near } from './juniper.js'
 import { under } from './runs.js'
 import { salt } from './salt.js'
 import { crack } from './europa-book.js'
+import { Wall } from './wall.js'
+import { strew } from './dust.js'
 import { Routes } from './routes.js'
 import { margin } from './margin.js'
 import { Tide } from './tide.js'
@@ -138,7 +140,9 @@ export const moons = [
       [-11, 22],
     ],
     jumps: [0.166, 0.306, 0.443, 0.7],
-    pads: [0.03, 0.11, 0.231, 0.574, 0.64, 0.805, 0.933],
+    pads: [0.03, 0.097, 0.262, 0.574, 0.805, 0.933],
+    padSide: [0, -3.5, -1, 0, 3, 0],
+    reach: 1.1,
   },
   {
     name: 'Europa',
@@ -229,6 +233,10 @@ export class Course {
     }
     this.road = new Road(this)
     if (id === 1) salt(this)
+    if (id === 3) {
+      this.wall = new Wall(this)
+      strew(this, true)
+    } // the crater wall one can ride, and the dust
     this.road.routes = Routes.of(this) // more ways round, or null: routes.js
     if (id === 0)
       for (const r of this.road.routes?.list ?? [])
@@ -402,7 +410,8 @@ export class Course {
           bank +
           8.4 * Math.cos(Math.hypot(x - 71, z + 41) * 0.025) +
           3.1 * Math.sin((z + x) * 0.018) -
-          this.bowl(x, z)
+          this.bowl(x, z) +
+          (this.wall ? this.wall.lift(x, z) : 0)
         )
       case 4:
         return (

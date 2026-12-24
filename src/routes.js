@@ -661,12 +661,13 @@ export class Strip {
   // Its walls, for a kart that reaches far metres to both sides and flies air metres high. Null where he is free
   touch(x, z, air, far) {
     this.find(x, z)
-    const { u, q } = this
+    const { u, q } = this,
+      foot = this.d.step ? this.d.step(u) : 0
     let g = 0
-    if (q + far > this.wide(u, 1) && this.wall(u, 1)) g = 1
+    if (foot > 0 ? q + far > this.wide(u, 1) - foot : q + far > this.wide(u, 1) && this.wall(u, 1)) g = 1
     else if (q - far < -this.wide(u, -1) && this.wall(u, -1)) g = -1
     if (!g || (this.soft && air > this.high && (this.bowl || this.lets(u, q, x, z)))) return null // a bank holds nobody who flies over it, if there is ground behind
-    const w = this.wide(u, g),
+    const w = foot > 0 && g > 0 ? this.wide(u, g) - foot : this.wide(u, g),
       h = this.hits,
       a = this.mix(this.A, u),
       soft = (h.soft = this.soft || this.doors.some((f) => f.q * g > 0 && u > f.u0 - 8 && u < f.u1 + 8)),
@@ -688,7 +689,10 @@ export class Strip {
     h.far = far
     h.guide = air > RIM || (!!this.d.deep && u > this.d.lip)
     h.high = air > HIGH // he is over the bank. It may turn him, but takes no speed
-    h.turn = g * Math.atan((this.wide(u + 1, g) - this.wide(u - 1, g)) / 2)
+    h.turn =
+      foot > 0 && g > 0
+        ? Math.atan((this.wide(u + 1, 1) - this.d.step(u + 1) - this.wide(u - 1, 1) + this.d.step(u - 1)) / 2)
+        : g * Math.atan((this.wide(u + 1, g) - this.wide(u - 1, g)) / 2)
     h.at.a = angle(a)
     h.at.x = x + (to - q) * Math.cos(a)
     h.at.z = z + (to - q) * Math.sin(a)
@@ -1016,7 +1020,7 @@ export class Routes {
               ? Math.abs(m.side) <=
                   road.half(m.s) -
                     (m.side * r.lies(u) < 0 ? -5 : r.kind === 'normal' && u < r.inner ? STAY : SURE) ||
-                (Math.abs(q) > w && Math.abs(m.side) <= this.rim(m.s, m.side))
+                (Math.abs(q) > w && Math.abs(m.side) <= this.rim(m.s, m.side) - (c.id === 3 ? 1.2 : 0))
               : Math.abs(m.side) + KART <= this.rim(m.s, m.side)) &&
             (Math.abs(q) > w + 1
               ? k.y - FEET > c.ground(x, z) - 1.5
@@ -1174,7 +1178,7 @@ export class Routes {
     // If there is a floor for the fallen down there, he belongs to that at once, also from beyond its edge: its bank leads him in when he is down
     if (
       ((off && !end) || left?.lone) &&
-      (Math.abs(m.side) > road.limit(m.s, m.side) + 0.5 ||
+      (Math.abs(m.side) > road.limit(m.s, m.side) + (c.id === 3 ? -1.2 : 0.5) ||
         (Math.abs(m.side) > road.half(m.s) && Math.abs(near(m.s - k.s, L)) > LEAST))
     ) {
       const r = this.list[on - 1].find(x, z)

@@ -63,6 +63,10 @@ export const FACTS = {
     "Callisto lies beyond Jupiter's main radiation belts. This is the calm moon.",
     "NASA once studied sending people to Jupiter's moons. It picked Callisto.",
     'The Sun looks five times smaller from here than it does from Earth.',
+    'Rows of craters cross this moon. Comets torn apart by Jupiter hit one after another.',
+    'Students at MIT built a launch rail in 1977. The real one was meant for the Moon.',
+    'The air is so thin that its molecules hardly ever meet. Dust falls straight back.',
+    'You would weigh about an eighth of what you weigh on Earth.',
   ],
   118: [
     'Nothing pulls you down here. The town spins, and that presses you to the ground.',
@@ -108,6 +112,7 @@ export const HONEST = [
   { on: [1], line: 'A halo round the Sun needs ice crystals in the sky. We borrowed this one from Earth.' },
   { on: [2], line: 'Real auroras here are faint and mostly deep red. We mixed our own colours.' },
   { on: [3], line: 'The real Sun is a tiny, dazzling dot here. We drew it bigger so you can find it.' },
+  { on: [3], line: "With Callisto's real pull the big throw would last almost three times as long." },
   { on: [4], line: 'The real ice is kilometres thick. We took a shortcut.' },
   { on: [0, 5], line: 'Real lava tubes have no racing line. Somebody had to put one in.' },
   { on: [6], line: 'The real ring is so thin you could hardly see it. We gave it more dust and big rocks.' },

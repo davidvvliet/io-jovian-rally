@@ -947,6 +947,7 @@ export class Rivals {
     o.v = (A.V[i] + (A.V[j] - A.V[i]) * u) * g + (B.V[i] + (B.V[j] - B.V[i]) * u) * q
     o.c = g > 0.5 ? A.C[i] : B.C[i]
     if (this.field && c.lap === 3) this.field.aim(c, s + preview, o)
+    if (this.dust && c.lean && c.side < 500) o.d += c.lean
     if (this.meteor && c.lap === 3) this.meteor.aim(c, s + preview, o)
     if (this.shelf) this.shelf.aim(c, s + preview, o)
     return o
@@ -1382,7 +1383,14 @@ export class Rivals {
         want > 0
       )
         want += SKIES[n] // a wave will be there: under the roof is the place to be
-      const yes = rand() < want,
+      const star =
+        this.course.id === 3 &&
+        n < 2 &&
+        !lap &&
+        r.id === 'base' &&
+        !this.shown &&
+        (this.came = (this.came | 0) + 1) > this.seed % 3
+      const yes = rand() < want || star,
         slip = rand(),
         at = rand()
       if (
@@ -1397,8 +1405,9 @@ export class Rivals {
         (r.d.ready && !r.d.ready(this.clock + d / Math.max(20, v), this.course, c))
       )
         continue
+      if (star) this.shown = c
       c.way = r.k
-      c.botch = slip < BOTCH[r.kind][n] * (0.6 + 6 * w.slip) ? 8 + at * Math.max(1, r.long - 30) : 0
+      c.botch = !star && slip < BOTCH[r.kind][n] * (0.6 + 6 * w.slip) ? 8 + at * Math.max(1, r.long - 30) : 0
       return
     }
   }
@@ -1972,7 +1981,8 @@ export class Rivals {
       pace = c.fly || wet ? 1 : feel.pace,
       sand = c.fly || wet ? 0 : feel.drag,
       icy = c.fly || wet ? 0 : feel.ice,
-      carry = c.fly ? 0 : feel.carry * (feel.carry < 0 ? CARRY.back : 1)
+      carry = c.fly ? 0 : feel.carry * (feel.carry < 0 ? CARRY.back : 1),
+      lean = c.fly ? 0 : feel.bank || 0
     const dry = grip(v, c.load, hold * (1 - GRIP.shoulder * rub)),
       mu =
         c.fly || wet
@@ -1983,6 +1993,7 @@ export class Rivals {
 
     // Where the driver wants to be.
     this.sample(c, c.s, v * 0.07)
+    if (this.dust && !c.fly && c.side < 500) this.dust.seek(c, c.s + v * 0.6, o.d - (c.lean || 0), o.c, dt) // ice on the straights, grip in the bends
     const evade = c.evade === c.evade // out of the way of a bomb, quicker than any other change of lane
     if (evade) c.shift = c.goal = c.evade - o.d
     const free = clamp(o.d + c.shift, left - 0.6, right + 0.6)
@@ -2083,7 +2094,7 @@ export class Rivals {
     c.wash += (clamp((Math.abs(ask) - cap) / 14) * (c.fly ? 0 : 1) - c.wash) * 0.2
     const sin = Math.sin(go),
       cos = Math.cos(go),
-      R = c.tyre * loose.hold + loose.turn * v
+      R = (c.tyre * loose.hold) / Math.cos(lean) + 15 * Math.sin(lean) + loose.turn * v
     const draft = c.draft > 0.4 ? c.draft : 0
     const top = c.burn
       ? 53
@@ -2152,6 +2163,13 @@ export class Rivals {
         c.vx += W.ax * dt
         c.vz += W.az * dt
       }
+    }
+    if (lean) {
+      const a = Math.atan2(c.vx, -c.vz),
+        b = a - course.wall.lead(c.s, c.side, a, dt),
+        k = Math.hypot(c.vx, c.vz)
+      c.vx = k * Math.sin(b)
+      c.vz = -k * Math.cos(b)
     }
     if (v > 1 && !c.fly && Math.cos(go - c.a + c.twist) < 0) {
       c.vx *= 0.9
