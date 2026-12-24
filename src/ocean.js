@@ -839,6 +839,65 @@ export class Ocean {
           [1, 1]
         )
       }
+      // The edge of the hole, as thick as ice is: broken blocks that hang from the crust all round it. Where a kart or the lens flies they are small or none (clear)
+      const under = random(977)
+      for (const [i, [t0, R0]] of CRATER.entries())
+        for (const low of i > 2 ? [0, 2.6] : [0]) {
+          const v = low ? under : r,
+            m = W.at(RIM + t0),
+            n = Math.round((TAU * R0) / 2.1)
+          for (let j = 0; j < n; j++) {
+            const w = ((j + (v() - 0.5) * 0.35) / n) * TAU,
+              ox = Math.cos(w),
+              oz = Math.sin(w),
+              x = m.x + ox * R0,
+              z = m.z + oz * R0
+            if (
+              CRATER.some(([t, q], k) => {
+                const e = W.at(RIM + t)
+                return k !== i && Math.hypot(x - e.x, z - e.z) < q - 0.4
+              })
+            )
+              continue
+            for (const k of [1, 0.7, 0.45]) {
+              const h = (3.2 + 2.6 * v()) * k,
+                d = (2 + 1.4 * v()) * k,
+                lean = (v() - 0.5) * 0.3,
+                o = [x + ox * (d * 0.5 - 0.9 * k), 0, z + oz * (d * 0.5 - 0.9 * k)],
+                g = c.land(o[0], o[2])
+              o[1] = g - h * 0.5 + 0.15 - low
+              if (!clear(o, Math.max(h, d) * 0.45, false)) continue
+              const T_ = lean * 0.6,
+                X = [-oz * Math.cos(T_), Math.sin(T_), ox * Math.cos(T_)],
+                Y = [oz * Math.sin(T_), Math.cos(T_), -ox * Math.sin(T_)]
+              pile.add(
+                shard(v, [(2.5 + 0.9 * v()) * k, h, d], 5, 0.2),
+                X,
+                Y,
+                [X[1] * Y[2] - X[2] * Y[1], X[2] * Y[0] - X[0] * Y[2], X[0] * Y[1] - X[1] * Y[0]],
+                o,
+                g,
+                v() * 40,
+                [1, 0.15]
+              )
+              break
+            }
+          }
+        }
+      for (const q of [-3.4, 4.1]) {
+        const p = W.at(RIM + 6.9, q),
+          g = c.land(p.x, p.z)
+        pile.add(
+          shard(under, [5.5, 1.5, 6], 6, 0.22),
+          [Math.cos(p.a), 0, Math.sin(p.a)],
+          [0, 1, 0],
+          [-Math.sin(p.a), 0, Math.cos(p.a)],
+          [p.x, g - 3.4, p.z],
+          g,
+          q * 7,
+          [1, 0.15]
+        )
+      } // and a floor under its far end
       add(
         pile.mesh(),
         mat(
@@ -854,20 +913,22 @@ export class Ocean {
       )
       // what shows between the blocks
       add(
-        sheet(24, 15, (i, j) => {
-          const F = frame(DOOR - 1.5 + i * 2.35),
+        sheet(28, 15, (i, j) => {
+          const F = frame(DOOR - 1.5 + Math.min(i, 26) * 2.35),
             w = (j / 14) * TAU,
-            R = 13.5
+            R = i > 26 ? 0 : 13.5
           const o = [0, 1, 2].map((k) => F.o[k] + (F.R[k] * Math.cos(w) + F.U[k] * Math.sin(w)) * R)
-          return [o[0], Math.min(o[1], c.land(o[0], o[2]) - 1.2), o[2], i / 23]
+          return [o[0], Math.min(o[1], c.land(o[0], o[2]) - 1.2), o[2], Math.min(1, i / 23)]
         }),
         mat(
           HEAD +
             HOLEV +
-            'void main(){if(q.x>.55&&hole(at.xz).z>.5)discard;float I=texture2D(ice,at.xz/11.).r;gl_FragColor=vec4(murk(mix(vec3(.004,.05,.10),vec3(.10,.42,.60),q.x)*(.72+.62*I),at),1.);}',
+            'void main(){if(q.x>.55&&hole(at.xz).z>.5&&at.y>' +
+            (c.land(W.at(RIM).x, W.at(RIM).z) - 3).toFixed(1) +
+            ')discard;float I=texture2D(ice,at.xz/11.).r;float J=texture2D(ice,at.zx/4.3+.3).r,e=smoothstep(.02,.5,hole(at.xz).z+.16*(J-.5))*step(.55,q.x);vec3 c=mix(vec3(.004,.05,.10),vec3(.10,.42,.60),q.x)*(.72+.62*I);c=mix(c,vec3(.52,.90,1.)*(.55+.75*J*I+.35*J),e*.8);gl_FragColor=vec4(murk(c,at),1.);}',
           { uniforms: Object.assign({}, HOLE, u) }
         )
-      ) // no lid: it ends where the crater begins
+      ) // towards the hole the ice gets thin and the day shines through. No lid: it ends where the crater begins, but its sides go on below, and behind the crater the last row closes it
       // the jet itself: long torn streaks along the wall
       add(
         sheet(40, 17, (i, j) => {

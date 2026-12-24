@@ -482,7 +482,25 @@ export function* layTrack(scene, c) {
     for (let j = 0; j < N; j++) {
       const s = j * h,
         t = s + h
-      if (open(s + h / 2) || road.kind(s + h / 2, side) === 'mouth') continue
+      if (open(s + h / 2)) continue
+      if (road.kind(s + h / 2, side) === 'mouth') {
+        // Across the mouth of the slag the edge of the road goes on as a low kerb: whoever steers for the slag rolls over it, whoever slides is led along it (kerb in the book)
+        const K = c.kerb
+        if (K && side === K[2] && s > K[0] - h && t < K[1] + h)
+          for (const [a, y, d, z] of [
+            [0.2, 0.08, 0.36, 0.2],
+            [0.36, 0.2, 0.96, 0.2],
+            [0.96, 0.2, 1.14, 0.08],
+          ])
+            b.face(
+              j % 4 < 2 ? accent : white,
+              rim(s, a * side, y),
+              rim(t, a * side, y),
+              rim(t, d * side, z),
+              rim(s, d * side, z)
+            )
+        continue
+      }
       curb(b, rim, s, t, -0.79 * side, -0.15 * side, 0.043, j % 4 < 2 ? accent : white)
       curb(b, rim, s, t, -1.12 * side, -0.97 * side, 0.037, white)
       if (j % 4 === 0) curb(b, rim, s, t, -2.89 * side, -2.74 * side, 0.046, 0xa8aeaf)

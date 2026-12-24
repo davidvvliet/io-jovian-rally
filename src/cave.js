@@ -613,15 +613,13 @@ class Cave {
     const run = this.run(k)
     if (run && run.w > 0.1) {
       const e = (k.q * run.side - run.q) / run.w
-      a = Math.max(
-        a,
-        Math.min(
-          (1 - Math.pow(Math.abs(e), 2.4)) * run.w + n * 0.7,
-          y - run.y + 1.2,
-          (k.floor + 4.6 - 1.5 * e * e - y) * 0.8
-        )
+      const g = Math.min(
+        (1 - Math.pow(Math.abs(e), 2.4)) * run.w + n * 0.7,
+        y - run.y + 1.2,
+        (k.floor + 4.6 - 1.5 * e * e - y) * 0.8
       )
-    }
+      a = Math.max(a, g) + (Math.max(0, 2.4 - Math.abs(a - g)) ** 2 / 9.6) * go(y - k.floor, 1.2, 2.6)
+    } // the edge where its low roof meets the bore is rounded: it was a sharp ledge that began in a step, a dark triangle on the right wall at s 700 to 710
     if (h && k.rent > -3 && k.eye < 9 && k.up > k.land) a = Math.max(a, Math.min(k.rent, y - this.edge(k)))
     if (k.sky > -4) a = Math.max(a, Math.min(k.sky, y - k.floor - 3))
     if (d.foot)
@@ -1171,10 +1169,37 @@ class Cave {
           O.push(w)
           P.push(box[0] + (i + x / n) * G, y0 + (j + y / n) * G, box[2] + (k + z / n) * G)
         }
+    // Left of the plate the roof comes down seven metres within four, slantwise to the grid. Its edge is light and dark by turns there however one cuts it, so its faces are lit round instead of flat
+    const blunt = (k) =>
+      this.raft && k.v > 50 && k.v < 98
+        ? go(k.v, 50, 58) * (1 - go(k.v, 90, 98)) * go(-k.p, 3, 5.5) * (1 - go(-k.p, 10, 13))
+        : 0
+    // A quad is cut along the diagonal over which its two halves lie flatter (cosine between them): always the same one gave a crease that runs slantwise over the grid a row of teeth, light and dark by turns
+    const even = (a, b, e, f) => {
+      const g = [a, b, e, f].map((o) => o * 3),
+        N = (i, j, k) => {
+          const x = P[j] - P[i],
+            y = P[j + 1] - P[i + 1],
+            z = P[j + 2] - P[i + 2],
+            X = P[k] - P[i],
+            Y = P[k + 1] - P[i + 1],
+            Z = P[k + 2] - P[i + 2]
+          return [y * Z - z * Y, z * X - x * Z, x * Y - y * X]
+        },
+        p = N(g[0], g[1], g[2]),
+        q = N(g[0], g[2], g[3])
+      return (p[0] * q[0] + p[1] * q[1] + p[2] * q[2]) / (Math.hypot(...p) * Math.hypot(...q) || 1)
+    }
     const X = [],
       quad = (a, b, e, f, flip) => {
         if (a < 0 || b < 0 || e < 0 || f < 0 || !(O[a] & O[b] & O[e] & O[f])) return
-        flip ? X.push(a, e, b, a, f, e) : X.push(a, b, e, a, e, f)
+        even(b, e, f, a) > even(a, b, e, f) + 0.01
+          ? flip
+            ? X.push(a, f, b, b, f, e)
+            : X.push(a, b, f, b, e, f)
+          : flip
+            ? X.push(a, e, b, a, f, e)
+            : X.push(a, b, e, a, e, f)
       }
     for (let k = 1; k < nz; k++)
       for (let i = 1; i < nx; i++)
@@ -1286,7 +1311,7 @@ class Cave {
             const o = V[j]
             w.set(N3[o * 3], N3[o * 3 + 1], N3[o * 3 + 2])
               .normalize()
-              .lerp(n, into ? 0.45 : 0.7)
+              .lerp(n, into ? 0.45 * (1 - blunt(col(o))) : 0.7)
               .normalize()
             this.lit(p.x, p.y, p.z, w.x, w.y, w.z, col(o), out, into)
             return [

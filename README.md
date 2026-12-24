@@ -141,7 +141,7 @@ On the last lap the volcano over the start erupts, and lava shuts the mouth and 
 | The ridge | Up and over the pressure ridge, in the open | Everybody |
 | The ledge | Narrow, along the edge of the shelf, with a leap at its end. Land it and you gain about a second, miss it and you lose one | Experts |
 | The ocean | From lap two, through the crack. Stay in the current and it is usually quicker than the road above | Whoever dares |
-| The smokers | Under water, between the black chimneys, where the current is strongest. Hold your line and it gains up to half a second on the open ocean | Good drivers |
+| The smokers | Under water, between the black chimneys, where the current is strongest. Hold your line and it gains about half a second on the open ocean | Good drivers |
 | The eye | Under water, through the one hole in the wall, with an eddy before it on either side | Experts |
 
 **On Ganymede, ride the aurora.** Use the striped pavement outside the bends to keep charging a drift. On lap three, watch for the green arc to the right of the cells before the canyon. Hold it for 39 metres to earn a magnetic launch. The arc bends back toward the centre of the jump and the fourth slip gate.

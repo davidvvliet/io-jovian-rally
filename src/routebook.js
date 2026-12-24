@@ -87,7 +87,7 @@ export const BOOK = {
       walls: ['wall', 'wall'],
       enter: 'lane',
       leave: 'leap',
-      pads: [[0.45, 0]],
+      pads: [[0.33, 0]],
       gap: [
         [
           [172.9, 195],
@@ -95,6 +95,57 @@ export const BOOK = {
         ],
       ],
       pace: 1.04,
+      laid: (r) => {
+        const c = r.c,
+          R = c.road
+        if (c.kerb) return
+        const [A, B] = (c.kerb = [742, 782, 1, 'slag']),
+          T = c.track,
+          U = R.touch,
+          L = c.len,
+          o = { s: 0, side: 0, a: 0, lane: 0, leap: false, gap: 0 },
+          w = { over: 0, back: 0, turn: 0, far: 0, guide: false, soft: true },
+          turn = (x) => Math.atan2(Math.sin(x), Math.cos(x)),
+          at = (s, a = A) => {
+            s = ((s % L) + L) % L
+            return s > a && s < B
+          }
+        c.track = function (k) {
+          if (k.side > 8.4 && k.side < 11.6 && k.way !== r.k && !(k.air > 0.4) && !k.leap && at(k.s)) {
+            const m = R.routes.main(k.x, k.z, k.s),
+              h = R.half(m.s)
+            if (m.side > h && m.side < h + 2.2 && at(m.s)) {
+              const out = turn(Math.atan2(k.vx, -k.vz) - m.a),
+                way = turn(r.heading(r.metre(m.s)) - m.a),
+                back = -k.steer
+              if (
+                at(m.s, 770) ||
+                back > 0.9 ||
+                out < 0.04 ||
+                (back > -0.3 && out < (back > 0.25 ? 0.3 : 0.2) * way)
+              ) {
+                o.s = m.s
+                o.side = m.side
+                o.a = m.a
+                return o
+              }
+            }
+          }
+          return T.call(this, k)
+        }
+        R.touch = function (s, side, air, far) {
+          if (side > 9 && side < 11.8 && !(air > 0.4) && at(s)) {
+            const h = this.half(s)
+            if (side > h) {
+              w.over = side - h
+              w.far = far
+              w.back = Math.max(h - 0.1, side - 0.3) + far
+              return w
+            }
+          }
+          return U.call(this, s, side, air, far)
+        }
+      },
       ready: (t, c) => !c.tide || c.tide.rub(735, 5, t) < 0.2,
       path: [
         [223.2, 129.7],

@@ -54,6 +54,44 @@ function leaps(list) {
       }
   }
 }
+// The main road's limit opens wide where somebody can fall from a way, but between s 324 and 340 it shut to 16 m on the inside of the bend: there it fell 1 m per metre, and s runs in steps of 2 m
+// that far inside. Who drove out there was pushed 1.3 m in one tick. Now it closes gently, down to the gully's wall: [s, metres], straight lines between them
+const OPEN = [
+  [322, 24.4],
+  [332, 20.3],
+  [339, 20.3],
+  [342, 23.1],
+]
+function open(road, c) {
+  for (let k = 1; k < OPEN.length; k++) {
+    const [a, x] = OPEN[k - 1],
+      [b, y] = OPEN[k]
+    for (let i = Math.ceil(a / c.size); i * c.size <= b; i++)
+      road.push(i, 1, x + ((y - x) * (i * c.size - a)) / (b - a))
+  }
+}
+// Where a kerb runs in slantwise, a kart that points along the lane has its nose in it before its middle reaches the limit: more room there. Lane: side, [metre, metres more]
+const MORE = {
+  tube: [
+    -1,
+    [
+      [66, 0],
+      [68, 1.3],
+      [70, 1.3],
+      [73, 0.9],
+      [80, 0.5],
+      [88, 0],
+    ],
+  ],
+}
+const more = (id, q, u) => {
+  const [k, T] = MORE[id] ?? []
+  if (k !== q || u <= T[0][0] || u >= T.at(-1)[0]) return 0
+  const i = T.findIndex((t) => t[0] > u),
+    [a, x] = T[i - 1],
+    [b, y] = T[i]
+  return x + ((y - x) * (u - a)) / (b - a)
+}
 const taper = (C, k) => {
   for (let i = 1; i < C.length; i++) C[i] = Math.min(C[i], C[i - 1] + k)
   for (let i = C.length - 2; i >= 0; i--) C[i] = Math.min(C[i], C[i + 1] + k)
@@ -61,6 +99,8 @@ const taper = (C, k) => {
 }
 export function margin(list) {
   leaps(list)
+  const c = list[0]?.c
+  if (c?.road) open(c.road, c)
   for (const r of list) {
     const m = ROOM[r.id]
     if (!m) continue
@@ -90,10 +130,15 @@ export function margin(list) {
         )
         for (let i = 0; i < r.n; i++) A[i] -= I[i]
       }
+      for (let i = 0; i < r.n; i++) {
+        const e = more(r.id, q, at(i))
+        A[i] -= e
+        C[i] += e
+      }
       return C
     })
     r.drawn = (u, q) => r.wide(u, q) + r.mix(room[q < 0 ? 0 : 1], u)
-    r.room = (u, q) => r.mix(room[q < 0 ? 0 : 1], u) / m
+    r.room = (u, q) => Math.min(1, r.mix(room[q < 0 ? 0 : 1], u) / m)
     // Where it begins and ends on another lane, its ground ends where that one's does: with its wall, and before the back of its kerb
     if (r.begins || r.ends)
       for (const [q, A] of [

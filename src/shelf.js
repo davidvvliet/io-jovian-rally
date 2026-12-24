@@ -106,10 +106,11 @@ export const FLOW = {
   top: 3,
   push: 1.5,
   slack: -41,
-  least: -20,
+  least: -8,
+  rival: -20,
   easy: -5,
   edge: -8,
-} // least below -20 is a trap: slower karts come to a stand beside the stream
+} // least: what still water takes. Whoever misses the stream all the way loses about 2 s by it, and on Rookie even he is no slower than on the road (dives.mjs). At -20 it was 5 to 6 s; below that it is a trap, slower karts come to a stand. rival: the same for the seven others, before HELP
 // like any river it runs fastest in its middle: top there, falling towards slack beside it, halfway at core*half, and least at the edge (easy where the falling road comes down: nobody chose that way) (m/s of top speed more than on the open road, and 4). Who holds the middle is carried, who strays is not. Set with water.mjs so that a good driver needs as long as on the road above
 // Vents: hot water that lifts a kart, [from, metres right of the middle, length]. They belong to the way between the black smokers
 export const VENTS = [
@@ -205,6 +206,7 @@ export class Shelf {
     const c = (this.c = course),
       L = c.len
     this.base = L * 2
+    this.theirs = false
     this.t = -1
     this.t0 = this.first = this.off = null
     this.sunk = this.gone = false
@@ -284,13 +286,16 @@ export class Shelf {
     else if (this.t >= SOON) {
       const L = this.c.len,
         ways = this.c.road.routes,
-        up = (k) =>
-          k.side > 500 && !ways.strip(k.side).d.under && k.s - L * Math.round((k.s - 1280) / L) > FROM,
+        up = (k) => {
+          if (!(k.side > 500)) return false
+          const w = ways.strip(k.side)
+          return !w.d.under && w.from > FROM
+        },
         on = (k) => {
           const d = wrap(k.s, L)
           return !k.leap && (k.side > 500 ? this.lipped(k) || up(k) : d > FROM - 60 && d < END)
         }
-      // It waits for who is on an upper way, as before: every race in which nobody is late stays as it was
+      // It waits for who is on a way over the shelf, not for the trough and the ridge: they are behind him
       if (this.t >= LATE + LEDGE || !karts.some(this.t >= LATE ? up : on)) {
         this.gone = true
         this.broke = this.t
@@ -542,7 +547,7 @@ export class Shelf {
     } else
       out.top =
         Math.max(
-          (this.at.r || d > JOIN + 80 ? FLOW.least : FLOW.easy) * low,
+          (this.at.r || d > JOIN + 80 ? (this.theirs ? FLOW.rival : FLOW.least) : FLOW.easy) * low,
           slack * low + (FLOW.top - slack) * core
         ) *
           ease((run - 74) / 40) +
@@ -576,7 +581,9 @@ export class Shelf {
   }
   // The same for a rival: he does not feel the edge of the stream in his hands as a driver does, so on the ridge beside it he loses less, by level. That keeps both ways equally long for him
   swim(k, n) {
+    this.theirs = true
     const W = this.water(k)
+    this.theirs = false
     if (W.wet && W.top < 0 && this.at.run > 110 && !this.at.r?.d.rush) W.top *= 1 - HELP[n]
     if (W.wet && !this.lost(k) && this.at.run > 40) W.top -= HOLD[n]
     return W
