@@ -6,7 +6,7 @@
 //   sliced(c)             is there a job for this course
 //   newJob(c,view,away)   away: another scene is on show meanwhile, or none. job.hurry: somebody waits for it, so no rest and nothing that the first picture does as well
 //   go(view,job,ms)       more, then spare
-//   ready(job)            finishes `more` and shows it
+//   ready(job)            finishes `more`, and a town, and shows it
 // The shaders: the whole of view.grid() is built once on a scene of its own, with a copy of every material of the map. All its materials are compiled there in the background, drawn once into one
 // pixel on three points, and never disposed of. The renderer then keeps the program when a scene goes, so every later race on that map finds it as well
 import * as T from 'three'
@@ -247,6 +247,7 @@ export function go(view, job, ms) {
 }
 export function ready(job) {
   while (job.more) if (bite(job, job.more).done) job.more = null
+  job.scenery?.build?.(1e9, job.view.gl) // the rest of a town. again.js notes next what belongs to the map: what came later would be gone after Restart
   for (const [o, v] of job.hidden) o.visible = v
   job.hidden.clear()
   job.scene.userData.tide?.wake()
